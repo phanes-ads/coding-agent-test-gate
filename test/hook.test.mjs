@@ -35,6 +35,14 @@ test("dirty tree and never verified: blocked, with the exact command to run", ()
   assert.match(out.reason, /no cached result/);
 });
 
+test("the reason also names the exact script, for agents that have no agent-verify on their PATH", () => {
+  const d = withConfig();
+  edit(d);
+  const out = JSON.parse(stop(d).stdout);
+  assert.match(out.reason, /If "agent-verify" is not found, run it as: node ".*agent-verify\.mjs" <check>/);
+  assert.ok(!out.reason.includes("\\"), "forward slashes, safe to paste into any shell");
+});
+
 test("a valid PASS for the current tree lets the agent stop", () => {
   const d = withConfig();
   edit(d);

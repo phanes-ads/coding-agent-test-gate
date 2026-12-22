@@ -196,7 +196,7 @@ next to `logBytes` (the raw output kept on disk), so you can see what the agent 
 
 ## Honest limits
 
-- The Stop hook follows the schema in the official Claude Code hooks documentation and is covered by tests that feed it that schema. It has not been exercised inside a live Claude Code session yet; run `agent-verify hook install claude --dry-run` first and try it on a scratch project.
+- The Stop hook follows the schema in the official Claude Code hooks documentation and is covered by tests that feed it that schema. It was also exercised in live Claude Code sessions (`claude -p`, version 2.1.355) on a scratch project: the agent edited a file and tried to stop, the hook blocked it, the agent ran the check named in the reason and only then stopped; without the hook the same prompt ended with the edit unverified. That is one run per case, not a statistical study, and models vary. Run `agent-verify hook install claude --dry-run` first and try it on a scratch project.
 - The "tree is clean" rule means work that was already committed in the same turn is not gated. The gate sees uncommitted changes and results that went stale, not history.
 - Parsers exist only for formats whose real output was captured (`node:test`, TAP, `unittest`). Jest, pytest, Go and Cargo work through exit code and line patterns until a sample is contributed.
 - A failed verdict is cached as well. After you fix the code the tree changes and the check reruns. Use `--force` for flaky tests or for a change outside the tree (a service, an environment variable).
@@ -207,7 +207,7 @@ next to `logBytes` (the raw output kept on disk), so you can see what the agent 
 ## Development
 
 ```sh
-npm test      # 85 tests, node:test, no dependencies
+npm test      # 86 tests, node:test, no dependencies
 ```
 
 ## License

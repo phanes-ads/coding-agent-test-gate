@@ -18,10 +18,12 @@ const MARKER = "hook stop";
  *  - never run before and the tree is clean (or this is not a git work tree): there is nothing to verify yet, fine;
  *  - anything else (edited since the last run, last run failed, marked stale, never run on a dirty tree): blocked.
  *
- * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean}} args
+ * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string}} args
+ *   `scriptPath`: the running agent-verify script; it is named in the reason so the agent can run the check even when
+ *   `agent-verify` is not on its PATH.
  * @returns {{block: boolean, reason?: string, pending: {name: string, why: string}[]}}
  */
-export function decideStop({ root, config, checks, input = {}, strict = false }) {
+export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath }) {
   // Claude Code sets stop_hook_active while it is already continuing because of a stop hook. By default we let it
   // stop on the second attempt so that a condition that cannot be met never loops; `strict` keeps blocking
   // (Claude Code itself caps consecutive stop-hook continuations).
@@ -41,9 +43,10 @@ export function decideStop({ root, config, checks, input = {}, strict = false })
 
   const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
   const cmds = pending.map((p) => `agent-verify ${p.name}`).join(" ; ");
+  const direct = scriptPath ? ` If "agent-verify" is not found, run it as: node "${scriptPath.split(path.sep).join("/")}" <check>.` : "";
   const reason =
     `agent-verify: the code in the working tree has no valid verification: ${list}. ` +
-    `Run: ${cmds}. Do not stop until each of them returns "ok": true for the current tree.`;
+    `Run: ${cmds}.${direct} Do not stop until each of them returns "ok": true for the current tree.`;
   return { block: true, reason, pending };
 }
 
@@ -77,7 +80,8 @@ export function runStopHook({ stdinText, checks, strict, cwd, loadConfig }) {
   if (!names.length) {
     return { stdout: "", stderr: "agent-verify: no checks configured for the Stop gate (use --check=<name> or stopGate.checks); allowing the stop\n" };
   }
-  const decision = decideStop({ root, config, checks: names, input, strict: strict || config.stopGate?.strict === true });
+  const script = process.argv[1] && /agent-verify[^/\\]*\.mjs$/.test(process.argv[1]) ? path.resolve(process.argv[1]) : undefined;
+  const decision = decideStop({ root, config, checks: names, input, strict: strict || config.stopGate?.strict === true, scriptPath: script });
   return decision.block ? { stdout: JSON.stringify({ decision: "block", reason: decision.reason }) + "\n", stderr: "" } : { stdout: "", stderr: "" };
 }
 

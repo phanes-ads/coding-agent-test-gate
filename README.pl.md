@@ -196,7 +196,7 @@ obok `logBytes` (surowe wyjście zapisane na dysku), więc widać, ile agent osz
 
 ## Uczciwe ograniczenia
 
-- Hook Stop trzyma się schematu z oficjalnej dokumentacji hooków Claude Code i ma testy, które podają mu ten schemat. Nie był jeszcze sprawdzony w żywej sesji Claude Code; najpierw uruchom `agent-verify hook install claude --dry-run` i wypróbuj go na projekcie testowym.
+- Hook Stop trzyma się schematu z oficjalnej dokumentacji hooków Claude Code i ma testy, które podają mu ten schemat. Sprawdziliśmy go też w żywych sesjach Claude Code (`claude -p`, wersja 2.1.355) na projekcie testowym: agent zmienił plik i próbował się zatrzymać, hook go zablokował, agent uruchomił check z powodu blokady i dopiero wtedy się zatrzymał; bez hooka ten sam prompt kończył się niezweryfikowaną zmianą. To po jednym przebiegu na przypadek, a nie badanie statystyczne, a modele się różnią. Najpierw uruchom `agent-verify hook install claude --dry-run` i wypróbuj go na projekcie testowym.
 - Reguła "drzewo jest czyste" oznacza, że praca zacommitowana w tej samej turze nie jest bramkowana. Bramka widzi niezacommitowane zmiany i wyniki, które się zdezaktualizowały, a nie historię.
 - Parsery są tylko dla formatów, których prawdziwe wyjście zostało zebrane (`node:test`, TAP, `unittest`). Jest, pytest, Go i Cargo działają przez kod wyjścia i wzorce linii, dopóki ktoś nie dośle próbki.
 - Werdykt porażki też trafia do cache. Po poprawce kodu drzewo się zmienia i check biegnie od nowa. Użyj `--force` przy niestabilnych testach albo zmianie poza drzewem (usługa, zmienna środowiskowa).
@@ -207,7 +207,7 @@ obok `logBytes` (surowe wyjście zapisane na dysku), więc widać, ile agent osz
 ## Rozwój
 
 ```sh
-npm test      # 85 testów, node:test, bez zależności
+npm test      # 86 testów, node:test, bez zależności
 ```
 
 ## Licencja
