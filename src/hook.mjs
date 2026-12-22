@@ -3,10 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveCheck } from "./config.mjs";
-import { isDirty } from "./hash.mjs";
+import { computeTreeHash, isDirty } from "./hash.mjs";
 import { checkStatus } from "./run.mjs";
+import { checkDefinition, readBaseline, recordBaseline } from "./baseline.mjs";
 
 const MARKER = "hook stop";
+const START_MARKER = "hook session-start";
 
 /**
  * Decides whether an agent may stop. It may NOT stop while the code it changed has no valid verification:
@@ -30,24 +32,72 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   if (input && input.stop_hook_active === true && !strict) return { block: false, pending: [] };
   if (!checks.length) return { block: false, pending: [] };
 
+  const baseline = readBaseline(root, config);
   const dirty = isDirty(root, config);
+  const changedThisSession = baseline ? baseline.treeHash !== computeTreeHash(root, config) : null;
   /** @type {{name: string, why: string}[]} */
   const pending = [];
+  /** @type {{name: string, why: string}[]} */
+  const rewritten = [];
   for (const name of checks) {
+    if (baseline?.defs?.[name]) {
+      let now = null;
+      try {
+        now = checkDefinition(config, name);
+      } catch {
+        // unreadable definition: reported below as rewritten
+      }
+      if (!now || JSON.stringify(now) !== JSON.stringify(baseline.defs[name])) {
+        rewritten.push({ name, why: `definition changed since the session started: was ${JSON.stringify(baseline.defs[name].cmd)}, now ${JSON.stringify(now?.cmd ?? null)}` });
+        continue;
+      }
+    }
     const status = checkStatus({ root, config, check: resolveCheck(config, [name]) });
     if (status.valid) continue;
-    if (status.reason === "no cached result" && dirty !== true) continue;
-    pending.push({ name, why: status.reason || "not verified" });
+    // With a session baseline, "the agent changed the code" is a fact (the tree differs from the start), even when the
+    // changes are already committed. Without one we can only see uncommitted changes.
+    const needsProof = baseline ? changedThisSession === true : !(status.reason === "no cached result" && dirty !== true);
+    if (needsProof) pending.push({ name, why: status.reason || "not verified" });
   }
-  if (!pending.length) return { block: false, pending };
+  if (!pending.length && !rewritten.length) return { block: false, pending };
 
-  const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
-  const cmds = pending.map((p) => `agent-verify ${p.name}`).join(" ; ");
   const direct = scriptPath ? ` If "agent-verify" is not found, run it as: node "${scriptPath.split(path.sep).join("/")}" <check>.` : "";
-  const reason =
-    `agent-verify: the code in the working tree has no valid verification: ${list}. ` +
-    `Run: ${cmds}.${direct} Do not stop until each of them returns "ok": true for the current tree.`;
-  return { block: true, reason, pending };
+  const parts = [];
+  if (pending.length) {
+    const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
+    const cmds = pending.map((p) => `agent-verify ${p.name}`).join(" ; ");
+    parts.push(
+      `the code changed in this session has no valid verification: ${list}. ` +
+        `Run: ${cmds}.${direct} Do not stop until each of them returns "ok": true for the current tree.`,
+    );
+  }
+  if (rewritten.length) {
+    const list = rewritten.map((p) => `${p.name} (${p.why})`).join("; ");
+    parts.push(
+      `a required check was rewritten: ${list}. A check you changed yourself is not proof that the code passes. ` +
+        `Restore the original definition in agent-verify.config.json and run it, or tell the user plainly that you changed it and why.`,
+    );
+  }
+  return { block: true, reason: `agent-verify: ${parts.join(" ")}`, pending: [...pending, ...rewritten] };
+}
+
+/**
+ * SessionStart hook: records the baseline. On "resume" and "compact" an existing baseline is kept, so that work
+ * from earlier in the same session still counts as changed. It prints nothing: stdout of a SessionStart hook
+ * would be injected into the model's context.
+ * @param {{stdinText: string, checks: string[], cwd: string, loadConfig: (root: string) => import("./config.mjs").Config}} args
+ * @returns {{stdout: string, stderr: string}}
+ */
+export function runSessionStartHook({ stdinText, checks, cwd, loadConfig }) {
+  const input = parseInput(stdinText);
+  if (input === null) return { stdout: "", stderr: "agent-verify: SessionStart hook input is not valid JSON; no baseline recorded\n" };
+  const root = path.resolve(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd);
+  const config = loadConfig(root);
+  const names = checks.length ? checks : config.stopGate?.checks || [];
+  if (!names.length) return { stdout: "", stderr: "" };
+  const source = typeof input.source === "string" ? input.source : "startup";
+  recordBaseline({ root, config, checks: names, source, keepExisting: source === "resume" || source === "compact" });
+  return { stdout: "", stderr: "" };
 }
 
 /**
@@ -97,7 +147,23 @@ function settingsPath(scope, root, home) {
 }
 
 /** @param {any} h */
-const isOurs = (h) => typeof h?.command === "string" && h.command.includes("agent-verify") && h.command.includes(MARKER);
+const isOurs = (h) =>
+  typeof h?.command === "string" && h.command.includes("agent-verify") && (h.command.includes(MARKER) || h.command.includes(START_MARKER));
+
+/**
+ * @param {any} settings @param {string} event @param {string} cmd
+ * @returns {void}
+ */
+function putHook(settings, event, cmd) {
+  const hooks = (settings.hooks = settings.hooks || {});
+  const groups = Array.isArray(hooks[event]) ? hooks[event] : [];
+  const kept = groups
+    .map((/** @type {any} */ g) => ({ ...g, hooks: (g.hooks || []).filter((/** @type {any} */ h) => !isOurs(h)) }))
+    .filter((/** @type {any} */ g) => g.hooks.length);
+  // Stop has no matcher: the group is just a list of handlers. timeout is in seconds.
+  kept.push({ hooks: [{ type: "command", command: cmd, timeout: 60 }] });
+  hooks[event] = kept;
+}
 
 /**
  * Adds (or updates) the Stop hook in a Claude Code settings file, keeping every other setting and hook.
@@ -114,15 +180,10 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
       throw new Error(`${file} is not valid JSON; fix it first, nothing was changed`);
     }
   }
-  const cmd = `${command} ${MARKER}${checks.length ? ` --check=${checks.join(",")}` : ""}${strict ? " --strict" : ""}`;
-  const hooks = (settings.hooks = settings.hooks || {});
-  const groups = Array.isArray(hooks.Stop) ? hooks.Stop : [];
-  const kept = groups
-    .map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => !isOurs(h)) }))
-    .filter((g) => g.hooks.length);
-  // Stop has no matcher: the group is just a list of handlers. timeout is in seconds.
-  kept.push({ hooks: [{ type: "command", command: cmd, timeout: 60 }] });
-  hooks.Stop = kept;
+  const checkArg = checks.length ? ` --check=${checks.join(",")}` : "";
+  const cmd = `${command} ${MARKER}${checkArg}${strict ? " --strict" : ""}`;
+  putHook(settings, "Stop", cmd);
+  putHook(settings, "SessionStart", `${command} ${START_MARKER}${checkArg}`);
   const next = JSON.stringify(settings, null, 2) + "\n";
   const changed = !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== next;
   if (!dryRun && changed) {
@@ -145,14 +206,18 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
   } catch {
     throw new Error(`${file} is not valid JSON; fix it first, nothing was changed`);
   }
-  const groups = Array.isArray(settings.hooks?.Stop) ? settings.hooks.Stop : [];
-  const kept = groups
-    .map((/** @type {any} */ g) => ({ ...g, hooks: (g.hooks || []).filter((/** @type {any} */ h) => !isOurs(h)) }))
-    .filter((/** @type {any} */ g) => g.hooks.length);
-  const removed = JSON.stringify(kept) !== JSON.stringify(groups);
+  let removed = false;
+  for (const event of ["Stop", "SessionStart"]) {
+    const groups = Array.isArray(settings.hooks?.[event]) ? settings.hooks[event] : [];
+    const kept = groups
+      .map((/** @type {any} */ g) => ({ ...g, hooks: (g.hooks || []).filter((/** @type {any} */ h) => !isOurs(h)) }))
+      .filter((/** @type {any} */ g) => g.hooks.length);
+    if (JSON.stringify(kept) === JSON.stringify(groups)) continue;
+    removed = true;
+    if (kept.length) settings.hooks[event] = kept;
+    else delete settings.hooks[event];
+  }
   if (removed) {
-    if (kept.length) settings.hooks.Stop = kept;
-    else delete settings.hooks.Stop;
     if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
     fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
   }

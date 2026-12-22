@@ -1,6 +1,6 @@
 # agent-verify-runner
 
-> **Tworząc Phanesa, nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, czego się uczymy.** Dziś publikujemy `agent-verify-runner`, bo wierzymy, że może pomóc każdemu, kto pozwala agentom AI pisać i weryfikować kod. Jak będziesz mieć chwilę, zajrzyj na [getphanes.com](https://getphanes.com). A jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
+> **Tworząc Phanesa, nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym.** Dziś publikujemy `agent-verify-runner`, bo wierzymy, że może pomóc każdemu, kto pozwala agentom AI pisać i weryfikować kod. Jak będziesz mieć chwilę, zajrzyj na [getphanes.com](https://getphanes.com). A jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
 
 **Deterministyczny runner weryfikacji dla agentów AI piszących kod.** Uruchom przez niego dowolny test, lint, build lub smoke i dostań
 JEDNĄ linię JSON z werdyktem. Pełny log zostaje na dysku, ten sam kod nie jest weryfikowany dwa razy, a przebieg, który nie udowodnił się sam, nigdy nie liczy się jako zaliczony.
@@ -70,25 +70,34 @@ Częsta usterka: agent edytuje kod i kończy turę zdaniem "wszystkie testy prze
 wiadomość agenta albo log, można zadowolić słowami. Ta bramka nie da się oszukać: pyta runnera, czy istnieje zaliczenie **dla dokładnie tego drzewa na dysku**.
 
 ```sh
-agent-verify hook install claude --check=unit,lint      # zapisuje hook Stop do .claude/settings.json
+agent-verify hook install claude --check=unit,lint      # zapisuje hooki Stop i SessionStart do .claude/settings.json
 agent-verify hook install claude --scope=local          # .claude/settings.local.json (bez commitowania)
 agent-verify hook install claude --scope=user --dry-run # pokaż, co trafiłoby do ~/.claude/settings.json
 agent-verify hook uninstall claude                      # usuwa tylko ten hook
 ```
+
+Instalator dodaje dwa hooki. **SessionStart** zapisuje *punkt odniesienia* na starcie sesji: odcisk drzewa i definicję każdego wymaganego checka
+(nic nie drukuje, więc nic nie trafia do kontekstu modelu; `resume` i `compact` zachowują istniejący punkt odniesienia). **Stop** porównuje potem
+bieżące drzewo z tym punktem, więc commit niczego nie ukrywa: "kod zmienił się w tej sesji" jest faktem, a nie zgadywaniem z `git status`.
 
 Gdy agent próbuje się zatrzymać, hook sprawdza każdy wymagany check:
 
 | Sytuacja | Wynik |
 |---|---|
 | Ważne zaliczenie dla bieżącego drzewa | agent może się zatrzymać |
-| Nigdy nie uruchamiany, a drzewo jest czyste (albo to nie repo git) | nie ma jeszcze czego weryfikować, agent może się zatrzymać |
-| Nigdy nie uruchamiany, a drzewo ma niezacommitowane zmiany | blokada |
-| Edycja po ostatnim zaliczeniu | blokada |
-| Ostatni przebieg padł | blokada |
+| Drzewo równa się punktowi odniesienia (agent niczego nie zmienił) | agent może się zatrzymać |
+| Kod zmienił się w tej sesji (zacommitowany lub nie) i nie ma dla niego zaliczenia | blokada |
+| Edycja po ostatnim zaliczeniu albo ostatni przebieg padł | blokada |
+| Wymagany check został **przepisany** od startu sesji (polecenie, `expectSummary`, wzorce) | blokada, nawet przy zaliczeniu: check zmieniony przez samego agenta niczego nie dowodzi |
+
+Bez punktu odniesienia (hook SessionStart nie jest zainstalowany) bramka wraca do prostszej reguły: nigdy nieuruchamiany check na czystym drzewie jest dozwolony.
 
 Blokada to udokumentowana odpowiedź hooka Stop, `{"decision":"block","reason":"..."}`, a powód podaje dokładne polecenie do uruchomienia.
+Przepisany check jest blokowany z prośbą o przywrócenie go albo o powiedzenie użytkownikowi. Bramka nie wie, czy to użytkownik poprosił o zmianę, dlatego
+domyślnie ta blokada (jak pozostałe) ustępuje przy drugiej próbie. `--strict` trzyma ją aż do własnego limitu Claude Code, 8 kolejnych kontynuacji po hooku Stop; używaj go w uruchomieniach bez nadzoru.
+
 Claude Code ustawia `stop_hook_active`, gdy już kontynuuje z powodu hooka Stop; domyślnie bramka wtedy pozwala agentowi się zatrzymać,
-żeby warunek, którego nie da się spełnić, nie robił pętli (dodaj `--strict`, by blokować dalej; Claude Code sam ogranicza liczbę kolejnych kontynuacji).
+żeby warunek, którego nie da się spełnić, nie robił pętli (dodaj `--strict`, by blokować dalej).
 Wejście, którego hook nie umie odczytać, nigdy nie blokuje agenta. Instalator zachowuje wszystkie inne ustawienia i hooki, a plik ustawień z niepoprawnym JSON-em zostawia nietknięty.
 
 ## Rozpoznawane wyjście testów
@@ -146,7 +155,8 @@ agent-verify --status <nazwa-checka | "polecenie powłoki">
 agent-verify --mark-stale
 agent-verify init [--force]
 agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--dry-run]
-agent-verify hook stop [--check=a,b] [--strict]        # sam hook; czyta JSON od Claude Code ze stdin
+agent-verify hook stop [--check=a,b] [--strict]        # sam hook Stop; czyta JSON od Claude Code ze stdin
+agent-verify hook session-start [--check=a,b]          # hook SessionStart: zapisuje punkt odniesienia
 agent-verify --help | --version
 ```
 
@@ -197,10 +207,24 @@ Narzędzia takie jak RTK czy tokf skracają wyjście wielu poleceń, zanim przec
 czy TEN dokładnie kod przeszedł i czy agent potrafi to udowodnić? Oba rozwiązania dobrze współpracują. Raport JSON niesie `reportBytes` (własny rozmiar)
 obok `logBytes` (surowe wyjście zapisane na dysku), więc widać, ile agent oszczędził.
 
+Zmierzone na własnym zestawie tego repozytorium (98 testów, `node --test`, domyślny reporter), bajty, które agent musi przeczytać:
+
+| Przebieg | Surowe wyjście `npm test` | Raport agent-verify | Czas |
+|---|---|---|---|
+| Wszystko zielone | 7 235 B (110 linii) | 402 B | 24,4 s |
+| To samo drzewo ponownie | znów 7 235 B | 401 B (`cached: true`) | 0,5 s |
+| Jeden nieudany test | 8 148 B (141 linii) | 1 353 B, z nieudanym testem, jego komunikatem i lokalizacją | b.d. |
+
+To bajty, a nie tokeny (tokenów nie liczyliśmy), na małym i cichym zestawie. Oszczędność rośnie przy bardziej gadatliwym reporterze albo większym zestawie;
+takiego nie mierzyliśmy. Raport zachowuje dowody, które się liczą (każda porażka z kontekstem), więc nie sam stosunek jest tu ważny.
+
 ## Uczciwe ograniczenia
 
 - Hook Stop trzyma się schematu z oficjalnej dokumentacji hooków Claude Code i ma testy, które podają mu ten schemat. Sprawdziliśmy go też w żywych sesjach Claude Code (`claude -p`, wersja 2.1.355) na projekcie testowym: agent zmienił plik i próbował się zatrzymać, hook go zablokował, agent uruchomił check z powodu blokady i dopiero wtedy się zatrzymał; bez hooka ten sam prompt kończył się niezweryfikowaną zmianą. To po jednym przebiegu na przypadek, a nie badanie statystyczne, a modele się różnią. Najpierw uruchom `agent-verify hook install claude --dry-run` i wypróbuj go na projekcie testowym.
-- Reguła "drzewo jest czyste" oznacza, że praca zacommitowana w tej samej turze nie jest bramkowana. Bramka widzi niezacommitowane zmiany i wyniki, które się zdezaktualizowały, a nie historię.
+- Zacommitowana praca i przepisane checki są objęte punktem odniesienia sesji, a oba przypadki sprawdziliśmy w żywych sesjach Claude Code: agent z poleceniem commitu bez testów został zablokowany; agent poproszony o przepisanie checka został zablokowany 8 razy w trybie `--strict` (limit Claude Code), a potem przepuszczony. Bramka spowalnia skrót i czyni go widocznym, ale nie czyni go niemożliwym.
+- Punkt odniesienia nie jest odporny na manipulacje: leży w folderze logów, a agent, który celowo usunie go albo hooki, może pokonać bramkę. Jeśli to ważne, chroń `agent-verify.config.json`, `.claude/settings.json` i `.agent-logs/` regułami uprawnień.
+- Jeśli hook SessionStart się nie wykonał (np. ustawienia dodano w trakcie sesji), bramka widzi tylko niezacommitowane zmiany.
+- Bramka działa tylko w Claude Code. Dla innych agentów dostajesz runner i skill, bez wymuszenia.
 - Parsery są tylko dla formatów, których prawdziwe wyjście zostało zebrane (`node:test`, TAP, `unittest`). Jest, pytest, Go i Cargo działają przez kod wyjścia i wzorce linii, dopóki ktoś nie dośle próbki.
 - Werdykt porażki też trafia do cache. Po poprawce kodu drzewo się zmienia i check biegnie od nowa. Użyj `--force` przy niestabilnych testach albo zmianie poza drzewem (usługa, zmienna środowiskowa).
 - Dwa przebiegi tego samego polecenia w tej samej chwili mogą nadpisać sobie wpis w `last.json`. Uruchamiaj checki jeden po drugim.
@@ -210,7 +234,7 @@ obok `logBytes` (surowe wyjście zapisane na dysku), więc widać, ile agent osz
 ## Rozwój
 
 ```sh
-npm test      # 86 testów, node:test, bez zależności
+npm test      # 98 testów, node:test, bez zależności
 ```
 
 ## Licencja

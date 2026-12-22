@@ -1,6 +1,6 @@
 # agent-verify-runner
 
-> **Building Phanes, we do not only make commercial things - we also share what we learn.** Today we are publishing `agent-verify-runner`, because we believe it can help anyone who lets AI agents write and verify code. When you have a moment, take a look at [getphanes.com](https://getphanes.com). And if this repo is useful to you, please leave a star.
+> **Building Phanes, we do not only make commercial things - we also share what may help others.** Today we are publishing `agent-verify-runner`, because we believe it can help anyone who lets AI agents write and verify code. When you have a moment, take a look at [getphanes.com](https://getphanes.com). And if this repo is useful to you, please leave a star.
 
 **A deterministic verification runner for AI coding agents.** Run any test, lint, build or smoke command through it and get ONE JSON
 line with the verdict. The full log stays on disk, the same code is never verified twice, and a run that did not prove itself never counts as a pass.
@@ -70,25 +70,34 @@ A common failure: the agent edits code, then ends its turn with "all tests pass"
 agent's message or a log can be satisfied by words. This gate cannot: it asks the runner whether a PASS exists **for the exact tree on disk**.
 
 ```sh
-agent-verify hook install claude --check=unit,lint      # writes the Stop hook into .claude/settings.json
+agent-verify hook install claude --check=unit,lint      # writes the Stop + SessionStart hooks into .claude/settings.json
 agent-verify hook install claude --scope=local          # .claude/settings.local.json (not committed)
 agent-verify hook install claude --scope=user --dry-run # show what it would write into ~/.claude/settings.json
 agent-verify hook uninstall claude                      # removes only this hook
 ```
+
+The installer adds two hooks. **SessionStart** records a *baseline* when a session starts: the tree fingerprint and the definition of every
+required check (it prints nothing, so nothing is added to the model's context; `resume` and `compact` keep the existing baseline). **Stop** then compares the
+current tree with that baseline, so committing does not hide anything: "the code changed in this session" is a fact, not a guess from `git status`.
 
 When the agent tries to stop, the hook checks each required check:
 
 | Situation | Result |
 |---|---|
 | A valid PASS for the current tree | the agent may stop |
-| Never run, and the tree is clean (or not a git repository) | nothing to verify yet, the agent may stop |
-| Never run, and the tree has uncommitted changes | blocked |
-| Edited after the last PASS | blocked |
-| The last run failed | blocked |
+| The tree equals the session baseline (the agent changed nothing) | the agent may stop |
+| The code changed in this session (committed or not) and there is no PASS for it | blocked |
+| Edited after the last PASS, or the last run failed | blocked |
+| A required check was **rewritten** since the session started (command, `expectSummary`, patterns) | blocked, even with a PASS: a check the agent changed itself proves nothing |
+
+Without a baseline (the SessionStart hook is not installed) the gate falls back to the simpler rule: a never-run check on a clean tree is allowed.
 
 A block is the documented Stop-hook answer, `{"decision":"block","reason":"..."}`, and the reason names the exact command to run.
+A rewritten check is blocked with a request to restore it or to tell the user. The gate cannot know whether the user asked for the change: that is
+why, by default, this block (like the others) yields on the second try. `--strict` keeps it up until Claude Code's own cap of 8 consecutive stop-hook continuations; use it for unattended runs.
+
 Claude Code sets `stop_hook_active` while it is already continuing because of a stop hook; by default the gate then lets the agent stop,
-so a condition that can never be met cannot loop (add `--strict` to keep blocking; Claude Code caps consecutive stop-hook continuations itself).
+so a condition that can never be met cannot loop (add `--strict` to keep blocking).
 Input the hook cannot read never blocks the agent. The installer keeps every other setting and hook and refuses to touch a settings file that is not valid JSON.
 
 ## Recognised test output
@@ -146,7 +155,8 @@ agent-verify --status <check-name | "shell command">
 agent-verify --mark-stale
 agent-verify init [--force]
 agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--dry-run]
-agent-verify hook stop [--check=a,b] [--strict]        # the hook itself; reads Claude Code's JSON on stdin
+agent-verify hook stop [--check=a,b] [--strict]        # the Stop hook itself; reads Claude Code's JSON on stdin
+agent-verify hook session-start [--check=a,b]          # the SessionStart hook: records the baseline
 agent-verify --help | --version
 ```
 
@@ -197,10 +207,24 @@ Tools such as RTK or tokf shorten the output of many commands before an agent re
 did THIS exact code pass, and can the agent prove it? The two work well side by side. The JSON report carries `reportBytes` (its own size)
 next to `logBytes` (the raw output kept on disk), so you can see what the agent was spared.
 
+Measured on this repository's own suite (98 tests, `node --test`, default reporter), bytes the agent has to read:
+
+| Run | Raw output of `npm test` | agent-verify report | Time |
+|---|---|---|---|
+| All green | 7,235 B (110 lines) | 402 B | 24.4 s |
+| Same tree again | 7,235 B again | 401 B (`cached: true`) | 0.5 s |
+| One failing test | 8,148 B (141 lines) | 1,353 B, including the failing test, its message and location | n/a |
+
+These are bytes, not tokens (we did not count tokens), on a small, quiet suite. The saving grows with a more verbose reporter or a bigger suite;
+We did not measure one. The report keeps the evidence that matters (every failure with its context), so the number to look at is not only the ratio.
+
 ## Honest limits
 
 - The Stop hook follows the schema in the official Claude Code hooks documentation and is covered by tests that feed it that schema. It was also exercised in live Claude Code sessions (`claude -p`, version 2.1.355) on a scratch project: the agent edited a file and tried to stop, the hook blocked it, the agent ran the check named in the reason and only then stopped; without the hook the same prompt ended with the edit unverified. That is one run per case, not a statistical study, and models vary. Run `agent-verify hook install claude --dry-run` first and try it on a scratch project.
-- The "tree is clean" rule means work that was already committed in the same turn is not gated. The gate sees uncommitted changes and results that went stale, not history.
+- Committed work and rewritten checks are covered by the session baseline, and both were checked in live Claude Code sessions: an agent told to commit without testing was blocked; an agent asked to rewrite the check was blocked 8 times in `--strict` mode (Claude Code's cap) and then let through, so the gate slows a shortcut down and makes it visible, it does not make it impossible.
+- The baseline is not tamper-proof: it lives in the logs folder, and an agent that deliberately deletes it or the hooks can defeat the gate. Protect `agent-verify.config.json`, `.claude/settings.json` and `.agent-logs/` with your permission rules if that matters to you.
+- If the SessionStart hook did not run (for example the settings were added mid-session), the gate falls back to seeing only uncommitted changes.
+- The gate runs only in Claude Code. For other agents you get the runner and the skill, not the enforcement.
 - Parsers exist only for formats whose real output was captured (`node:test`, TAP, `unittest`). Jest, pytest, Go and Cargo work through exit code and line patterns until a sample is contributed.
 - A failed verdict is cached as well. After you fix the code the tree changes and the check reruns. Use `--force` for flaky tests or for a change outside the tree (a service, an environment variable).
 - Two runs of the same command at the same moment can overwrite each other's entry in `last.json`. Run checks one after another.
@@ -210,7 +234,7 @@ next to `logBytes` (the raw output kept on disk), so you can see what the agent 
 ## Development
 
 ```sh
-npm test      # 86 tests, node:test, no dependencies
+npm test      # 98 tests, node:test, no dependencies
 ```
 
 ## License

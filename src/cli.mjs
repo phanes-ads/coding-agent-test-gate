@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, resolveCheck, CONFIG_FILE } from "./config.mjs";
 import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
-import { runStopHook, installClaudeHook, uninstallClaudeHook } from "./hook.mjs";
+import { runStopHook, runSessionStartHook, installClaudeHook, uninstallClaudeHook } from "./hook.mjs";
 
 const HELP = `agent-verify - a deterministic verification runner for AI coding agents
 
@@ -17,6 +17,7 @@ Usage:
   agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--dry-run]
   agent-verify hook uninstall claude [--scope=project|local|user]
   agent-verify hook stop [--check=a,b] [--strict]            the Stop hook itself (reads Claude Code's JSON on stdin)
+  agent-verify hook session-start [--check=a,b]              the SessionStart hook: records the baseline the Stop gate compares with
   agent-verify --version | --help
 
 Prints ONE JSON line: {command, name, treeHash, ok, reason, exitCode, format, counts, summary, failures, evidence, logPath, cached, ...}.
@@ -115,6 +116,12 @@ export async function main(argv, io = {}) {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
         const r = runStopHook({ stdinText, checks: args.checks, strict: args.strict, cwd: root, loadConfig });
         if (r.stdout) stdout.write(r.stdout);
+        if (r.stderr) stderr.write(r.stderr);
+        return 0;
+      }
+      if (target === "session-start") {
+        const stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        const r = runSessionStartHook({ stdinText, checks: args.checks, cwd: root, loadConfig });
         if (r.stderr) stderr.write(r.stderr);
         return 0;
       }
