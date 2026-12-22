@@ -14,7 +14,7 @@ Usage:
   agent-verify --status <check-name | "shell command">      is the cached PASS valid for the CURRENT tree? (exit 0 = yes)
   agent-verify --mark-stale                                  invalidate every cached result
   agent-verify init [--force]                                write ${CONFIG_FILE} from what the project declares
-  agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--dry-run]
+  agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--protect] [--dry-run]
   agent-verify hook uninstall claude [--scope=project|local|user]
   agent-verify hook stop [--check=a,b] [--strict]            the Stop hook itself (reads Claude Code's JSON on stdin)
   agent-verify hook session-start [--check=a,b]              the SessionStart hook: records the baseline the Stop gate compares with
@@ -39,6 +39,7 @@ export function parseArgs(argv) {
     version: false,
     strict: false,
     dryRun: false,
+    protect: false,
     checks: /** @type {string[]} */ ([]),
     positional: /** @type {string[]} */ ([]),
   };
@@ -53,6 +54,7 @@ export function parseArgs(argv) {
     else if (a === "--mark-stale") out.markStale = true;
     else if (a === "--strict") out.strict = true;
     else if (a === "--dry-run") out.dryRun = true;
+    else if (a === "--protect") out.protect = true;
     else if (a === "--help" || a === "-h") out.help = true;
     else if (a === "--version" || a === "-v") out.version = true;
     else if (a === "--status") status = true;
@@ -133,7 +135,7 @@ export async function main(argv, io = {}) {
         }
         const res =
           target === "install"
-            ? installClaudeHook({ scope, root, home: io.home, checks: args.checks, command: args.commandName, strict: args.strict, dryRun: args.dryRun })
+            ? installClaudeHook({ scope, root, home: io.home, checks: args.checks, command: args.commandName, strict: args.strict, protect: args.protect, dryRun: args.dryRun })
             : uninstallClaudeHook({ scope, root, home: io.home });
         stdout.write(JSON.stringify(res) + "\n");
         return 0;

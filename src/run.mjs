@@ -153,6 +153,16 @@ export function checkStatus({ root, config, check }) {
 }
 
 /**
+ * The stored result of the last run of a check, whatever the tree was then. Null when it never ran.
+ * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}}} args
+ * @returns {any}
+ */
+export function lastResult({ root, config, check }) {
+  const { lastPath } = paths(config, root);
+  return readLast(lastPath).results?.[check.cmd] ?? null;
+}
+
+/**
  * Marks every cached result as stale (call it from a hook after something that can change the tree
  * without a visible diff). The next run re-executes.
  * @param {{root: string, config: import("./config.mjs").Config}} args

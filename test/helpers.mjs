@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// baselines are stored in the user's home by default; tests must never touch the real one
+process.env.AGENT_VERIFY_STATE_DIR ||= fs.mkdtempSync(path.join(os.tmpdir(), "agent-verify-state-"));
+
 export const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "agent-verify.mjs");
 
 /** Fixture scripts used by the integration tests. They print the same kind of lines real test scripts do. */

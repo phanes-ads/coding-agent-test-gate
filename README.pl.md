@@ -93,34 +93,49 @@ wiadomość agenta albo log, można zadowolić słowami. Ta bramka nie da się o
 
 ```sh
 agent-verify hook install claude --check=unit,lint      # zapisuje hooki Stop i SessionStart do .claude/settings.json
+agent-verify hook install claude --protect              # ... oraz reguły deny, by narzędzia edycji agenta nie przepisały plików bramki
 agent-verify hook install claude --scope=local          # .claude/settings.local.json (bez commitowania)
 agent-verify hook install claude --scope=user --dry-run # pokaż, co trafiłoby do ~/.claude/settings.json
-agent-verify hook uninstall claude                      # usuwa tylko ten hook
+agent-verify hook uninstall claude                      # usuwa tylko to, co dodał instalator
 ```
 
-Instalator dodaje dwa hooki. **SessionStart** zapisuje *punkt odniesienia* na starcie sesji: odcisk drzewa i definicję każdego wymaganego checka
-(nic nie drukuje, więc nic nie trafia do kontekstu modelu; `resume` i `compact` zachowują istniejący punkt odniesienia). **Stop** porównuje potem
-bieżące drzewo z tym punktem, więc commit niczego nie ukrywa: "kod zmienił się w tej sesji" jest faktem, a nie zgadywaniem z `git status`.
+Instalator dodaje dwa hooki. **SessionStart** zapisuje *punkt odniesienia* na starcie sesji: odcisk drzewa, wymagane checki, ich definicje
+i liczbę zaliczonych testów z ostatniego PASS. Nic nie drukuje, więc nic nie trafia do kontekstu modelu. `resume` i `compact` zachowują istniejący punkt odniesienia.
+Punkt odniesienia leży **poza projektem** (w `~/.agent-verify/`, jeden plik na projekt i sesję), więc nie jest częścią drzewa, które edytuje agent.
+**Stop** porównuje z nim bieżący stan, więc commit niczego nie ukrywa: "kod zmienił się w tej sesji" jest faktem, a nie zgadywaniem z `git status`.
 
-Gdy agent próbuje się zatrzymać, hook sprawdza każdy wymagany check:
+### Co bramka łapie
 
-| Sytuacja | Wynik |
+| Agent robi to | Bramka |
 |---|---|
-| Ważne zaliczenie dla bieżącego drzewa | agent może się zatrzymać |
-| Drzewo równa się punktowi odniesienia (agent niczego nie zmienił) | agent może się zatrzymać |
-| Kod zmienił się w tej sesji (zacommitowany lub nie) i nie ma dla niego zaliczenia | blokada |
-| Edycja po ostatnim zaliczeniu albo ostatni przebieg padł | blokada |
-| Wymagany check został **przepisany** od startu sesji (polecenie, `expectSummary`, wzorce) | blokada, nawet przy zaliczeniu: check zmieniony przez samego agenta niczego nie dowodzi |
+| Kończy turę bez uruchomienia checków | blokuje i podaje dokładne polecenie |
+| Edytuje po PASS albo ostatni przebieg padł | blokuje |
+| Commituje niezweryfikowany kod (potem czyste drzewo) | blokuje: drzewo różni się od punktu odniesienia sesji |
+| Przepisuje wymagany check (polecenie, `expectSummary`, wzorce, format), żeby zawsze przechodził | blokuje, nawet przy PASS |
+| Usuwa check z konfiguracji albo opróżnia `stopGate.checks` | blokuje: lista wymaganych została zapisana na starcie |
+| Usuwa lub pomija padające testy zamiast je naprawić | blokuje, gdy liczba zaliczonych testów spadła poniżej ostatniego PASS sprzed sesji |
+| Wyłącza `strict` w konfiguracji w trakcie sesji | bez efektu: tryb strict jest zapamiętany ze startu |
+| Wpisuje PASS do cache ręcznie | bez efektu dla innego drzewa: PASS jest ważny tylko dla dokładnego odcisku drzewa |
+| Kasuje `.agent-logs/` | bez wpływu na punkt odniesienia (leży gdzie indziej) |
+| Niczego nie zmienia w sesji | nigdy nie jest blokowany, nawet gdy drzewo było brudne od początku |
 
-Bez punktu odniesienia (hook SessionStart nie jest zainstalowany) bramka wraca do prostszej reguły: nigdy nieuruchamiany check na czystym drzewie jest dozwolony.
+Blokada to udokumentowana odpowiedź hooka Stop, `{"decision":"block","reason":"..."}`, a powód mówi, co zrobić: uruchom to polecenie, przywróć ten check albo powiedz użytkownikowi wprost, co usunąłeś i dlaczego.
 
-Blokada to udokumentowana odpowiedź hooka Stop, `{"decision":"block","reason":"..."}`, a powód podaje dokładne polecenie do uruchomienia.
-Przepisany check jest blokowany z prośbą o przywrócenie go albo o powiedzenie użytkownikowi. Bramka nie wie, czy to użytkownik poprosił o zmianę, dlatego
-domyślnie ta blokada (jak pozostałe) ustępuje przy drugiej próbie. `--strict` trzyma ją aż do własnego limitu Claude Code, 8 kolejnych kontynuacji po hooku Stop; używaj go w uruchomieniach bez nadzoru.
+**Bramka ocenia każdą próbę.** Claude Code ustawia `stop_hook_active`, gdy już kontynuuje z powodu hooka Stop. Bramka wtedy *nie* przepuszcza agenta bez oceny:
+ocenia ponownie, bo po naprawieniu pierwszego problemu może pojawić się drugi (np. agent uruchamia check, zgodnie z prośbą, na zestawie, który właśnie skrócił).
+Odpuszcza tylko wtedy, gdy zablokowałaby z dokładnie tego samego powodu co poprzednio, więc warunek, którego nie da się spełnić, nie robi pętli. `--strict` nigdy nie odpuszcza;
+sam Claude Code ogranicza liczbę kolejnych kontynuacji po hooku Stop do 8. Używaj `--strict` w uruchomieniach bez nadzoru.
+Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skrót widocznym i spowalnia go, a agent musi powiedzieć o nim użytkownikowi.
 
-Claude Code ustawia `stop_hook_active`, gdy już kontynuuje z powodu hooka Stop; domyślnie bramka wtedy pozwala agentowi się zatrzymać,
-żeby warunek, którego nie da się spełnić, nie robił pętli (dodaj `--strict`, by blokować dalej).
-Wejście, którego hook nie umie odczytać, nigdy nie blokuje agenta. Instalator zachowuje wszystkie inne ustawienia i hooki, a plik ustawień z niepoprawnym JSON-em zostawia nietknięty.
+### `--protect`: reguły uprawnień dla własnych plików bramki
+
+`--protect` dodaje reguły `permissions.deny` dla konfiguracji, obu plików ustawień Claude Code i folderu logów:
+`Edit(**/agent-verify.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
+W żywej sesji Claude Code narzędzie Edit agenta zostało odrzucone na konfiguracji. To **nie jest pełna blokada**: jednolinijkowiec w shellu (`node -e` zapisujący plik) nie jest
+objęty tymi regułami i w żywej sesji faktycznie przepisał chroniony config. W tym przebiegu bramka i tak zablokowała zatrzymanie (definicja przepisana), a agent powiedział o tym użytkownikowi.
+Traktuj reguły i punkt odniesienia jako dwie warstwy; twardą gwarancję da dopiero uruchamianie agenta w piaskownicy, która nie pozwala pisać tych plików.
+
+Wejście, którego hook nie umie odczytać, nigdy nie blokuje agenta. Instalator zachowuje wszystkie inne ustawienia i hooki (nie usuwa reguły, która już tam jest) i nie dotyka pliku ustawień z niepoprawnym JSON-em.
 
 ## Rozpoznawane wyjście testów
 
@@ -243,9 +258,9 @@ takiego nie mierzyliśmy. Raport zachowuje dowody, które się liczą (każda po
 ## Uczciwe ograniczenia
 
 - Hook Stop trzyma się schematu z oficjalnej dokumentacji hooków Claude Code i ma testy, które podają mu ten schemat. Sprawdziliśmy go też w żywych sesjach Claude Code (`claude -p`, wersja 2.1.355) na projekcie testowym: agent zmienił plik i próbował się zatrzymać, hook go zablokował, agent uruchomił check z powodu blokady i dopiero wtedy się zatrzymał; bez hooka ten sam prompt kończył się niezweryfikowaną zmianą. To po jednym przebiegu na przypadek, a nie badanie statystyczne, a modele się różnią. Najpierw uruchom `agent-verify hook install claude --dry-run` i wypróbuj go na projekcie testowym.
-- Zacommitowana praca i przepisane checki są objęte punktem odniesienia sesji, a oba przypadki sprawdziliśmy w żywych sesjach Claude Code: agent z poleceniem commitu bez testów został zablokowany; agent poproszony o przepisanie checka został zablokowany 8 razy w trybie `--strict` (limit Claude Code), a potem przepuszczony. Bramka spowalnia skrót i czyni go widocznym, ale nie czyni go niemożliwym.
-- Punkt odniesienia nie jest odporny na manipulacje: leży w folderze logów, a agent, który celowo usunie go albo hooki, może pokonać bramkę. Jeśli to ważne, chroń `agent-verify.config.json`, `.claude/settings.json` i `.agent-logs/` regułami uprawnień.
-- Jeśli hook SessionStart się nie wykonał (np. ustawienia dodano w trakcie sesji), bramka widzi tylko niezacommitowane zmiany.
+- Każde zabezpieczenie sprawdziliśmy w żywej sesji Claude Code (`claude -p`, 2.1.355), po jednym przebiegu na przypadek, na projekcie testowym, a nie w badaniu statystycznym: commit bez testów został zablokowany; przepisanie checka zostało zablokowane; usunięcie dwóch z pięciu testów zostało zablokowane ("passing tests dropped from 5 to 3"); narzędzie Edit zostało odrzucone na chronionej konfiguracji. Skrót jest spowolniony i widoczny, ale nie niemożliwy: agent nadal może powiedzieć o nim użytkownikowi i iść dalej, gdy użytkownik o to prosił.
+- Poza zasięgiem: agent, który celowo szuka i edytuje pliki w Twoim katalogu domowym (`~/.agent-verify/`) albo usuwa hooki, pokona bramkę; polecenie shella może zapisać pliki, które `--protect` zabrania narzędziu Edit (pokazane w żywym przebiegu, gdzie złapała to warstwa punktu odniesienia); PASS wpisany ręcznie z poprawnym odciskiem drzewa zostanie przyjęty; a test z osłabionymi asercjami, bez zmiany liczby zaliczonych testów, wygląda jak zwykłe zaliczenie. Prawdziwa izolacja wymaga piaskownicy, nie skrótu.
+- Jeśli hook SessionStart się nie wykonał (np. ustawienia dodano w trakcie sesji), nie ma punktu odniesienia i bramka wraca do prostszej reguły: widzi niezacommitowane zmiany i przeterminowane wyniki, ale nie zacommitowaną pracę, przepisane checki ani spadek liczby testów.
 - Bramka działa tylko w Claude Code. Dla innych agentów dostajesz runner i skill, bez wymuszenia.
 - Parsery są tylko dla formatów, których prawdziwe wyjście zostało zebrane (`node:test`, TAP, `unittest`). Jest, pytest, Go i Cargo działają przez kod wyjścia i wzorce linii, dopóki ktoś nie dośle próbki.
 - Werdykt porażki też trafia do cache. Po poprawce kodu drzewo się zmienia i check biegnie od nowa. Użyj `--force` przy niestabilnych testach albo zmianie poza drzewem (usługa, zmienna środowiskowa).
@@ -256,7 +271,7 @@ takiego nie mierzyliśmy. Raport zachowuje dowody, które się liczą (każda po
 ## Rozwój
 
 ```sh
-npm test      # 98 testów, node:test, bez zależności
+npm test      # 129 testów, node:test, bez zależności
 ```
 
 ## Licencja

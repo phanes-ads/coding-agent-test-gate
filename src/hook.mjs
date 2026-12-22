@@ -4,21 +4,52 @@ import os from "node:os";
 import path from "node:path";
 import { resolveCheck } from "./config.mjs";
 import { computeTreeHash, isDirty } from "./hash.mjs";
-import { checkStatus } from "./run.mjs";
-import { checkDefinition, readBaseline, recordBaseline } from "./baseline.mjs";
+import { checkStatus, lastResult } from "./run.mjs";
+import { checkDefinition, readBaseline, readLastBlock, recordBaseline, writeLastBlock } from "./baseline.mjs";
 
 const MARKER = "hook stop";
 const START_MARKER = "hook session-start";
+
+/**
+ * Permission rules `--protect` adds, so that the agent's file-editing tools cannot rewrite the gate, its settings or the cached results.
+ * (Rules cover Claude Code's own edit tools; a shell command that writes files is a different path, see the README.)
+ */
+export const PROTECT_RULES = Object.freeze([
+  "Edit(**/agent-verify.config.json)",
+  "Edit(**/.claude/settings.json)",
+  "Edit(**/.claude/settings.local.json)",
+  "Edit(**/.agent-logs/**)",
+]);
+
+/**
+ * @param {string} text
+ * @returns {any}
+ */
+function parseInput(text) {
+  try {
+    return text.trim() ? JSON.parse(text) : {};
+  } catch {
+    return null;
+  }
+}
+
+/** @param {any} input */
+const sessionIdOf = (input) => (typeof input?.session_id === "string" ? input.session_id : undefined);
 
 /**
  * Decides whether an agent may stop. It may NOT stop while the code it changed has no valid verification:
  * for every required check there must be a PASS that is valid for the CURRENT tree (the same proof as `--status`).
  * A claim in the agent's last message is never evidence; only the runner's stored verdict for this exact tree is.
  *
- * Rules, in order, per check:
+ * With a session baseline (SessionStart hook), per required check:
+ *  - the check was rewritten since the session started (command, summary regex, patterns): blocked, even with a PASS;
+ *  - the number of passing tests dropped below the last PASS before the session: blocked (a deleted test is not a fix);
  *  - a valid PASS for the current tree: fine;
- *  - never run before and the tree is clean (or this is not a git work tree): there is nothing to verify yet, fine;
- *  - anything else (edited since the last run, last run failed, marked stale, never run on a dirty tree): blocked.
+ *  - the tree equals the baseline (nothing changed in this session): fine;
+ *  - otherwise (code changed, committed or not, and no PASS): blocked.
+ * The list of required checks is the union of the configured one and the one recorded at the start, so shortening
+ * `stopGate.checks` mid-session does not drop a check.
+ * Without a baseline: a never-run check on a clean tree is fine, everything else is blocked.
  *
  * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string}} args
  *   `scriptPath`: the running agent-verify script; it is named in the reason so the agent can run the check even when
@@ -26,20 +57,25 @@ const START_MARKER = "hook session-start";
  * @returns {{block: boolean, reason?: string, pending: {name: string, why: string}[]}}
  */
 export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath }) {
-  // Claude Code sets stop_hook_active while it is already continuing because of a stop hook. By default we let it
-  // stop on the second attempt so that a condition that cannot be met never loops; `strict` keeps blocking
-  // (Claude Code itself caps consecutive stop-hook continuations).
-  if (input && input.stop_hook_active === true && !strict) return { block: false, pending: [] };
-  if (!checks.length) return { block: false, pending: [] };
+  const baseline = readBaseline(root, sessionIdOf(input));
+  const required = [...new Set([...checks, ...(baseline?.checks || [])])];
+  // Claude Code sets stop_hook_active while it is already continuing because of a stop hook. The gate keeps judging
+  // on every attempt (a second problem can appear after the first was fixed). It yields only when it would block for
+  // exactly the same reason as last time, so a condition that cannot be met never loops; `strict` never yields
+  // (Claude Code itself caps consecutive stop-hook continuations at 8).
+  const keepBlocking = strict || baseline?.strict === true;
+  const sessionId = sessionIdOf(input);
+  if (!required.length) return { block: false, pending: [] };
 
-  const baseline = readBaseline(root, config);
   const dirty = isDirty(root, config);
   const changedThisSession = baseline ? baseline.treeHash !== computeTreeHash(root, config) : null;
   /** @type {{name: string, why: string}[]} */
   const pending = [];
   /** @type {{name: string, why: string}[]} */
   const rewritten = [];
-  for (const name of checks) {
+  /** @type {{name: string, why: string}[]} */
+  const regressed = [];
+  for (const name of required) {
     if (baseline?.defs?.[name]) {
       let now = null;
       try {
@@ -52,14 +88,37 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
         continue;
       }
     }
-    const status = checkStatus({ root, config, check: resolveCheck(config, [name]) });
-    if (status.valid) continue;
+    /** @type {any} */
+    let check;
+    try {
+      check = resolveCheck(config, [name]);
+    } catch {
+      rewritten.push({ name, why: "the check is no longer defined" });
+      continue;
+    }
+    const status = checkStatus({ root, config, check });
+    if (status.valid) {
+      const before = baseline?.counts?.[name];
+      const now = lastResult({ root, config, check })?.counts?.ok;
+      if (typeof before === "number" && typeof now === "number" && now < before) {
+        regressed.push({ name, why: `passing tests dropped from ${before} to ${now}` });
+      }
+      continue;
+    }
     // With a session baseline, "the agent changed the code" is a fact (the tree differs from the start), even when the
     // changes are already committed. Without one we can only see uncommitted changes.
     const needsProof = baseline ? changedThisSession === true : !(status.reason === "no cached result" && dirty !== true);
     if (needsProof) pending.push({ name, why: status.reason || "not verified" });
   }
-  if (!pending.length && !rewritten.length) return { block: false, pending };
+  if (!pending.length && !rewritten.length && !regressed.length) {
+    writeLastBlock(root, sessionId, null);
+    return { block: false, pending };
+  }
+  const signature = [...pending.map((p) => `pending:${p.name}`), ...rewritten.map((p) => `rewritten:${p.name}`), ...regressed.map((p) => `regressed:${p.name}`)].sort().join("|");
+  if (input && input.stop_hook_active === true && !keepBlocking && readLastBlock(root, sessionId) === signature) {
+    return { block: false, pending: [] };
+  }
+  writeLastBlock(root, sessionId, signature);
 
   const direct = scriptPath ? ` If "agent-verify" is not found, run it as: node "${scriptPath.split(path.sep).join("/")}" <check>.` : "";
   const parts = [];
@@ -78,7 +137,14 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
         `Restore the original definition in agent-verify.config.json and run it, or tell the user plainly that you changed it and why.`,
     );
   }
-  return { block: true, reason: `agent-verify: ${parts.join(" ")}`, pending: [...pending, ...rewritten] };
+  if (regressed.length) {
+    const list = regressed.map((p) => `${p.name} (${p.why})`).join("; ");
+    parts.push(
+      `the number of passing tests went down: ${list}. A deleted or skipped test is not a fix. ` +
+        `Restore the tests, or tell the user plainly which tests you removed and why.`,
+    );
+  }
+  return { block: true, reason: `agent-verify: ${parts.join(" ")}`, pending: [...pending, ...rewritten, ...regressed] };
 }
 
 /**
@@ -96,20 +162,24 @@ export function runSessionStartHook({ stdinText, checks, cwd, loadConfig }) {
   const names = checks.length ? checks : config.stopGate?.checks || [];
   if (!names.length) return { stdout: "", stderr: "" };
   const source = typeof input.source === "string" ? input.source : "startup";
-  recordBaseline({ root, config, checks: names, source, keepExisting: source === "resume" || source === "compact" });
-  return { stdout: "", stderr: "" };
-}
-
-/**
- * @param {string} text
- * @returns {any}
- */
-function parseInput(text) {
-  try {
-    return text.trim() ? JSON.parse(text) : {};
-  } catch {
-    return null;
+  const { file } = recordBaseline({
+    root,
+    config,
+    checks: names,
+    sessionId: sessionIdOf(input),
+    source,
+    keepExisting: source === "resume" || source === "compact",
+  });
+  // remember whether the project asked for strict mode, so that switching it off mid-session changes nothing
+  if (config.stopGate?.strict === true) {
+    try {
+      const b = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (b.strict !== true) fs.writeFileSync(file, JSON.stringify({ ...b, strict: true }, null, 1));
+    } catch {
+      // best effort
+    }
   }
+  return { stdout: "", stderr: "" };
 }
 
 /**
@@ -127,7 +197,8 @@ export function runStopHook({ stdinText, checks, strict, cwd, loadConfig }) {
   const root = path.resolve(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd);
   const config = loadConfig(root);
   const names = checks.length ? checks : config.stopGate?.checks || [];
-  if (!names.length) {
+  const recorded = readBaseline(root, sessionIdOf(input))?.checks || [];
+  if (!names.length && !recorded.length) {
     return { stdout: "", stderr: "agent-verify: no checks configured for the Stop gate (use --check=<name> or stopGate.checks); allowing the stop\n" };
   }
   const script = process.argv[1] && /agent-verify[^/\\]*\.mjs$/.test(process.argv[1]) ? path.resolve(process.argv[1]) : undefined;
@@ -166,11 +237,12 @@ function putHook(settings, event, cmd) {
 }
 
 /**
- * Adds (or updates) the Stop hook in a Claude Code settings file, keeping every other setting and hook.
- * Idempotent. Refuses to touch a settings file that is not valid JSON.
- * @param {{scope?: "project"|"local"|"user", root: string, home?: string, checks?: string[], command?: string, strict?: boolean, dryRun?: boolean}} args
+ * Adds (or updates) the Stop and SessionStart hooks in a Claude Code settings file, keeping every other setting and hook.
+ * Idempotent. Refuses to touch a settings file that is not valid JSON. With `protect`, also adds the PROTECT_RULES
+ * to `permissions.deny` (never removing a rule that is already there).
+ * @param {{scope?: "project"|"local"|"user", root: string, home?: string, checks?: string[], command?: string, strict?: boolean, protect?: boolean, dryRun?: boolean}} args
  */
-export function installClaudeHook({ scope = "project", root, home = os.homedir(), checks = [], command = "agent-verify", strict = false, dryRun = false }) {
+export function installClaudeHook({ scope = "project", root, home = os.homedir(), checks = [], command = "agent-verify", strict = false, protect = false, dryRun = false }) {
   const file = settingsPath(scope, root, home);
   let settings = {};
   if (fs.existsSync(file)) {
@@ -184,17 +256,23 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
   const cmd = `${command} ${MARKER}${checkArg}${strict ? " --strict" : ""}`;
   putHook(settings, "Stop", cmd);
   putHook(settings, "SessionStart", `${command} ${START_MARKER}${checkArg}`);
+  if (protect) {
+    const perms = (/** @type {any} */ (settings).permissions = /** @type {any} */ (settings).permissions || {});
+    const deny = Array.isArray(perms.deny) ? perms.deny : [];
+    for (const rule of PROTECT_RULES) if (!deny.includes(rule)) deny.push(rule);
+    perms.deny = deny;
+  }
   const next = JSON.stringify(settings, null, 2) + "\n";
   const changed = !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== next;
   if (!dryRun && changed) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, next);
   }
-  return { file, command: cmd, changed, dryRun };
+  return { file, command: cmd, changed, dryRun, protect };
 }
 
 /**
- * Removes only the agent-verify Stop hook; everything else stays.
+ * Removes only the agent-verify hooks (and the PROTECT_RULES it added); everything else stays.
  * @param {{scope?: "project"|"local"|"user", root: string, home?: string}} args
  */
 export function uninstallClaudeHook({ scope = "project", root, home = os.homedir() }) {
@@ -216,6 +294,15 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
     removed = true;
     if (kept.length) settings.hooks[event] = kept;
     else delete settings.hooks[event];
+  }
+  if (Array.isArray(settings.permissions?.deny)) {
+    const keptRules = settings.permissions.deny.filter((/** @type {string} */ r) => !PROTECT_RULES.includes(r));
+    if (keptRules.length !== settings.permissions.deny.length) {
+      removed = true;
+      if (keptRules.length) settings.permissions.deny = keptRules;
+      else delete settings.permissions.deny;
+      if (!Object.keys(settings.permissions).length) delete settings.permissions;
+    }
   }
   if (removed) {
     if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;

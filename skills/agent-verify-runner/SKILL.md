@@ -29,7 +29,7 @@ test, lint, build or smoke run, so that raw output never floods your context and
 
 10. **If a Stop gate is installed and it blocks you, do what its reason says:** run the named check and only stop when it returns
     `"ok": true` for the current tree. Do not edit the hook, the config or the settings to get past it, and do not claim a check passed
-    without its verdict; the gate looks at the runner's stored result for the exact tree, not at your words.
+    without its verdict; the gate looks at the runner's stored result for the exact tree, not at your words. Never rewrite a required check or delete tests to make it pass; if the user asked for that, say so plainly.
 
 ## What the JSON tells you
 
@@ -73,8 +73,8 @@ If your tool prints other pass/fail markers, set `okLine` / `failLine` (regexes,
 - While iterating run only the check for the module you changed. Before a push run the full set once, then gate the push with `agent-verify --status <check>`.
 ```
 
-4. Optional, Claude Code only: `agent-verify hook install claude --check=unit` adds a Stop gate. The agent then cannot end a turn
-   while the code it changed has no valid PASS (use `--dry-run` first to see what is written).
+4. Optional, Claude Code only: `agent-verify hook install claude --check=unit --protect` adds a Stop gate (and deny rules for the gate's own files). The agent then cannot end a turn
+   while the code it changed has no valid PASS, while a required check was rewritten, or while the number of passing tests dropped (use `--dry-run` first to see what is written).
 5. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
 
 ## Notes

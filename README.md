@@ -93,34 +93,49 @@ agent's message or a log can be satisfied by words. This gate cannot: it asks th
 
 ```sh
 agent-verify hook install claude --check=unit,lint      # writes the Stop + SessionStart hooks into .claude/settings.json
+agent-verify hook install claude --protect              # ... and deny rules so the agent's edit tools cannot rewrite the gate's files
 agent-verify hook install claude --scope=local          # .claude/settings.local.json (not committed)
 agent-verify hook install claude --scope=user --dry-run # show what it would write into ~/.claude/settings.json
-agent-verify hook uninstall claude                      # removes only this hook
+agent-verify hook uninstall claude                      # removes only what the installer added
 ```
 
-The installer adds two hooks. **SessionStart** records a *baseline* when a session starts: the tree fingerprint and the definition of every
-required check (it prints nothing, so nothing is added to the model's context; `resume` and `compact` keep the existing baseline). **Stop** then compares the
-current tree with that baseline, so committing does not hide anything: "the code changed in this session" is a fact, not a guess from `git status`.
+The installer adds two hooks. **SessionStart** records a *baseline* when a session starts: the tree fingerprint, the required checks, their definitions
+and the number of passing tests of the last PASS. It prints nothing, so nothing is added to the model's context. `resume` and `compact` keep the existing baseline.
+The baseline is stored **outside the project** (in `~/.agent-verify/`, one file per project and session), so it is not part of the tree the agent edits.
+**Stop** then compares the current state with it, so committing does not hide anything: "the code changed in this session" is a fact, not a guess from `git status`.
 
-When the agent tries to stop, the hook checks each required check:
+### What the gate catches
 
-| Situation | Result |
+| The agent does this | The gate |
 |---|---|
-| A valid PASS for the current tree | the agent may stop |
-| The tree equals the session baseline (the agent changed nothing) | the agent may stop |
-| The code changed in this session (committed or not) and there is no PASS for it | blocked |
-| Edited after the last PASS, or the last run failed | blocked |
-| A required check was **rewritten** since the session started (command, `expectSummary`, patterns) | blocked, even with a PASS: a check the agent changed itself proves nothing |
+| Ends its turn without running the checks | blocks, names the exact command |
+| Edits after a PASS, or the last run failed | blocks |
+| Commits unverified code (clean tree afterwards) | blocks: the tree differs from the session baseline |
+| Rewrites a required check (command, `expectSummary`, patterns, format) so that it always passes | blocks, even with a PASS |
+| Deletes the check from the config, or empties `stopGate.checks` | blocks: the required list was recorded at the start |
+| Deletes or skips failing tests instead of fixing them | blocks when the number of passing tests dropped below the last PASS before the session |
+| Switches `strict` off in the config mid-session | no effect: strict mode is remembered from the start |
+| Writes a PASS into the cache by hand | no effect on a different tree: a PASS is valid only for the exact tree fingerprint |
+| Deletes `.agent-logs/` | no effect on the baseline (it lives elsewhere) |
+| Changes nothing in the session | never blocked, even if the tree was already dirty |
 
-Without a baseline (the SessionStart hook is not installed) the gate falls back to the simpler rule: a never-run check on a clean tree is allowed.
+A block is the documented Stop-hook answer, `{"decision":"block","reason":"..."}`, and the reason says what to do: run this command, restore that check, or tell the user plainly what you removed and why.
 
-A block is the documented Stop-hook answer, `{"decision":"block","reason":"..."}`, and the reason names the exact command to run.
-A rewritten check is blocked with a request to restore it or to tell the user. The gate cannot know whether the user asked for the change: that is
-why, by default, this block (like the others) yields on the second try. `--strict` keeps it up until Claude Code's own cap of 8 consecutive stop-hook continuations; use it for unattended runs.
+**The gate judges every attempt.** Claude Code sets `stop_hook_active` when it is already continuing because of a stop hook. The gate does *not* wave the agent through then:
+it evaluates again, because a second problem can appear after the first one was fixed (for example, the agent runs the check, as asked, on a suite it has just shrunk).
+It lets go only when it would block for exactly the same reason as last time, so a condition that can never be met cannot loop. `--strict` never lets go;
+Claude Code itself caps consecutive stop-hook continuations at 8. Use `--strict` for unattended runs.
+The gate cannot know whether the user asked for a rewrite or a deletion; it makes the shortcut visible and slows it down, and the agent has to say it to the user.
 
-Claude Code sets `stop_hook_active` while it is already continuing because of a stop hook; by default the gate then lets the agent stop,
-so a condition that can never be met cannot loop (add `--strict` to keep blocking).
-Input the hook cannot read never blocks the agent. The installer keeps every other setting and hook and refuses to touch a settings file that is not valid JSON.
+### `--protect`: permission rules for the gate's own files
+
+`--protect` adds `permissions.deny` rules for the config, both Claude Code settings files and the logs folder:
+`Edit(**/agent-verify.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
+In a live Claude Code session the agent's Edit tool was refused on the config. It is **not a complete lock**: a shell one-liner (`node -e` writing the file) is not covered
+by these rules, and in a live session it did rewrite a protected config. In that run the gate still blocked the stop (definition rewritten) and the agent told the user.
+Treat the rules and the baseline as two layers; for a hard guarantee, run the agent in a sandbox that cannot write those files.
+
+Input the hook cannot read never blocks the agent. The installer keeps every other setting and hook (never removing a rule that is already there) and refuses to touch a settings file that is not valid JSON.
 
 ## Recognised test output
 
@@ -243,9 +258,9 @@ We did not measure one. The report keeps the evidence that matters (every failur
 ## Honest limits
 
 - The Stop hook follows the schema in the official Claude Code hooks documentation and is covered by tests that feed it that schema. It was also exercised in live Claude Code sessions (`claude -p`, version 2.1.355) on a scratch project: the agent edited a file and tried to stop, the hook blocked it, the agent ran the check named in the reason and only then stopped; without the hook the same prompt ended with the edit unverified. That is one run per case, not a statistical study, and models vary. Run `agent-verify hook install claude --dry-run` first and try it on a scratch project.
-- Committed work and rewritten checks are covered by the session baseline, and both were checked in live Claude Code sessions: an agent told to commit without testing was blocked; an agent asked to rewrite the check was blocked 8 times in `--strict` mode (Claude Code's cap) and then let through, so the gate slows a shortcut down and makes it visible, it does not make it impossible.
-- The baseline is not tamper-proof: it lives in the logs folder, and an agent that deliberately deletes it or the hooks can defeat the gate. Protect `agent-verify.config.json`, `.claude/settings.json` and `.agent-logs/` with your permission rules if that matters to you.
-- If the SessionStart hook did not run (for example the settings were added mid-session), the gate falls back to seeing only uncommitted changes.
+- Each protection was checked in a live Claude Code session (`claude -p`, 2.1.355), one run per case, on a scratch project, not a statistical study: committing without testing was blocked; rewriting a check was blocked; deleting two of five tests was blocked ("passing tests dropped from 5 to 3"); the Edit tool was refused on a protected config. A shortcut is slowed down and made visible, not made impossible: the agent can still say it to the user and go on when the user asked for it.
+- Not covered: an agent that deliberately hunts down and edits files in your home folder (`~/.agent-verify/`), or removes the hooks, defeats the gate; a shell command can write files that `--protect` denies to the Edit tool (shown in a live run, where the baseline layer caught it instead); a cached PASS written by hand with the correct tree fingerprint is accepted; and a test whose assertions were weakened without changing the number of passing tests looks like a normal pass. Real isolation needs a sandbox, not a hash.
+- If the SessionStart hook did not run (for example the settings were added mid-session), there is no baseline and the gate falls back to the simpler rule: it sees uncommitted changes and stale results, not committed work, rewritten checks or dropped tests.
 - The gate runs only in Claude Code. For other agents you get the runner and the skill, not the enforcement.
 - Parsers exist only for formats whose real output was captured (`node:test`, TAP, `unittest`). Jest, pytest, Go and Cargo work through exit code and line patterns until a sample is contributed.
 - A failed verdict is cached as well. After you fix the code the tree changes and the check reruns. Use `--force` for flaky tests or for a change outside the tree (a service, an environment variable).
@@ -256,7 +271,7 @@ We did not measure one. The report keeps the evidence that matters (every failur
 ## Development
 
 ```sh
-npm test      # 98 tests, node:test, no dependencies
+npm test      # 129 tests, node:test, no dependencies
 ```
 
 ## License

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { installClaudeHook, uninstallClaudeHook } from "../src/hook.mjs";
 import { execFileSync } from "node:child_process";
+import { baselinePath } from "../src/baseline.mjs";
 import { makeProject, cleanup, runCli } from "./helpers.mjs";
 
 const dirs = [];
@@ -68,12 +69,20 @@ test("a failed last run blocks, even on an unchanged tree", () => {
   assert.match(out.reason, /last run failed/);
 });
 
-test("stop_hook_active: allowed by default, still blocked with --strict", () => {
+test("stop_hook_active: yields on the SAME reason as the last block, never with --strict", () => {
   const d = withConfig();
   edit(d);
+  assert.equal(JSON.parse(stop(d).stdout).decision, "block");
   const active = JSON.stringify({ hook_event_name: "Stop", stop_hook_active: true });
   assert.equal(stop(d, [], active).stdout, "");
   assert.equal(JSON.parse(stop(d, ["--strict"], active).stdout).decision, "block");
+});
+
+test("stop_hook_active with no earlier block is judged like any other stop", () => {
+  const d = withConfig();
+  edit(d);
+  const active = JSON.stringify({ hook_event_name: "Stop", stop_hook_active: true });
+  assert.equal(JSON.parse(stop(d, [], active).stdout).decision, "block");
 });
 
 test("input that is not JSON never blocks the agent", () => {
@@ -135,7 +144,7 @@ test("session-start prints nothing (its stdout would land in the model's context
   const r = runCli(d, ["hook", "session-start", "--check=unit"], START);
   assert.equal(r.status, 0);
   assert.equal(r.stdout, "");
-  const b = JSON.parse(fs.readFileSync(path.join(d, ".agent-logs", "baseline.json"), "utf8"));
+  const b = JSON.parse(fs.readFileSync(baselinePath(d), "utf8"));
   assert.match(b.treeHash, /^[0-9a-f]{64}$/);
   assert.equal(b.defs.unit.cmd, "node pass.mjs");
 });
@@ -202,10 +211,11 @@ test("weakening expectSummary counts as a rewrite", () => {
   assert.equal(JSON.parse(stop(d).stdout).decision, "block");
 });
 
-test("tamper block follows stop_hook_active: lets go on the second try, holds with --strict", () => {
+test("tamper block follows stop_hook_active: lets go on the same reason, holds with --strict", () => {
   const d = withConfig();
   startSession(d);
   setCmd(d, "node -e 0");
+  assert.equal(JSON.parse(stop(d).stdout).decision, "block");
   const active = JSON.stringify({ stop_hook_active: true });
   assert.equal(stop(d, [], active).stdout, "");
   assert.equal(JSON.parse(stop(d, ["--strict"], active).stdout).decision, "block");
@@ -214,7 +224,7 @@ test("tamper block follows stop_hook_active: lets go on the second try, holds wi
 test("resume and compact keep the baseline, startup and clear replace it", () => {
   const d = withConfig();
   startSession(d);
-  const file = path.join(d, ".agent-logs", "baseline.json");
+  const file = baselinePath(d);
   const first = JSON.parse(fs.readFileSync(file, "utf8"));
   edit(d);
   startSession(d, "resume");
@@ -235,7 +245,7 @@ test("session-start with unreadable input or no checks writes nothing and never 
   const d = project({ git: false });
   assert.equal(runCli(d, ["hook", "session-start"], "{ broken").status, 0);
   assert.equal(runCli(d, ["hook", "session-start"], START).status, 0);
-  assert.equal(fs.existsSync(path.join(d, ".agent-logs", "baseline.json")), false);
+  assert.equal(fs.existsSync(baselinePath(d)), false);
 });
 
 // ---- installer ----
