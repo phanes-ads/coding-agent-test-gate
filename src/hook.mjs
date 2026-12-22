@@ -222,7 +222,9 @@ export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", 
 function shortEvidence(r) {
   const blocks = r.failures.slice(0, 5).map((/** @type {any} */ f) => [f.line, ...f.context.slice(0, 12)].join("\n"));
   if (r.failures.length > 5) blocks.push(`... and ${r.failures.length - 5} more`);
-  return (blocks.length ? blocks.join("\n") : (Array.isArray(r.evidence) ? r.evidence : []).slice(-20).join("\n")).slice(0, 6000);
+  const evidence = Array.isArray(r.evidence) ? r.evidence : [];
+  // next to failures: the error lines that explain them (from the start); without any: the tail
+  return [...blocks, ...(blocks.length ? evidence.slice(0, 20) : evidence.slice(-20))].join("\n").slice(0, 6000);
 }
 
 /**

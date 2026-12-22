@@ -1,0 +1,29 @@
+
+> test
+> node --test
+
+file:///C:/work/project/test/math.test.mjs:3
+import { add } from "../src/math.mjs";
+         ^^^
+SyntaxError: The requested module '../src/math.mjs' does not provide an export named 'add'
+    at #asyncInstantiate (node:internal/modules/esm/module_job:302:21)
+    at async ModuleJob.run (node:internal/modules/esm/module_job:405:5)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:660:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)
+
+Node.js v24.13.0
+✖ test\math.test.mjs (61.5738ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 76.1722
+
+✖ failing tests:
+
+test at test\math.test.mjs:1:1
+✖ test\math.test.mjs (61.5738ms)
+  'test failed'

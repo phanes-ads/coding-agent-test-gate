@@ -90,7 +90,9 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
 
   /** @type {string[]} */
   const evidence = [];
-  if (!ok && failures.length === 0) {
+  // node:test says only 'test failed' about a file that did not load; the real error stands elsewhere in the output
+  const bare = failures.some((f) => f.context.every((l) => /^\s*('test failed')?\s*$/.test(l)));
+  if (!ok && (failures.length === 0 || (parsed && bare))) {
     const seen = new Set();
     lines.forEach((l, i) => {
       if (!ERROR_WORDS.test(l)) return;
@@ -101,7 +103,7 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
         }
       }
     });
-    evidence.push("--- tail ---", ...lines.slice(-tailLines));
+    if (!failures.length) evidence.push("--- tail ---", ...lines.slice(-tailLines));
   }
 
   return {

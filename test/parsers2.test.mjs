@@ -120,3 +120,10 @@ test("pytest summaries with two-word counters are recognised", () => {
   assert.equal(r.format, "pytest");
   assert.equal(r.ok, true);
 });
+
+test("node-test: a test file that does not load brings its real error along, not only 'test failed' (captured from a live run)", () => {
+  const r = run("node-test-load-error", 1);
+  assert.equal(r.failures.length, 1);
+  assert.match((r.evidence ?? []).join("\n"), /does not provide an export named 'add'/);
+  assert.equal(run("node-test-fail", 1).evidence, undefined, "a failure that explains itself needs nothing more");
+});
