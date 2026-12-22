@@ -6,7 +6,7 @@ import path from "node:path";
 import { installClaudeHook, uninstallClaudeHook } from "../src/hook.mjs";
 import { execFileSync } from "node:child_process";
 import { baselinePath } from "../src/baseline.mjs";
-import { makeProject, cleanup, runCli } from "./helpers.mjs";
+import { makeProject, cleanup, runCli, letsGo } from "./helpers.mjs";
 
 const dirs = [];
 const track = (d) => (dirs.push(d), d);
@@ -74,7 +74,7 @@ test("stop_hook_active: yields on the SAME reason as the last block, never with 
   edit(d);
   assert.equal(JSON.parse(stop(d).stdout).decision, "block");
   const active = JSON.stringify({ hook_event_name: "Stop", stop_hook_active: true });
-  assert.equal(stop(d, [], active).stdout, "");
+  letsGo(stop(d, [], active).stdout);
   assert.equal(JSON.parse(stop(d, ["--strict"], active).stdout).decision, "block");
 });
 
@@ -217,7 +217,7 @@ test("tamper block follows stop_hook_active: lets go on the same reason, holds w
   setCmd(d, "node -e 0");
   assert.equal(JSON.parse(stop(d).stdout).decision, "block");
   const active = JSON.stringify({ stop_hook_active: true });
-  assert.equal(stop(d, [], active).stdout, "");
+  letsGo(stop(d, [], active).stdout);
   assert.equal(JSON.parse(stop(d, ["--strict"], active).stdout).decision, "block");
 });
 

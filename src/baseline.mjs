@@ -27,6 +27,7 @@ import { stateDir } from "./seal.mjs";
  * @property {Record<string, any>} defs        check name -> its definition when the session started
  * @property {boolean} [late]                  recorded by a later prompt because the session had none: earlier changes are not covered
  * @property {import("./integrity.mjs").Snapshot} [integrity]  assertions, skip markers and test configuration
+ * @property {string[]} [watch]                 stopGate.watch when the session started
  * @property {Record<string, number>} counts   check name -> passing tests of its last PASS before the session
  */
 
@@ -141,8 +142,8 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   fs.mkdirSync(path.dirname(file), { recursive: true });
   prune(path.dirname(file));
   /** @type {Baseline} */
-  const b = { treeHash: computeTreeHash(root, config), at: new Date().toISOString(), source, checks: [...checks], defs, counts, ...(late ? { late } : {}) };
-  if (config.stopGate?.assertions !== false) b.integrity = snapshot(root, commandsOf(defs));
+  const b = { treeHash: computeTreeHash(root, config), at: new Date().toISOString(), source, checks: [...checks], defs, counts, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [] };
+  if (config.stopGate?.assertions !== false) b.integrity = snapshot(root, commandsOf(defs), config.stopGate?.watch);
   fs.writeFileSync(file, JSON.stringify(b, null, 1));
   return { written: true, file };
 }

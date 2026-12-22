@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -69,4 +70,11 @@ export function runCli(cwd, args, input = "") {
     // not JSON (help, version, usage errors)
   }
   return { status: r.status, stdout: r.stdout || "", stderr: r.stderr || "", lines, json };
+}
+
+/** The gate does not block any more, but it tells the user that the proof is missing. @param {string} stdout */
+export function letsGo(stdout) {
+  const out = JSON.parse(stdout);
+  assert.deepEqual(Object.keys(out), ["systemMessage"]);
+  assert.match(out.systemMessage, /still not satisfied: unit \([^]*Treat this work as unverified/);
 }

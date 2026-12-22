@@ -106,10 +106,15 @@ test("a timeout kills the run and fails with exit code 124", () => {
 
 test("after a timeout the process ends promptly (no leftover fallback timer keeps it alive)", () => {
   const d = project();
-  const t0 = Date.now();
-  runCli(d, ["node hang.mjs", "--timeout=500"]);
-  // 500 ms limit + process start + git hashing; the old 3 s fallback timer pushed this above 3.5 s
-  assert.ok(Date.now() - t0 < 3000, `took ${Date.now() - t0} ms`);
+  const timed = (/** @type {string[]} */ args) => {
+    const t0 = Date.now();
+    runCli(d, args);
+    return Date.now() - t0;
+  };
+  // measured against a normal run, so a busy machine does not decide: 500 ms limit against the old 3 s fallback timer
+  const normal = timed(["node pass.mjs", "--force"]);
+  const hung = timed(["node hang.mjs", "--timeout=500"]);
+  assert.ok(hung - normal < 2800, `took ${hung} ms, a normal run ${normal} ms`);
 });
 
 test("a timed-out run is never reused from the cache", () => {

@@ -45,20 +45,20 @@ test("a baseline recorded at the project root is still used when the Stop hook i
   assert.match(out.reason, /unit/);
 });
 
-test("CLAUDE_PROJECT_DIR wins when the reported cwd is inside it", () => {
+test("CLAUDE_PROJECT_DIR wins when the reported cwd is inside it", async () => {
   const d = project({ files: { "agent-verify.config.json": gateConfig, "src/lib.mjs": "x\n" } });
   fs.appendFileSync(path.join(d, "src", "lib.mjs"), "y\n");
-  const r = runStopHook({ stdinText: JSON.stringify({ cwd: path.join(d, "src") }), checks: [], strict: false, cwd: d, env: { CLAUDE_PROJECT_DIR: d }, loadConfig });
+  const r = await runStopHook({ stdinText: JSON.stringify({ cwd: path.join(d, "src") }), checks: [], strict: false, cwd: d, env: { CLAUDE_PROJECT_DIR: d }, loadConfig });
   assert.equal(JSON.parse(r.stdout).decision, "block");
   const ss = runSessionStartHook({ stdinText: JSON.stringify({ cwd: path.join(d, "src"), session_id: "s-env" }), checks: [], cwd: d, env: { CLAUDE_PROJECT_DIR: d }, loadConfig });
   assert.equal(ss.stderr, "");
 });
 
-test("CLAUDE_PROJECT_DIR is ignored when the cwd is somewhere else entirely", () => {
+test("CLAUDE_PROJECT_DIR is ignored when the cwd is somewhere else entirely", async () => {
   const a = project({ files: { "agent-verify.config.json": gateConfig } });
   const b = project({ files: { "agent-verify.config.json": gateConfig } });
   fs.appendFileSync(path.join(b, "pass.mjs"), "// edit\n");
-  const r = runStopHook({ stdinText: JSON.stringify({ cwd: b }), checks: [], strict: false, cwd: a, env: { CLAUDE_PROJECT_DIR: a }, loadConfig });
+  const r = await runStopHook({ stdinText: JSON.stringify({ cwd: b }), checks: [], strict: false, cwd: a, env: { CLAUDE_PROJECT_DIR: a }, loadConfig });
   assert.equal(JSON.parse(r.stdout).decision, "block", "judged b, not a");
 });
 

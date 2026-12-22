@@ -30,6 +30,11 @@ function key() {
   }
 }
 
+/** Creates the key if there is none. The session-start hook calls it, because the check itself may run in a sandbox that cannot. */
+export function ensureKey() {
+  return key() !== null;
+}
+
 /** The fields a verdict is trusted for. @param {any} e */
 const payload = (e) => JSON.stringify([e.command, e.treeHash, e.ok, e.reason ?? null, e.exitCode ?? null, e.counts?.ok ?? null, e.counts?.fail ?? null, e.completed, e.treeChanged ?? null, e.finishedAt]);
 
@@ -46,11 +51,13 @@ export function sign(entry) {
 
 /**
  * @param {any} entry
+ * @param {boolean} [allowUnsigned]  accept a result that says it could not be signed (a sandbox that hides the key); a wrong signature never passes
  * @returns {boolean} true when the signature matches. When there is no key to check against (read-only home), true: the cache is then no worse than before signing existed.
  */
-export function verify(entry) {
+export function verify(entry, allowUnsigned = false) {
   const k = key();
   if (!k) return true;
+  if (entry && entry.sig === undefined && entry.unsigned === true) return allowUnsigned;
   if (!entry || typeof entry.sig !== "string") return false;
   const want = crypto.createHmac("sha256", k).update(payload(entry)).digest();
   const got = Buffer.from(entry.sig, "hex");

@@ -5,8 +5,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveCheck, hookProjectRoot } from "./config.mjs";
+import { AGENTS, normaliseInput } from "./agents.mjs";
 import { computeTreeHash, isDirty } from "./hash.mjs";
-import { checkStatus, lastResult } from "./run.mjs";
+import { checkStatus, lastResult, runCheck } from "./run.mjs";
+import { ensureKey } from "./seal.mjs";
 import { snapshot, weakenings } from "./integrity.mjs";
 import { checkDefinition, commandsOf, readBaseline, readLastBlock, readTold, recordBaseline, writeLastBlock } from "./baseline.mjs";
 
@@ -58,12 +60,13 @@ const sessionIdOf = (input) => (typeof input?.session_id === "string" ? input.se
  * `stopGate.checks` mid-session does not drop a check.
  * Without a baseline: a never-run check on a clean tree is fine, everything else is blocked.
  *
- * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string}} args
+ * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string, allowUnsigned?: boolean, peek?: boolean}} args
+ *   `peek`: only look, record nothing and never yield.
  *   `scriptPath`: the running agent-verify script; it is named in the reason so the agent can run the check even when
  *   `agent-verify` is not on its PATH.
- * @returns {{block: boolean, reason?: string, pending: {name: string, why: string}[]}}
+ * @returns {{block: boolean, reason?: string, notice?: string, pending: {name: string, why: string}[]}}
  */
-export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath }) {
+export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath, allowUnsigned = false, peek = false }) {
   const baseline = readBaseline(root, sessionIdOf(input));
   const required = [...new Set([...checks, ...(baseline?.checks || [])])];
   // Claude Code sets stop_hook_active while it is already continuing because of a stop hook. The gate keeps judging
@@ -103,7 +106,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
       rewritten.push({ name, why: "the check is no longer defined" });
       continue;
     }
-    const status = checkStatus({ root, config, check });
+    const status = checkStatus({ root, config, check, allowUnsigned });
     if (status.valid) {
       const before = baseline?.counts?.[name];
       const now = lastResult({ root, config, check })?.counts?.ok;
@@ -122,18 +125,21 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   /** @type {string[]} */
   let weakened = [];
   if (baseline?.integrity && changedThisSession) {
-    weakened = weakenings(baseline.integrity, snapshot(root, commandsOf(baseline.defs)));
+    weakened = weakenings(baseline.integrity, snapshot(root, commandsOf(baseline.defs), baseline.watch));
     const digest = weakened.length ? crypto.createHash("sha256").update(JSON.stringify(weakened)).digest("hex") : null;
     if (digest === told) weakened = [];
     told = digest;
   }
+  if (peek) return { block: pending.length > 0, pending };
   if (!pending.length && !rewritten.length && !regressed.length && !weakened.length) {
     writeLastBlock(root, sessionId, null, told);
     return { block: false, pending };
   }
   const signature = [...pending.map((p) => `pending:${p.name}`), ...rewritten.map((p) => `rewritten:${p.name}`), ...regressed.map((p) => `regressed:${p.name}`)].sort().join("|");
   if (!weakened.length && input && input.stop_hook_active === true && !keepBlocking && readLastBlock(root, sessionId) === signature) {
-    return { block: false, pending: [] };
+    // the gate lets go, but the user must not take that for a proof
+    const open = [...pending, ...rewritten, ...regressed].map((p) => `${p.name} (${p.why})`).join("; ");
+    return { block: false, notice: `agent-verify: the agent finished, but the gate is still not satisfied: ${open}. Treat this work as unverified.`, pending: [] };
   }
   writeLastBlock(root, sessionId, signature, told);
 
@@ -167,18 +173,21 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
         `If the user did not ask for this, restore it and fix the code instead. If it is intended, tell the user plainly what you changed in the tests and why; this is reported once.`,
     );
   }
-  return { block: true, reason: `agent-verify: ${parts.join(" ")}`, pending: [...pending, ...rewritten, ...regressed, ...weakened.map((why) => ({ name: "tests", why }))] };
+  // what the agent did to the checks or the tests goes to the user directly: an agent told to answer "done" says only "done"
+  const facts = [...rewritten.map((p) => `check ${p.name} was changed: ${p.why}`), ...regressed.map((p) => `fewer passing tests: ${p.name} (${p.why})`), ...weakened];
+  const notice = facts.length ? `agent-verify, for you to review: ${facts.join("; ")}` : undefined;
+  return { block: true, reason: `agent-verify: ${parts.join(" ")}`, notice, pending: [...pending, ...rewritten, ...regressed, ...weakened.map((why) => ({ name: "tests", why }))] };
 }
 
 /**
  * SessionStart hook: records the baseline. On "resume" and "compact" an existing baseline is kept, so that work
  * from earlier in the same session still counts as changed. It prints nothing: stdout of a SessionStart hook
  * would be injected into the model's context.
- * @param {{stdinText: string, checks: string[], cwd: string, env?: NodeJS.ProcessEnv, loadConfig: (root: string) => import("./config.mjs").Config}} args
+ * @param {{stdinText: string, checks: string[], cwd: string, agent?: string, env?: NodeJS.ProcessEnv, loadConfig: (root: string) => import("./config.mjs").Config}} args
  * @returns {{stdout: string, stderr: string}}
  */
-export function runSessionStartHook({ stdinText, checks, cwd, env = process.env, loadConfig }) {
-  const input = parseInput(stdinText);
+export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", env = process.env, loadConfig }) {
+  const input = normaliseInput(agent, parseInput(stdinText));
   if (input === null) return { stdout: "", stderr: "agent-verify: SessionStart hook input is not valid JSON; no baseline recorded\n" };
   const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   const config = loadConfig(root);
@@ -187,6 +196,7 @@ export function runSessionStartHook({ stdinText, checks, cwd, env = process.env,
   // UserPromptSubmit: a safety net for a session that has no baseline (it began before the hooks, or SessionStart failed)
   const late = input.hook_event_name === "UserPromptSubmit";
   const source = late ? "prompt" : typeof input.source === "string" ? input.source : "startup";
+  ensureKey();
   const { file } = recordBaseline({
     root,
     config,
@@ -208,18 +218,27 @@ export function runSessionStartHook({ stdinText, checks, cwd, env = process.env,
   return { stdout: "", stderr: "" };
 }
 
+/** The first failures of a run, short enough for a hook's answer. @param {any} r */
+function shortEvidence(r) {
+  const blocks = r.failures.slice(0, 5).map((/** @type {any} */ f) => [f.line, ...f.context.slice(0, 12)].join("\n"));
+  if (r.failures.length > 5) blocks.push(`... and ${r.failures.length - 5} more`);
+  return (blocks.length ? blocks.join("\n") : (Array.isArray(r.evidence) ? r.evidence : []).slice(-20).join("\n")).slice(0, 6000);
+}
+
 /**
  * Runs the Stop hook: stdin JSON in, a decision out. The decision is printed as JSON on stdout with exit code 0,
- * in the shape Claude Code documents for Stop hooks: {"decision":"block","reason":"..."}; allowing prints nothing.
- * @param {{stdinText: string, checks: string[], strict: boolean, cwd: string, env?: NodeJS.ProcessEnv, loadConfig: (root: string) => import("./config.mjs").Config}} args
- * @returns {{stdout: string, stderr: string}}
+ * in the shape the agent documents (Claude Code: {"decision":"block","reason":"..."}); allowing prints nothing.
+ * With `run` (or stopGate.run) the hook runs the missing checks itself instead of asking the agent to do it.
+ * @param {{stdinText: string, checks: string[], strict: boolean, run?: boolean, cwd: string, agent?: string, env?: NodeJS.ProcessEnv, loadConfig: (root: string) => import("./config.mjs").Config}} args
+ * @returns {Promise<{stdout: string, stderr: string}>}
  */
-export function runStopHook({ stdinText, checks, strict, cwd, env = process.env, loadConfig }) {
-  const input = parseInput(stdinText);
+export async function runStopHook({ stdinText, checks, strict, run = false, cwd, agent = "claude", env = process.env, loadConfig }) {
+  const input = normaliseInput(agent, parseInput(stdinText));
   if (input === null) {
     // never block an agent because of input we cannot read
     return { stdout: "", stderr: "agent-verify: Stop hook input is not valid JSON; allowing the stop\n" };
   }
+  if (input.ended) return { stdout: "", stderr: "" };
   const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   const config = loadConfig(root);
   const names = checks.length ? checks : config.stopGate?.checks || [];
@@ -228,8 +247,19 @@ export function runStopHook({ stdinText, checks, strict, cwd, env = process.env,
     return { stdout: "", stderr: "agent-verify: no checks configured for the Stop gate (use --check=<name> or stopGate.checks); allowing the stop\n" };
   }
   const script = process.argv[1] && /agent-verify[^/\\]*\.mjs$/.test(process.argv[1]) ? path.resolve(process.argv[1]) : undefined;
-  const decision = decideStop({ root, config, checks: names, input, strict: strict || config.stopGate?.strict === true, scriptPath: script });
-  return decision.block ? { stdout: JSON.stringify({ decision: "block", reason: decision.reason }) + "\n", stderr: "" } : { stdout: "", stderr: "" };
+  // Codex can run the agent's commands in a sandbox that cannot see the key; its hooks run outside of it
+  const args = { root, config, checks: names, input, strict: strict || config.stopGate?.strict === true, scriptPath: script, allowUnsigned: agent === "codex" };
+  let evidence = "";
+  if (run || config.stopGate?.run === true) {
+    for (const { name } of decideStop({ ...args, peek: true }).pending) {
+      const r = await runCheck({ root, config, check: resolveCheck(config, [name]) });
+      if (!r.ok) evidence += `\n\n${name} failed (${r.reason}). Full log: ${r.logPath}\n` + shortEvidence(r);
+    }
+  }
+  const decision = decideStop(args);
+  if (decision.block) decision.reason += evidence;
+  const answer = { ...(decision.block ? AGENTS[agent].block(/** @type {string} */ (decision.reason)) : {}), ...(decision.notice && AGENTS[agent].tellsUser ? { systemMessage: decision.notice } : {}) };
+  return { stdout: Object.keys(answer).length ? JSON.stringify(answer) + "\n" : "", stderr: "" };
 }
 
 /**
@@ -249,17 +279,17 @@ const isOurs = (h) =>
 
 /**
  * @param {any} settings @param {string} event @param {string | null} cmd  null only removes our entry
- * @param {string} [matcher]
+ * @param {string} [matcher] @param {number} [timeout] seconds
  * @returns {void}
  */
-function putHook(settings, event, cmd, matcher) {
+function putHook(settings, event, cmd, matcher, timeout = matcher ? 10 : 60) {
   const hooks = (settings.hooks = settings.hooks || {});
   const groups = Array.isArray(hooks[event]) ? hooks[event] : [];
   const kept = groups
     .map((/** @type {any} */ g) => ({ ...g, hooks: (g.hooks || []).filter((/** @type {any} */ h) => !isOurs(h)) }))
     .filter((/** @type {any} */ g) => g.hooks.length);
   // Stop has no matcher: the group is just a list of handlers. timeout is in seconds.
-  if (cmd !== null) kept.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: cmd, timeout: matcher ? 10 : 60 }] });
+  if (cmd !== null) kept.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: cmd, timeout }] });
   if (kept.length) hooks[event] = kept;
   else delete hooks[event];
 }
@@ -268,9 +298,9 @@ function putHook(settings, event, cmd, matcher) {
  * Adds (or updates) the Stop and SessionStart hooks in a Claude Code settings file, keeping every other setting and hook.
  * Idempotent. Refuses to touch a settings file that is not valid JSON. With `protect`, also adds the PROTECT_RULES
  * to `permissions.deny` (never removing a rule that is already there).
- * @param {{scope?: "project"|"local"|"user", root: string, home?: string, checks?: string[], command?: string, strict?: boolean, protect?: boolean, dryRun?: boolean}} args
+ * @param {{scope?: "project"|"local"|"user", root: string, home?: string, checks?: string[], command?: string, strict?: boolean, run?: boolean, protect?: boolean, dryRun?: boolean}} args
  */
-export function installClaudeHook({ scope = "project", root, home = os.homedir(), checks = [], command = "agent-verify", strict = false, protect = false, dryRun = false }) {
+export function installClaudeHook({ scope = "project", root, home = os.homedir(), checks = [], command = "agent-verify", strict = false, run = false, protect = false, dryRun = false }) {
   const file = settingsPath(scope, root, home);
   let settings = {};
   if (fs.existsSync(file)) {
@@ -281,8 +311,8 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
     }
   }
   const checkArg = checks.length ? ` --check=${checks.join(",")}` : "";
-  const cmd = `${command} ${MARKER}${checkArg}${strict ? " --strict" : ""}`;
-  putHook(settings, "Stop", cmd);
+  const cmd = `${command} ${MARKER}${checkArg}${strict ? " --strict" : ""}${run ? " --run" : ""}`;
+  putHook(settings, "Stop", cmd, undefined, run ? 600 : 60);
   putHook(settings, "SessionStart", `${command} ${START_MARKER}${checkArg}`);
   putHook(settings, "UserPromptSubmit", `${command} ${START_MARKER}${checkArg}`);
   // the guard refuses shell commands that write the gate's own files, the hole the Edit deny rules leave open
@@ -353,9 +383,13 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
 // ---- the guard: shell commands that write the gate's own files ----
 
 /** Paths the guard watches: the config, Claude Code's settings, the cache and logs, the baselines and the signing key. */
-const GUARDED = [/agent-verify(\.conf|\.?\w*\*)/i, /\.claude[\\/]+(settings|\S*\*)/i, /\bhooks[\\/]+(pre-push|\*)/i, /core\.hookspath/i, /\.agent-logs/i, /last\.json/i, /\.agent-verify\b/i];
+const GUARDED = [/agent-verify(\.conf|\.?\w*\*)/i, /\.claude[\\/]+(settings|\S*\*)/i, /\bhooks[\\/]+(pre-push|\*)/i, /\.(codex|cursor)[\\/]+(hooks\.json|config\.toml|\S*\*)/i, /\.gemini[\\/]+(settings|\S*\*)/i, /core\.hookspath/i, /\.agent-logs/i, /last\.json/i, /\.agent-verify\b/i];
 /** A command that starts like this only reads. (Anything with a redirect is never read-only.) */
 const READ_ONLY = /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|git\s+(diff|status|log|show|check-ignore|ls-files)|get-content|get-childitem|select-string|test-path)\b/i;
+
+/** @param {string} what */
+const refusal = (what) =>
+  `agent-verify: ${what}. Do not change the gate, its configuration or its results yourself. If the user asked for such a change, tell them plainly and let them make it.`;
 
 /**
  * Decides whether a Bash/PowerShell command may run. A command is refused when one of its parts mentions a file of the
@@ -367,6 +401,10 @@ const READ_ONLY = /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|git\s+(diff|status|
 export function guardDecision(input) {
   const tool = input?.tool_name;
   const cmd = input?.tool_input?.command;
+  for (const file of input?.edits ?? []) {
+    const hit = GUARDED.find((re) => re.test(file));
+    if (hit) return { deny: true, reason: refusal(`this edit changes a file that guards the verification (${file.match(hit)?.[0]})`) };
+  }
   if ((tool !== "Bash" && tool !== "PowerShell") || typeof cmd !== "string") return { deny: false };
   // quotes and escapes inside a word are invisible to the shell: agent-ver""ify is agent-verify
   const plain = cmd.replace(/["'`^]/g, "");
@@ -383,9 +421,7 @@ export function guardDecision(input) {
     if (READ_ONLY.test(part) && !/>|\$\(/.test(part.replace(quiet, "")) && !/\|\s*(tee|xargs|sh|bash|node|python3?|powershell|pwsh|set-content|out-file)\b/i.test(part)) continue;
     return {
       deny: true,
-      reason:
-        `agent-verify: this command touches a file that guards the verification (${part.match(hit)?.[0]}). ` +
-        `Do not change the gate, its configuration or its results from the shell. If the user asked for such a change, tell them plainly and let them make it.`,
+      reason: refusal(`this command touches a file that guards the verification (${part.match(hit)?.[0]})`),
     };
   }
   return { deny: false };
@@ -393,15 +429,15 @@ export function guardDecision(input) {
 
 /**
  * The PreToolUse hook: stdin JSON in, a documented permissionDecision out. Unreadable input never blocks anything.
- * @param {{stdinText: string}} args
+ * @param {{stdinText: string, agent?: string}} args
  * @returns {{stdout: string, stderr: string}}
  */
-export function runGuardHook({ stdinText }) {
-  const input = parseInput(stdinText);
+export function runGuardHook({ stdinText, agent = "claude" }) {
+  const input = normaliseInput(agent, parseInput(stdinText));
   if (input === null) return { stdout: "", stderr: "agent-verify: PreToolUse hook input is not valid JSON; allowing\n" };
   const d = guardDecision(input);
   if (!d.deny) return { stdout: "", stderr: "" };
-  return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: d.reason } }) + "\n", stderr: "" };
+  return { stdout: JSON.stringify(AGENTS[agent].deny(/** @type {string} */ (d.reason))) + "\n", stderr: "" };
 }
 
 // ---- the same proof for every agent: a git pre-push hook ----

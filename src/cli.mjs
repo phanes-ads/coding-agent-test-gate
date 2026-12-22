@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, resolveCheck, findProjectRoot, CONFIG_FILE } from "./config.mjs";
 import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
+import { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
 import { runStopHook, runSessionStartHook, runGuardHook, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
 const HELP = `agent-verify - a deterministic verification runner for AI coding agents
@@ -14,12 +15,14 @@ Usage:
   agent-verify --status <check-name | "shell command">      is the cached PASS valid for the CURRENT tree? (exit 0 = yes)
   agent-verify --mark-stale                                  invalidate every cached result
   agent-verify init [--force]                                write ${CONFIG_FILE} from what the project declares
-  agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--protect] [--dry-run]
+  agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
   agent-verify hook uninstall claude [--scope=project|local|user]
+  agent-verify hook install codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
+  agent-verify hook uninstall codex|gemini|cursor [--scope=project|user]
   agent-verify hook install git [--check=a,b] [--force] [--dry-run]    a pre-push hook for ANY agent: no push without a valid PASS
   agent-verify hook uninstall git
   agent-verify hook guard                                    the PreToolUse hook (installed by --protect): refuses shell writes to the gate's files
-  agent-verify hook stop [--check=a,b] [--strict]            the Stop hook itself (reads Claude Code's JSON on stdin)
+  agent-verify hook stop [--check=a,b] [--strict] [--run]    the Stop hook itself (reads Claude Code's JSON on stdin)
   agent-verify hook session-start [--check=a,b]              the SessionStart hook: records the baseline the Stop gate compares with
   agent-verify --version | --help
 
@@ -42,7 +45,9 @@ export function parseArgs(argv) {
     version: false,
     strict: false,
     dryRun: false,
+    run: false,
     protect: false,
+    agent: "claude",
     checks: /** @type {string[]} */ ([]),
     positional: /** @type {string[]} */ ([]),
   };
@@ -56,6 +61,7 @@ export function parseArgs(argv) {
     if (a === "--force") out.force = true;
     else if (a === "--mark-stale") out.markStale = true;
     else if (a === "--strict") out.strict = true;
+    else if (a === "--run") out.run = true;
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--protect") out.protect = true;
     else if (a === "--help" || a === "-h") out.help = true;
@@ -67,7 +73,10 @@ export function parseArgs(argv) {
       out.timeoutMs = n;
     } else if (a.startsWith("--cwd=")) out.cwd = a.slice("--cwd=".length);
     else if (a.startsWith("--check=")) out.checks = a.slice("--check=".length).split(",").map((s) => s.trim()).filter(Boolean);
-    else if (a.startsWith("--scope=")) out.scope = a.slice("--scope=".length);
+    else if (a.startsWith("--agent=")) {
+      out.agent = a.slice("--agent=".length);
+      if (!Object.hasOwn(AGENTS, out.agent)) return { ...out, error: `unknown agent: ${out.agent} (${Object.keys(AGENTS).join(", ")})` };
+    } else if (a.startsWith("--scope=")) out.scope = a.slice("--scope=".length);
     else if (a.startsWith("--command=")) out.commandName = a.slice("--command=".length);
     else if (a.startsWith("--")) return { ...out, error: `unknown option: ${a}` };
     else out.positional.push(a);
@@ -123,20 +132,20 @@ export async function main(argv, io = {}) {
     if (sub === "hook") {
       if (target === "stop") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
-        const r = runStopHook({ stdinText, checks: args.checks, strict: args.strict, cwd: root, loadConfig });
+        const r = await runStopHook({ stdinText, checks: args.checks, run: args.run, strict: args.strict, cwd: root, agent: args.agent, loadConfig });
         if (r.stdout) stdout.write(r.stdout);
         if (r.stderr) stderr.write(r.stderr);
         return 0;
       }
       if (target === "session-start") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
-        const r = runSessionStartHook({ stdinText, checks: args.checks, cwd: root, loadConfig });
+        const r = runSessionStartHook({ stdinText, checks: args.checks, cwd: root, agent: args.agent, loadConfig });
         if (r.stderr) stderr.write(r.stderr);
         return 0;
       }
       if (target === "guard") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
-        const r = runGuardHook({ stdinText });
+        const r = runGuardHook({ stdinText, agent: args.agent });
         if (r.stdout) stdout.write(r.stdout);
         if (r.stderr) stderr.write(r.stderr);
         return 0;
@@ -159,12 +168,26 @@ export async function main(argv, io = {}) {
         }
         const res =
           target === "install"
-            ? installClaudeHook({ scope, root, home: io.home, checks: args.checks, command: args.commandName, strict: args.strict, protect: args.protect, dryRun: args.dryRun })
+            ? installClaudeHook({ scope, root, home: io.home, checks: args.checks, command: args.commandName, strict: args.strict, run: args.run, protect: args.protect, dryRun: args.dryRun })
             : uninstallClaudeHook({ scope, root, home: io.home });
         stdout.write(JSON.stringify(res) + "\n");
         return 0;
       }
-      stderr.write("usage: agent-verify hook install|uninstall claude|git | hook stop | hook session-start | hook guard | hook pre-push\n");
+      const other = args.positional[2];
+      if ((target === "install" || target === "uninstall") && other && Object.hasOwn(AGENTS, other)) {
+        const scope = args.scope ?? "project";
+        if (scope !== "project" && scope !== "user") {
+          stderr.write(`invalid --scope: ${scope} (project or user)\n`);
+          return 2;
+        }
+        const res =
+          target === "install"
+            ? installAgentHook({ agent: other, scope, root, home: io.home, checks: args.checks, command: args.commandName, strict: args.strict, run: args.run, protect: args.protect, dryRun: args.dryRun })
+            : uninstallAgentHook({ agent: other, scope, root, home: io.home });
+        stdout.write(JSON.stringify(res) + "\n");
+        return 0;
+      }
+      stderr.write("usage: agent-verify hook install|uninstall claude|codex|gemini|cursor|git | hook stop | hook session-start | hook guard | hook pre-push\n");
       return 2;
     }
 

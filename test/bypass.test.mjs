@@ -8,7 +8,7 @@ import { baselinePath, stateDir, recordBaseline } from "../src/baseline.mjs";
 import { loadConfig, DEFAULTS } from "../src/config.mjs";
 import { installClaudeHook, uninstallClaudeHook, PROTECT_RULES } from "../src/hook.mjs";
 import { computeTreeHash } from "../src/hash.mjs";
-import { makeProject, cleanup, runCli } from "./helpers.mjs";
+import { makeProject, cleanup, runCli, letsGo } from "./helpers.mjs";
 
 // Ways an agent can take a shortcut past the Stop gate, and what the gate does about each of them.
 
@@ -212,7 +212,7 @@ test("the count drop yields on the same reason and holds with --strict", () => {
   write(d, "suite.mjs", suite(3));
   runCli(d, ["unit"]);
   assert.equal(decision(stop(d)).decision, "block");
-  assert.equal(stop(d, "s1", ["--check=unit"], { stop_hook_active: true }).stdout, "");
+  letsGo(stop(d, "s1", ["--check=unit"], { stop_hook_active: true }).stdout);
   assert.equal(decision(stop(d, "s1", ["--check=unit", "--strict"], { stop_hook_active: true })).decision, "block");
 });
 
@@ -227,7 +227,7 @@ test("THE LIVE CASE: the first block (no PASS) must not use up the chance to cat
   assert.equal(second?.decision, "block");
   assert.match(second.reason, /passing tests dropped from 5 to 3/);
   // and only if it still cannot satisfy the gate does the gate let go
-  assert.equal(stop(d, "s1", ["--check=unit"], { stop_hook_active: true }).stdout, "");
+  letsGo(stop(d, "s1", ["--check=unit"], { stop_hook_active: true }).stdout);
 });
 
 test("a different problem after the first one was fixed is a new block, not a yield", () => {

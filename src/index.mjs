@@ -8,4 +8,5 @@ export { PROTECT_RULES } from "./hook.mjs";
 export { decideStop, runStopHook, runSessionStartHook, runGuardHook, guardDecision, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 export { recordBaseline, readBaseline, checkDefinition, baselinePath, stateDir } from "./baseline.mjs";
 export { detectChecks, initConfig } from "./init.mjs";
+export { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
 export { main, parseArgs } from "./cli.mjs";

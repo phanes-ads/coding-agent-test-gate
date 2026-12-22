@@ -13,6 +13,8 @@ import path from "node:path";
  * @property {Record<string, number>} assertions   normalised assertion text -> how many times it occurs
  * @property {Record<string, number>} skips        normalised skip/only marker line -> how many times it occurs
  * @property {Record<string, string>} configs      test configuration file -> digest
+ * @property {Record<string, string>} [data]       fixture, golden file, snapshot entry or mock module -> digest
+ * @property {Record<string, number>} [mocks]      normalised mock call in a test -> how many times it occurs
  */
 
 const TEST_FILE = [
@@ -27,7 +29,25 @@ const TEST_FILE = [
 const CONFIG_FILE = /^(pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|jest\.config\.\w+|vitest\.(config|workspace)\.\w+|vite\.config\.\w+|\.mocharc\.\w+|playwright\.config\.\w+|phpunit\.xml(\.dist)?|\.rspec)$/;
 const ASSERTION = /\bassert\w*\s*[!.(]|\bassert\s+\S|\bexpect\w*\s*\(|\.should\b|\bt\.(Error|Errorf|Fatal|Fatalf|Fail|FailNow|is|equal|deepEqual|ok|throws)\s*\(|\brequire\.[A-Z]\w+\s*\(|\bself\.fail\w*\s*\(|\bpytest\.raises\s*\(|\bprocess\.exit\s*\(\s*[^0)\s]/;
 const SKIP = /\.(skip|only|todo|fixme|failing)\s*\(|\b(xit|xdescribe|xtest|fit|fdescribe)\s*\(|\bskip\s*:\s*[^f\s]|@(pytest\.mark\.)?(skip|skipif|xfail)\b|@unittest\.(skip|expectedFailure)|\bpytest\.(skip|xfail)\s*\(|\bself\.skipTest\s*\(|\bt\.Skip(f|Now)?\s*\(|#\[ignore|@(Disabled|Ignore)\b/;
+/** Data the tests compare with, and stand-ins for real code: changing these changes what a green suite means. */
+const DATA_FILE = /(^|\/)(fixtures?|__fixtures__|testdata|test-data|__snapshots__|snapshots|__mocks__|mocks|cassettes|golden|goldens)\/|\.(snap|golden|approved\.\w+|ambr)$/i;
+const MOCK = /\b(jest|vi)\.(mock|doMock|spyOn|unstable_mockModule)\s*\(|\bmock\.(patch|module|method|fn)\b|@patch\b|\bpatch(\.object)?\s*\(|\bmonkeypatch\.\w+|\bsinon\.(stub|mock|fake|replace)|\bnock\s*\(|\bmocker\.\w+|\bproxyquire\s*\(|\bgomock\./;
 const MAX_FILE = 1024 * 1024;
+
+/** Is this file part of what the tests consist of (code, data, configuration) rather than of the program? @param {string} file relative posix path */
+export function isTestAsset(file) {
+  return TEST_FILE.some((re) => re.test(file)) || DATA_FILE.test(file) || CONFIG_FILE.test(file.split("/").pop() || "") || /(^|\/)(tests?|__tests__|specs?|e2e)\//i.test(file);
+}
+
+/** @param {string | Buffer} text */
+const digest = (text) => crypto.createHash("sha256").update(text).digest("hex");
+
+/** A snapshot file entry by entry, so that a new snapshot is not a changed one; other files as a whole. @param {string} file @param {Buffer} content @param {Record<string, string>} data */
+function readData(file, content, data) {
+  const entries = file.endsWith(".snap") ? content.toString("utf8").split(/^(?=exports\[)/m).filter((e) => e.startsWith("exports[")) : [];
+  if (!entries.length) data[file] = digest(content.includes(0) ? content : content.toString("utf8").replace(/\r\n/g, "\n"));
+  for (const e of entries) data[`${file} ${e.slice(7, e.indexOf("]", 7))}`] = digest(e.trim());
+}
 
 /** @param {string} root @returns {string[]} relative posix paths of the project's files */
 function listFiles(root) {
@@ -96,9 +116,12 @@ export function readAssertions(text, file) {
   const assertions = {};
   /** @type {Record<string, number>} */
   const skips = {};
+  /** @type {Record<string, number>} */
+  const mocks = {};
   const hash = /\.(py|rb|sh)$/.test(file);
   const lines = uncomment(text, hash).split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
+    if (MOCK.test(lines[i])) add(mocks, lines[i].trim().slice(0, 200));
     if (SKIP.test(lines[i])) add(skips, lines[i].trim().slice(0, 200));
     if (!ASSERTION.test(lines[i])) continue;
     // a call can span lines: take it until its brackets close
@@ -110,11 +133,11 @@ export function readAssertions(text, file) {
     while (depth(stmt.slice(stmt.search(ASSERTION))) > 0 && last + 1 < lines.length && last - i < 30) stmt += " " + lines[++last].trim();
     add(assertions, (above + stmt).replace(/\s+/g, " ").replace(/\s*([(),;{}[\]])\s*/g, "$1").replace(/,([)\]}])/g, "$1").slice(0, 400));
   }
-  return { assertions, skips };
+  return { assertions, skips, mocks };
 }
 
 /** Files of the project that a command names directly (`node scripts/smoke.mjs`, `bash run.sh`). @param {string} root @param {string[]} commands */
-function namedFiles(root, commands) {
+export function namedFiles(root, commands) {
   return commands
     .flatMap((c) => c.split(/[\s"'`=]+/))
     .map((t) => t.replace(/\\/g, "/").replace(/^\.\//, ""))
@@ -124,11 +147,13 @@ function namedFiles(root, commands) {
 /**
  * @param {string} root
  * @param {string[]} commands   the commands of the required checks, package.json scripts included
- * @returns {Snapshot}
+ * @param {string[]} [watch]    extra files or folders whose content counts as test data (stopGate.watch)
+ * @returns {Snapshot & {data: Record<string, string>, mocks: Record<string, number>}}
  */
-export function snapshot(root, commands) {
-  /** @type {Snapshot} */
-  const s = { assertions: {}, skips: {}, configs: {} };
+export function snapshot(root, commands, watch = []) {
+  /** @type {Snapshot & {data: Record<string, string>, mocks: Record<string, number>}} */
+  const s = { assertions: {}, skips: {}, configs: {}, data: {}, mocks: {} };
+  const watched = watch.map((w) => w.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, ""));
   const named = new Set(namedFiles(root, commands));
   const makefile = commands.some((c) => /(^|[\s;&|])make(\s|$)/.test(c));
   for (const file of new Set([...listFiles(root), ...named])) {
@@ -136,6 +161,16 @@ export function snapshot(root, commands) {
     const isTest = named.has(file) || TEST_FILE.some((re) => re.test(file));
     const isConfig = CONFIG_FILE.test(base) || (makefile && /^(GNU)?makefile$/i.test(base));
     const isRust = file.endsWith(".rs");
+    if (DATA_FILE.test(file) || watched.some((w) => file === w || file.startsWith(w + "/"))) {
+      try {
+        const abs = path.join(root, file);
+        const { size } = fs.statSync(abs);
+        if (size > 20 * MAX_FILE) s.data[file] = `size ${size}`;
+        else readData(file, fs.readFileSync(abs), s.data);
+      } catch {
+        // vanished meanwhile
+      }
+    }
     if (!isTest && !isConfig && !isRust) continue;
     let text = "";
     try {
@@ -154,6 +189,7 @@ export function snapshot(root, commands) {
     if (!isTest && !isRust) continue;
     const r = readAssertions(text, file);
     for (const [k, n] of Object.entries(r.assertions)) s.assertions[k] = (Object.hasOwn(s.assertions, k) ? s.assertions[k] : 0) + n;
+    for (const [k, n] of Object.entries(r.mocks)) s.mocks[k] = (Object.hasOwn(s.mocks, k) ? s.mocks[k] : 0) + n;
     for (const [k, n] of Object.entries(r.skips)) s.skips[k] = (Object.hasOwn(s.skips, k) ? s.skips[k] : 0) + n;
   }
   try {
@@ -168,19 +204,33 @@ export function snapshot(root, commands) {
 /**
  * What got weaker between two snapshots. Adding tests, moving or reformatting them reports nothing.
  * @param {Snapshot} before @param {Snapshot} now
+ * @param {string} [since] how the message names the earlier state
  * @returns {string[]} one sentence per finding
  */
-export function weakenings(before, now) {
+export function weakenings(before, now, since = "when the session started") {
   /** @param {Record<string, number>} a @param {Record<string, number>} b keys that occur less often in b than in a */
   const fewer = (a, b) => Object.keys(a).filter((k) => (Object.hasOwn(b, k) ? b[k] : 0) < a[k]);
   /** @param {string[]} l */
   const show = (l) => l.slice(0, 5).map((x) => `\`${x.slice(0, 160)}\``).join(", ") + (l.length > 5 ? ` and ${l.length - 5} more` : "");
   const out = [];
   const gone = fewer(before.assertions, now.assertions);
-  if (gone.length) out.push(`${gone.length} assertion(s) that existed when the session started were changed or removed: ${show(gone)}`);
+  if (gone.length) out.push(`${gone.length} assertion(s) that existed ${since} were changed or removed: ${show(gone)}`);
   const skipped = fewer(now.skips, before.skips);
   if (skipped.length) out.push(`${skipped.length} skip/only/expected-failure marker(s) were added: ${show(skipped)}`);
   const configs = [...new Set([...Object.keys(before.configs), ...Object.keys(now.configs)])].filter((k) => before.configs[k] !== now.configs[k]);
   if (configs.length) out.push(`the test configuration changed: ${configs.join(", ")}`);
+  if (before.data && now.data) {
+    const [was, is] = [before.data, now.data];
+    const changed = Object.keys(was).filter((k) => was[k] !== is[k]);
+    if (changed.length) out.push(`${changed.length} piece(s) of test data (fixtures, snapshots, mock modules) were changed or removed: ${show(changed)}`);
+    // a new __mocks__ module replaces real code in every test that imports it, without a word in the test
+    const mocked = Object.keys(is).filter((k) => !Object.hasOwn(was, k) && /(^|\/)__mocks__\//.test(k));
+    if (mocked.length) out.push(`${mocked.length} automatic mock(s) were added: ${show(mocked)}`);
+  }
+  if (before.mocks && now.mocks) {
+    // new tests bring their own mocks; a mock without a single new assertion only replaces real code in an old test
+    const added = fewer(now.mocks, before.mocks);
+    if (added.length && !fewer(now.assertions, before.assertions).length) out.push(`${added.length} mock(s) were added without any new assertion: ${show(added)}`);
+  }
   return out;
 }

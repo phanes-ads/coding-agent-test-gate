@@ -45,13 +45,13 @@ function writeLast(p, data) {
   }
 }
 
-/** @param {any} entry @param {string} treeHash @param {any} last */
-function cacheIsValid(entry, treeHash, last) {
+/** @param {any} entry @param {string} treeHash @param {any} last @param {boolean} [allowUnsigned] */
+function cacheIsValid(entry, treeHash, last, allowUnsigned = false) {
   if (!entry || entry.treeHash !== treeHash || entry.completed !== true || entry.treeChanged) return false;
   // a "stale" mark newer than the run means something changed the tree outside the hash's sight
   if (last.staleSince && entry.finishedAt && last.staleSince > entry.finishedAt) return false;
   // a result that agent-verify did not write (typed by hand, copied from elsewhere) is not proof
-  return verify(entry);
+  return verify(entry, allowUnsigned);
 }
 
 /** @param {import("./config.mjs").Config} config @param {string} root */
@@ -167,6 +167,8 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
         cached: false,
       };
       result.sig = sign(result);
+      // no access to the key (an agent's sandbox can hide the home folder): say so instead of leaving a riddle
+      if (result.sig === undefined) result.unsigned = true;
       const stored = withLock(lastPath, () => {
         const fresh = readLast(lastPath);
         fresh.results = fresh.results || {};
@@ -181,21 +183,22 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
 
 /**
  * Is the cached PASS valid for the CURRENT tree? Use it as a gate before a push or a release.
- * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}}} args
+ * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}, allowUnsigned?: boolean}} args
  */
-export function checkStatus({ root, config, check }) {
+export function checkStatus({ root, config, check, allowUnsigned = false }) {
   const { lastPath } = paths(config, root);
   const current = computeTreeHash(root, config);
   const last = readLast(lastPath);
   const e = ownResult(last, check.cmd);
-  const valid = !!(e && cacheIsValid(e, current, last) && e.ok === true);
+  const valid = !!(e && cacheIsValid(e, current, last, allowUnsigned) && e.ok === true);
   let reason = null;
   if (!e) reason = "no cached result";
   else if (e.treeHash !== current) reason = "tree changed since the run";
-  else if (!verify(e)) reason = "the stored result has no valid signature (it was not written by agent-verify on this machine); run the check again";
+  else if (e.unsigned === true && e.sig === undefined && !allowUnsigned) reason = "the run could not sign its result (it ran in a sandbox that hides the key); run the check again outside it";
+  else if (!verify(e, allowUnsigned)) reason = "the stored result has no valid signature (it was not written by agent-verify on this machine); run the check again";
   else if (e.treeChanged) reason = "the tree changed while the check was running; run it again";
   else if (!e.ok) reason = `last run failed: ${e.reason}`;
-  else if (!cacheIsValid(e, current, last)) reason = "marked stale after the run";
+  else if (!cacheIsValid(e, current, last, allowUnsigned)) reason = "marked stale after the run";
   return {
     name: check.name,
     command: check.cmd,

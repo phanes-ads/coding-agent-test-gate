@@ -30,7 +30,7 @@ export const CONFIG_FILE = "agent-verify.config.json";
  * @property {boolean} redact            Hide secrets (env values named like secrets, known token shapes) in logs and reports.
  * @property {number} outputLimitBytes   Output kept in memory for the analysis; the middle of a bigger output is dropped (the log keeps it).
  * @property {string[]} [redactPatterns]  Extra regexes; every match is hidden in logs and reports.
- * @property {{checks?: string[], strict?: boolean, assertions?: boolean}} [stopGate]  Checks the Stop hook requires a valid PASS for.
+ * @property {{checks?: string[], strict?: boolean, assertions?: boolean, run?: boolean, watch?: string[]}} [stopGate]  Checks the Stop hook requires a valid PASS for.
  *   `assertions: false` switches off the comparison of assertions, skip markers and test configuration with the session start.
  * @property {string[]} hashFiles        Files and folders folded into the tree hash when they exist, even when git ignores them.
  * @property {string[]} hashEnv          Environment variables folded into the tree hash (only a hash of the value is stored).
@@ -73,7 +73,7 @@ export const DEFAULTS = Object.freeze({
 const FORMAT_NAMES = ["auto", ...Object.keys(FORMATS), "lines"];
 const TOP_KEYS = new Set([...Object.keys(DEFAULTS), "stopGate"]);
 const CHECK_KEYS = new Set(["cmd", "timeoutMs", "expectSummary", "okLine", "failLine", "format", "allowNoTests"]);
-const STOPGATE_KEYS = new Set(["checks", "strict", "assertions"]);
+const STOPGATE_KEYS = new Set(["checks", "strict", "assertions", "run", "watch"]);
 
 /** @param {unknown} v */
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -146,6 +146,8 @@ export function validateConfig(user) {
       if (user.stopGate.checks !== undefined && !(Array.isArray(user.stopGate.checks) && user.stopGate.checks.every((/** @type {any} */ c) => typeof c === "string"))) errs.push("stopGate.checks must be an array of check names");
       bool("stopGate.strict", user.stopGate.strict);
       bool("stopGate.assertions", user.stopGate.assertions);
+      bool("stopGate.run", user.stopGate.run);
+      if (user.stopGate.watch !== undefined && !(Array.isArray(user.stopGate.watch) && user.stopGate.watch.every((/** @type {any} */ w) => typeof w === "string"))) errs.push("stopGate.watch must be an array of files or folders");
     }
   }
   if (user.checks !== undefined) {
