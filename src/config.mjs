@@ -30,7 +30,8 @@ export const CONFIG_FILE = "agent-verify.config.json";
  * @property {boolean} redact            Hide secrets (env values named like secrets, known token shapes) in logs and reports.
  * @property {number} outputLimitBytes   Output kept in memory for the analysis; the middle of a bigger output is dropped (the log keeps it).
  * @property {{checks?: string[], strict?: boolean}} [stopGate]  Checks the Stop hook requires a valid PASS for.
- * @property {string[]} hashFiles        Lock files folded into the tree hash when they exist.
+ * @property {string[]} hashFiles        Files and folders folded into the tree hash when they exist, even when git ignores them.
+ * @property {string[]} hashEnv          Environment variables folded into the tree hash (only a hash of the value is stored).
  * @property {Record<string, Check>} checks
  */
 
@@ -57,7 +58,12 @@ export const DEFAULTS = Object.freeze({
     "uv.lock",
     "Gemfile.lock",
     "composer.lock",
+    ".env",
+    ".env.local",
+    ".env.test",
+    ".env.test.local",
   ],
+  hashEnv: [],
   checks: {},
 });
 
@@ -118,6 +124,7 @@ export function validateConfig(user) {
   bool("allowNoTests", user.allowNoTests);
   bool("redact", user.redact);
   if (user.hashFiles !== undefined && !(Array.isArray(user.hashFiles) && user.hashFiles.every((/** @type {any} */ f) => typeof f === "string"))) errs.push("hashFiles must be an array of file names");
+  if (user.hashEnv !== undefined && !(Array.isArray(user.hashEnv) && user.hashEnv.every((/** @type {any} */ f) => typeof f === "string"))) errs.push("hashEnv must be an array of variable names");
   if (user.stopGate !== undefined) {
     if (!isObject(user.stopGate)) errs.push("stopGate must be an object");
     else {

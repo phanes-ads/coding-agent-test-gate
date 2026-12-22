@@ -6,14 +6,21 @@ import path from "node:path";
 
 const SKIP_DIRS = new Set([".git", "node_modules"]);
 
-/** @param {string} root @param {string[]} args */
-function git(root, args) {
+// Inside a git hook git exports these; they would point every call below at one repository, whatever the folder is.
+const GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"];
+
+/** @param {string} root @param {string[]} args @param {string} [input] */
+function git(root, args, input) {
+  const env = { ...process.env };
+  for (const k of GIT_ENV) delete env[k];
   return execFileSync("git", args, {
     cwd: root,
+    env,
     maxBuffer: 256 * 1024 * 1024,
     windowsHide: true,
     // stderr is ignored on purpose: git prints line-ending warnings that are not part of the tested state.
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
+    input,
   });
 }
 
@@ -106,13 +113,99 @@ function walk(dir, root, logsRel) {
   return out.sort();
 }
 
+/** @param {string} abs */
+function digestEntry(abs) {
+  const h = crypto.createHash("sha256");
+  hashEntry(h, abs);
+  return h.digest("hex");
+}
+
 /**
- * A fingerprint of the EXACT state that is being tested: HEAD, every uncommitted change (staged or not),
- * the content of untracked files and the lock files. The same fingerprint means the same code, so a cached
- * verdict can be trusted; any edit changes it. Outside a git repository the whole tree is hashed instead.
+ * The content of a git work tree as "path -> mode + content id". It describes what is on disk, not how git stores it:
+ * staging or committing the same content gives the same result. It also looks where `git diff` does not:
+ * submodules, untracked nested repositories, and files flagged assume-unchanged or skip-worktree.
+ * @param {string} root @param {string} logsRel
+ * @returns {string}
+ */
+function gitContent(root, logsRel) {
+  const list = (/** @type {string[]} */ args) => git(root, args).toString().split("\0").filter(Boolean);
+  const inLogs = (/** @type {string} */ f) => !!logsRel && (f === logsRel || f.startsWith(logsRel + "/"));
+  /** @type {Map<string, string>} */
+  const files = new Map();
+  /** @type {Map<string, string>} path -> mode, for files whose content must be read from disk */
+  const read = new Map();
+
+  for (const row of list(["ls-files", "-s", "-v", "-z"])) {
+    const m = row.match(/^(\S) (\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/);
+    if (!m || inLogs(m[5])) continue;
+    const [, tag, mode, id, , file] = m;
+    if (mode === "160000") {
+      const sub = path.join(root, file);
+      files.set(file, fs.existsSync(path.join(sub, ".git")) ? `repo ${gitContent(sub, "")}` : `gitlink ${id}`);
+    } else if (tag === "S" || tag !== tag.toUpperCase()) read.set(file, mode); // git was told not to look at it
+    else files.set(file, `${mode} ${id}`);
+  }
+  const raw = list(["diff-files", "--raw", "-z", "--no-renames", "--ignore-submodules=all"]);
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    const file = raw[i + 1];
+    if (inLogs(file)) continue;
+    const [, mode, , , status] = raw[i].split(" ");
+    if (status.startsWith("D")) files.delete(file);
+    else read.set(file, mode === "000000" ? "100644" : mode);
+  }
+  for (const file of list(["ls-files", "--others", "--exclude-standard", "-z"])) {
+    if (inLogs(file)) continue;
+    const abs = path.join(root, file);
+    if (file.endsWith("/")) {
+      files.set(file.slice(0, -1), `repo ${gitContent(abs, "")}`); // a repository inside this one: git lists only its folder
+      continue;
+    }
+    let exec = false;
+    try {
+      exec = process.platform !== "win32" && (fs.lstatSync(abs).mode & 0o111) !== 0;
+    } catch {
+      // vanished meanwhile
+    }
+    read.set(file, exec ? "100755" : "100644");
+  }
+
+  // Regular files get the id git would give them (same id before and after `git add`); anything else is read directly.
+  /** @type {string[]} */
+  const regular = [];
+  for (const [file, mode] of read) {
+    let plain = false;
+    try {
+      plain = fs.lstatSync(path.join(root, file)).isFile() && !file.includes("\n");
+    } catch {
+      files.set(file, "absent");
+      continue;
+    }
+    if (plain) regular.push(file);
+    else files.set(file, `${mode} ${digestEntry(path.join(root, file))}`);
+  }
+  if (regular.length) {
+    /** @type {string[]} */
+    let ids = [];
+    try {
+      ids = git(root, ["hash-object", "--stdin-paths"], regular.join("\n") + "\n").toString().trim().split("\n");
+    } catch {
+      // a file that git cannot read: fall through to our own digest
+    }
+    regular.forEach((file, i) => files.set(file, `${read.get(file)} ${ids.length === regular.length ? ids[i] : digestEntry(path.join(root, file))}`));
+  }
+  const h = crypto.createHash("sha256");
+  for (const file of [...files.keys()].sort()) h.update(`${file}\0${files.get(file)}\0`);
+  return h.digest("hex");
+}
+
+/**
+ * A fingerprint of the EXACT state that is being tested: the content of every tracked and untracked file that git does
+ * not ignore, plus `hashFiles` (lock files, `.env` files, anything you add) and the environment variables in `hashEnv`.
+ * The same fingerprint means the same code, so a cached verdict can be trusted; any edit changes it, a commit of the same
+ * content does not. Outside a git repository the whole tree is hashed instead.
  * The logs directory is excluded, otherwise every run would invalidate its own cache.
  * @param {string} root
- * @param {{logsDir: string, hashFiles: string[]}} config
+ * @param {{logsDir: string, hashFiles: string[], hashEnv?: string[]}} config
  * @returns {string} hex sha256
  */
 export function computeTreeHash(root, config) {
@@ -120,26 +213,14 @@ export function computeTreeHash(root, config) {
   const logsRel = posix(path.relative(root, path.resolve(root, config.logsDir)));
 
   if (isGitWorkTree(root) && !rootIsIgnored(root)) {
-    let head = "NOHEAD";
-    try {
-      head = git(root, ["rev-parse", "HEAD"]).toString();
-    } catch {
-      // a repository without commits is still a valid, hashable state
-    }
-    h.update("MODE=git\nHEAD=" + head);
-    h.update("\nDIFF=");
-    h.update(git(root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--", "."]));
-    h.update("\nCACHED=");
-    h.update(git(root, ["diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", "--", "."]));
-    const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"])
-      .toString()
-      .split("\0")
-      .filter(Boolean)
-      .filter((f) => !(logsRel && (f === logsRel || f.startsWith(logsRel + "/"))))
-      .sort();
-    for (const f of untracked) {
-      h.update("\nU=" + f + "\n");
-      hashEntry(h, path.join(root, f));
+    h.update("MODE=git\n" + gitContent(root, logsRel));
+    // A project in a subfolder of a repository can depend on its neighbours: a new commit there counts too.
+    if (git(root, ["rev-parse", "--show-prefix"]).toString().trim()) {
+      try {
+        h.update("\nHEAD=" + git(root, ["rev-parse", "HEAD"]).toString());
+      } catch {
+        // a repository without commits is still a valid, hashable state
+      }
     }
   } else {
     h.update("MODE=files");
@@ -149,13 +230,15 @@ export function computeTreeHash(root, config) {
     }
   }
 
-  for (const lock of config.hashFiles) {
+  for (const name of config.hashFiles) {
+    const abs = path.join(root, name);
     try {
-      const digest = crypto.createHash("sha256").update(fs.readFileSync(path.join(root, lock))).digest("hex");
-      h.update(`\nLOCK:${lock}=${digest}`);
+      if (fs.statSync(abs).isDirectory()) for (const f of walk(abs, root, logsRel)) h.update(`\nDIR:${f}=${digestEntry(path.join(root, f))}`);
+      else h.update(`\nLOCK:${name}=${digestEntry(abs)}`);
     } catch {
-      // lock file absent: nothing to fold in
+      // absent: nothing to fold in
     }
   }
+  for (const name of config.hashEnv ?? []) h.update(`\nENV:${name}=${process.env[name] ?? "<unset>"}`);
   return h.digest("hex");
 }

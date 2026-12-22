@@ -95,7 +95,7 @@ function writeLast(p, data) {
 
 /** @param {any} entry @param {string} treeHash @param {any} last */
 function cacheIsValid(entry, treeHash, last) {
-  if (!entry || entry.treeHash !== treeHash || entry.completed !== true) return false;
+  if (!entry || entry.treeHash !== treeHash || entry.completed !== true || entry.treeChanged) return false;
   // a "stale" mark newer than the run means something changed the tree outside the hash's sight
   if (last.staleSince && entry.finishedAt && last.staleSince > entry.finishedAt) return false;
   // a result that agent-verify did not write (typed by hand, copied from elsewhere) is not proof
@@ -140,6 +140,14 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
     env: { ...process.env, FORCE_COLOR: "0", CI: process.env.CI || "1" },
     windowsHide: true,
   });
+
+  const changedMeanwhile = () => {
+    try {
+      return computeTreeHash(root, config) !== treeHash;
+    } catch {
+      return true;
+    }
+  };
 
   return new Promise((resolve) => {
     let timedOut = false;
@@ -202,6 +210,8 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
         ...(capture.omittedBytes ? { outputOmittedBytes: capture.omittedBytes } : {}),
         finishedAt: new Date().toISOString(),
         completed: !timedOut && !signal,
+        // an edit made while the check ran: nobody can say which version was tested
+        ...(changedMeanwhile() ? { treeChanged: true } : {}),
         cached: false,
       };
       result.sig = sign(result);
@@ -230,6 +240,7 @@ export function checkStatus({ root, config, check }) {
   if (!e) reason = "no cached result";
   else if (e.treeHash !== current) reason = "tree changed since the run";
   else if (!verify(e)) reason = "the stored result has no valid signature (it was not written by agent-verify on this machine); run the check again";
+  else if (e.treeChanged) reason = "the tree changed while the check was running; run it again";
   else if (!e.ok) reason = `last run failed: ${e.reason}`;
   else if (!cacheIsValid(e, current, last)) reason = "marked stale after the run";
   return {

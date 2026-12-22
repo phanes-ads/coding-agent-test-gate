@@ -31,7 +31,7 @@ function key() {
 }
 
 /** The fields a verdict is trusted for. @param {any} e */
-const payload = (e) => JSON.stringify([e.command, e.treeHash, e.ok, e.reason ?? null, e.exitCode ?? null, e.counts?.ok ?? null, e.counts?.fail ?? null, e.completed, e.finishedAt]);
+const payload = (e) => JSON.stringify([e.command, e.treeHash, e.ok, e.reason ?? null, e.exitCode ?? null, e.counts?.ok ?? null, e.counts?.fail ?? null, e.completed, e.treeChanged ?? null, e.finishedAt]);
 
 /**
  * Signs a stored result with a key that lives outside the project (in the state folder). It stops a PASS that was
