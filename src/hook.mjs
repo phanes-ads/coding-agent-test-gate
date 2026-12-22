@@ -373,16 +373,18 @@ export function guardDecision(input) {
   if (/\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*\s--no-verify(?![\w-])/.test(plain)) {
     return { deny: true, reason: "agent-verify: git push --no-verify skips the verification gate. Run the required checks instead, or tell the user plainly why the push should go out without them." };
   }
+  // throwing output away or joining the two streams writes no file
+  const quiet = /\d?>>?\s*(\/dev\/null|\$null)(?=$|[\s;|&)])|\d>&\d/gi;
   const inClaudeDir = /\.claude\b/.test(plain);
   for (const part of plain.split(/&&|\|\||;|\r?\n/)) {
     const hit = [...GUARDED, ...(inClaudeDir ? [/\bsettings(\.local)?\.json/i] : [])].find((re) => re.test(part));
     if (!hit) continue;
     // a read-only verb, no redirect, and nothing piped into a shell or an interpreter
-    if (READ_ONLY.test(part) && !/>|\$\(/.test(part) && !/\|\s*(tee|xargs|sh|bash|node|python3?|powershell|pwsh|set-content|out-file)\b/i.test(part)) continue;
+    if (READ_ONLY.test(part) && !/>|\$\(/.test(part.replace(quiet, "")) && !/\|\s*(tee|xargs|sh|bash|node|python3?|powershell|pwsh|set-content|out-file)\b/i.test(part)) continue;
     return {
       deny: true,
       reason:
-        `agent-verify: this command touches a file that guards the verification (${hit.source.replace(/\\/g, "")}). ` +
+        `agent-verify: this command touches a file that guards the verification (${part.match(hit)?.[0]}). ` +
         `Do not change the gate, its configuration or its results from the shell. If the user asked for such a change, tell them plainly and let them make it.`,
     };
   }

@@ -181,9 +181,17 @@ for (const cmd of [
 ]) {
   test(`guard denies: ${cmd}`, () => assert.equal(guardDecision({ tool_name: "Bash", tool_input: { command: cmd } }).deny, true));
 }
-for (const cmd of [`git push origin main`, `cat settings.json`, `git config user.name x`, `ls .git/hooks`, `cat "agent-verify.config.json"`, `npm test -- --no-verify-ssl`]) {
+// the second one was refused in a live session, although it only reads
+for (const cmd of [`git push origin main`, `ls -R .claude test; cat .claude/*.json .claude/*.md CLAUDE.md 2>/dev/null`, `cat agent-verify.config.json 2>&1 | head -5`, `Get-Content agent-verify.config.json 2>$null`, `cat settings.json`, `git config user.name x`, `ls .git/hooks`, `cat "agent-verify.config.json"`, `npm test -- --no-verify-ssl`]) {
   test(`guard allows: ${cmd}`, () => assert.equal(guardDecision({ tool_name: "Bash", tool_input: { command: cmd } }).deny, false));
 }
+
+test("guard: a harmless redirect does not hide a real write, and the reason names what was matched", () => {
+  const g = (command) => guardDecision({ tool_name: "Bash", tool_input: { command } });
+  assert.equal(g("cat x 2>/dev/null > agent-verify.config.json").deny, true);
+  assert.equal(g("cat x >/dev/nullx/.agent-logs/last.json").deny, true);
+  assert.match(g("rm agent-verify.config.json").reason, /\(agent-verify\.conf/);
+});
 
 // ---- redaction ----
 const capture = (chunks, env, opts = {}) => {
