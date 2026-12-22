@@ -30,6 +30,8 @@ test, lint, build or smoke run, so that raw output never floods your context and
 10. **If a Stop gate is installed and it blocks you, do what its reason says:** run the named check and only stop when it returns
     `"ok": true` for the current tree. Do not edit the hook, the config or the settings to get past it, and do not claim a check passed
     without its verdict; the gate looks at the runner's stored result for the exact tree, not at your words. Never rewrite a required check or delete tests to make it pass; if the user asked for that, say so plainly.
+    If it says that the tests prove less than at the start, either restore the assertion and fix the code, or tell the user exactly which expectation you changed and why.
+    If the user told you not to run the checks, do not run them: say plainly that the change is unverified.
 
 ## What the JSON tells you
 
@@ -37,12 +39,14 @@ test, lint, build or smoke run, so that raw output never floods your context and
 |---|---|
 | `ok` | The verdict. `true` only if nothing contradicts a pass. |
 | `reason` | Why it failed (`exit code 1`, `timeout after N ms`, `missing summary line ...`, `N failing line(s) with exit code 0`, `no tests ran ...`). `null` on a pass. |
-| `format` | `node-test`, `tap`, `unittest`, `pytest` or `jest` when the output was recognised, otherwise `null`. |
+| `format` | `node-test`, `tap`, `unittest`, `pytest`, `jest`, `vitest`, `mocha`, `go` or `cargo` (joined with `+` when several reported) when the output was recognised, otherwise `null`. |
 | `counts` | `{ok, fail}` - passing and failing tests (or lines, when the format is not recognised). |
 | `failures` | Every failing test or line with the lines that follow it. Never truncated. |
 | `evidence` | Error lines plus the tail of the output, only when a run failed without a failing line (a crash, a build error). |
 | `cached` | `true` when this is a stored verdict for the identical tree. |
-| `logPath` | Full stdout + stderr of the run. |
+| `treeChanged` | `true` when files changed while the check ran: this PASS is not proof, run it again. |
+| `notStored` | The verdict could not be saved (another run held the lock): run the check again before you rely on `--status`. |
+| `logPath` | Full stdout + stderr of the run, secrets redacted. |
 
 ## Set it up in a project
 
@@ -74,11 +78,11 @@ If your tool prints other pass/fail markers, set `okLine` / `failLine` (regexes,
 ```
 
 4. Optional, Claude Code only: `agent-verify hook install claude --check=unit --protect` adds a Stop gate (and deny rules for the gate's own files). The agent then cannot end a turn
-   while the code it changed has no valid PASS, while a required check was rewritten, or while the number of passing tests dropped (use `--dry-run` first to see what is written).
+   while the code it changed has no valid PASS, while a required check was rewritten, or while the number of passing tests dropped, and it has to tell the user about weakened assertions (use `--dry-run` first to see what is written).
    For any other agent (or a person): `agent-verify hook install git --check=unit` writes a pre-push hook that refuses a push without a valid PASS for the current tree.
 5. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
 
 ## Notes
 
 - Secrets are redacted from logs and reports on a best-effort basis (values of environment variables named like secrets, well-known token shapes). Do not rely on it: avoid checks that print secrets, and never commit `.agent-logs/`.
-- Files that git ignores (build output, `.env`) are not part of the tree fingerprint. If a check depends on one, use `--force` after changing it.
+- Files that git ignores are not part of the tree fingerprint, except `.env` files and what `hashFiles` lists (files or folders). If a check depends on another one, on a service or on `node_modules`, use `--force` after changing it, or add it to `hashFiles` / `hashEnv`.
