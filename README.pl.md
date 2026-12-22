@@ -4,6 +4,7 @@
 
 **Deterministyczny runner weryfikacji dla agentów AI piszących kod.** Uruchom przez niego dowolny test, lint, build lub smoke i dostań
 JEDNĄ linię JSON z werdyktem. Pełny log zostaje na dysku, ten sam kod nie jest weryfikowany dwa razy, a przebieg, który nie udowodnił się sam, nigdy nie liczy się jako zaliczony.
+Dla Claude Code dodaje **bramkę Stop**: agent nie może powiedzieć "zrobione", dopóki kod, który zmienił, nie ma zaliczonej weryfikacji.
 
 Polski | [English](README.md)
 
@@ -12,13 +13,15 @@ W repo jest Agent Skill (`SKILL.md`), żeby Claude Code, Cursor, Codex i inne ag
 
 ## Po co
 
-Agenci AI weryfikują własną pracę cały dzień. Trzy rzeczy psują się wciąż od nowa:
+Agenci AI weryfikują własną pracę cały dzień. Cztery rzeczy psują się wciąż od nowa:
 
 - **Logi zalewają kontekst.** Test drukuje tysiące linii, a agent trzyma je wszystkie w kontekście przez każdą następną turę.
 - **Fałszywe zaliczenia.** Skrypt, który wyłożył się w połowie, przekroczył czas albo nie wydrukował podsumowania, w niektórych układach i tak kończy się kodem 0, a agent melduje "testy przechodzą".
 - **Ten sam zestaw biegnie w kółko** na kodzie, który się nie zmienił, a agent nie odróżnia świeżego wyniku od starego.
 
-`agent-verify` naprawia wszystkie trzy małą, nudną, deterministyczną nakładką.
+- **"Zrobione" bez dowodu.** Agent edytuje kod i kończy turę zdaniem "wszystkie testy przechodzą", nie uruchomiwszy niczego.
+
+`agent-verify` naprawia wszystkie cztery małą, nudną, deterministyczną nakładką i hookiem, który żąda dowodu zamiast ufać słowom.
 
 ## Co dostajesz
 

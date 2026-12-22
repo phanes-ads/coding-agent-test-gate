@@ -4,6 +4,7 @@
 
 **A deterministic verification runner for AI coding agents.** Run any test, lint, build or smoke command through it and get ONE JSON
 line with the verdict. The full log stays on disk, the same code is never verified twice, and a run that did not prove itself never counts as a pass.
+For Claude Code it adds a **Stop gate**: the agent cannot say "done" while the code it changed has no passing verification.
 
 [Polski](README.pl.md) | English
 
@@ -12,13 +13,15 @@ Includes an Agent Skill (`SKILL.md`) so Claude Code, Cursor, Codex and other age
 
 ## Why
 
-AI coding agents verify their own work all day. Three things go wrong again and again:
+AI coding agents verify their own work all day. Four things go wrong again and again:
 
 - **Logs flood the context.** A test run prints thousands of lines; the agent keeps all of them in its context for every following turn.
 - **False passes.** A script that crashed halfway, timed out or never printed its summary still exits 0 in some setups, and the agent reports "tests pass".
 - **The same suite runs again and again** on code that has not changed, and the agent cannot tell a fresh result from an old one.
 
-`agent-verify` fixes all three with a small, boring, deterministic wrapper.
+- **"Done" without proof.** The agent edits code and ends its turn with "all tests pass" without running anything.
+
+`agent-verify` fixes all four with a small, boring, deterministic wrapper and a hook that asks for proof instead of trusting words.
 
 ## What you get
 
