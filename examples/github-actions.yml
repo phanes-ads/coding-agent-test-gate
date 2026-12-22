@@ -1,0 +1,44 @@
+# Copy to .github/workflows/agent-verify.yml and make the job "agent-verify" a required status check of your main branch.
+#
+# The agent works on a branch; this job judges the branch from the outside, against what the base branch promised:
+# fresh runs of the required checks, no rewritten checks, no weakened tests, and the OLD tests against the NEW code.
+#
+# A person who has reviewed a wanted change of tests or checks adds the label "tests-reviewed" to the pull request.
+# That label never excuses a failing check. Anyone with triage rights can set it, so do not give an agent a token that can.
+#
+# Protect this file and the config as well, otherwise a pull request can change its own judge. In .github/CODEOWNERS:
+#   /.github/                    @your-team
+#   /agent-verify.config.json    @your-team
+# and require a review from code owners in the branch protection rules.
+name: agent-verify
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+permissions:
+  contents: read
+jobs:
+  agent-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the comparison needs the base commit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci # replace with the installation your project needs
+      # A pinned copy of the runner, outside the project, so that the pull request cannot replace it.
+      - uses: actions/checkout@v4
+        with:
+          repository: phanes-ads/agent-verify-runner
+          ref: main # better: a full commit SHA
+          path: .agent-verify-runner
+      - run: mv .agent-verify-runner "$RUNNER_TEMP/agent-verify-runner"
+      - name: Verify against the base branch
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          REVIEWED: ${{ contains(github.event.pull_request.labels.*.name, 'tests-reviewed') }}
+        run: |
+          args=(ci "--base=$BASE")
+          if [ "$REVIEWED" = "true" ]; then args+=(--allow-test-changes); fi
+          node "$RUNNER_TEMP/agent-verify-runner/bin/agent-verify.mjs" "${args[@]}"

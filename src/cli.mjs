@@ -6,6 +6,7 @@ import { loadConfig, resolveCheck, findProjectRoot, CONFIG_FILE } from "./config
 import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
 import { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
+import { runCi } from "./ci.mjs";
 import { runStopHook, runSessionStartHook, runGuardHook, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
 const HELP = `agent-verify - a deterministic verification runner for AI coding agents
@@ -15,6 +16,7 @@ Usage:
   agent-verify --status <check-name | "shell command">      is the cached PASS valid for the CURRENT tree? (exit 0 = yes)
   agent-verify --mark-stale                                  invalidate every cached result
   agent-verify init [--force]                                write ${CONFIG_FILE} from what the project declares
+  agent-verify ci --base=<ref> [--check=a,b] [--allow-test-changes]   for CI: fresh run, tests compared with the base, old tests on the new code
   agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
   agent-verify hook uninstall claude [--scope=project|local|user]
   agent-verify hook install codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
@@ -46,6 +48,7 @@ export function parseArgs(argv) {
     strict: false,
     dryRun: false,
     run: false,
+    allowTestChanges: false,
     protect: false,
     agent: "claude",
     checks: /** @type {string[]} */ ([]),
@@ -61,6 +64,8 @@ export function parseArgs(argv) {
     if (a === "--force") out.force = true;
     else if (a === "--mark-stale") out.markStale = true;
     else if (a === "--strict") out.strict = true;
+    else if (a === "--allow-test-changes") out.allowTestChanges = true;
+    else if (a.startsWith("--base=")) out.base = a.slice("--base=".length);
     else if (a === "--run") out.run = true;
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--protect") out.protect = true;
@@ -127,6 +132,16 @@ export async function main(argv, io = {}) {
     if (sub === "init" && args.positional.length === 1) {
       stdout.write(JSON.stringify(initConfig({ root, force: args.force })) + "\n");
       return 0;
+    }
+
+    if (sub === "ci" && args.positional.length === 1) {
+      if (!args.base) {
+        stderr.write("usage: agent-verify ci --base=<ref> [--check=a,b] [--allow-test-changes]\n");
+        return 2;
+      }
+      const r = await runCi({ root, base: args.base, checks: args.checks, allowTestChanges: args.allowTestChanges });
+      stdout.write(JSON.stringify(r) + "\n");
+      return r.ok ? 0 : 1;
     }
 
     if (sub === "hook") {
