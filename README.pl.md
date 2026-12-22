@@ -2,11 +2,22 @@
 
 > **Tworząc Phanesa, nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym.** Dziś publikujemy `agent-verify-runner`, bo wierzymy, że może pomóc każdemu, kto pozwala agentom AI pisać i weryfikować kod. Jak będziesz mieć chwilę, zajrzyj na [getphanes.com](https://getphanes.com). A jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
 
-**Deterministyczny runner weryfikacji dla agentów AI piszących kod.** Uruchom przez niego dowolny test, lint, build lub smoke i dostań
-JEDNĄ linię JSON z werdyktem. Pełny log zostaje na dysku, ten sam kod nie jest weryfikowany dwa razy, a przebieg, który nie udowodnił się sam, nigdy nie liczy się jako zaliczony.
-Dla Claude Code dodaje **bramkę Stop**: agent nie może powiedzieć "zrobione", dopóki kod, który zmienił, nie ma zaliczonej weryfikacji.
+**Twój agent AI mówi "zrobione". To sprawia, że musi to udowodnić.**
+
+`agent-verify` to mały runner dla agentów AI piszących kod (Claude Code, Cursor, Codex i inne). Agent uruchamia przez niego testy, lint i buildy
+i zamiast tysięcy linii logów dostaje JEDEN krótki werdykt w JSON. Dla Claude Code jest też **bramka Stop**: agent nie może zakończyć tury,
+dopóki kod, który zmienił, nie ma zaliczonej weryfikacji.
 
 Polski | [English](README.md)
+
+## Co z tego masz
+
+| | |
+|---|---|
+| **Dowód zamiast obietnic** | Agent nie skończy zdaniem "wszystkie testy przechodzą", jeśli check naprawdę nie przeszedł dla dokładnie tego kodu na dysku (bramka Stop w Claude Code). |
+| **Krótkie odpowiedzi** | Jedna linia JSON na przebieg. Każda porażka zachowuje komunikat i kontekst; pełny log zostaje na dysku. |
+| **Bez zbędnych powtórek** | Ten sam kod, ten sam werdykt, od ręki. Każda edycja zmienia odcisk kodu i check biegnie od nowa. |
+| **Bez fałszywych zaliczeń** | Crash, timeout albo brak linii podsumowania to porażka, nawet gdy kod wyjścia mówi 0. |
 
 Działa z każdym językiem i każdym narzędziem do testów (potrzebuje tylko polecenia, które kończy się kodem wyjścia). Zero zależności, Node 18 lub nowszy.
 W repo jest Agent Skill (`SKILL.md`), żeby Claude Code, Cursor, Codex i inne agenty używały go poprawnie.
@@ -18,7 +29,6 @@ Agenci AI weryfikują własną pracę cały dzień. Cztery rzeczy psują się wc
 - **Logi zalewają kontekst.** Test drukuje tysiące linii, a agent trzyma je wszystkie w kontekście przez każdą następną turę.
 - **Fałszywe zaliczenia.** Skrypt, który wyłożył się w połowie, przekroczył czas albo nie wydrukował podsumowania, w niektórych układach i tak kończy się kodem 0, a agent melduje "testy przechodzą".
 - **Ten sam zestaw biegnie w kółko** na kodzie, który się nie zmienił, a agent nie odróżnia świeżego wyniku od starego.
-
 - **"Zrobione" bez dowodu.** Agent edytuje kod i kończy turę zdaniem "wszystkie testy przechodzą", nie uruchomiwszy niczego.
 
 `agent-verify` naprawia wszystkie cztery małą, nudną, deterministyczną nakładką i hookiem, który żąda dowodu zamiast ufać słowom.
@@ -52,16 +62,28 @@ agent-verify unit            # nazwany check ...
 agent-verify "npm test"      # ... albo dowolne polecenie
 ```
 
+## Jak to wygląda
+
+Prawdziwe wyjście z własnego zestawu tego repozytorium (`node --test`, 98 testów). Udany przebieg, jedna linia:
+
 ```json
-{"command":"npm test","name":"npm_test","treeHash":"9f2c...","ok":true,"reason":null,"exitCode":0,"counts":{"ok":12,"fail":0},"summary":null,"failures":[],"durationMs":1840,"logPath":".agent-logs/2026-12-22T10-00-00-000Z-npm_test.log","logBytes":2210,"finishedAt":"2026-12-22T10:00:01.900Z","completed":true,"cached":false}
+{"command":"npm test","name":"npm_test","ok":true,"reason":null,"exitCode":0,"format":"node-test","counts":{"ok":98,"fail":0},"failures":[],"durationMs":24442,"logPath":".agent-logs/2026-12-22T20-31-01-280Z-npm_test.log","logBytes":7228,"completed":true,"cached":false,"reportBytes":402}
 ```
 
-Uruchom ponownie bez dotykania kodu, a dostaniesz ten sam werdykt od razu, z `"cached":true`.
+Uruchom ponownie bez dotykania kodu, a dostaniesz ten sam werdykt po pół sekundy, z `"cached":true`, zamiast po 24 sekundach.
 
-Przebieg z porażką:
+Przy jednym nieudanym teście raport go nazywa, z komunikatem i miejscem (tu skrócony):
 
 ```json
-{"ok":false,"reason":"exit code 1","exitCode":1,"counts":{"ok":1,"fail":1},"failures":[{"line":"FAIL parses empty input","context":["  expected 1","  received 2"]}],"cached":false}
+{"ok":false,"reason":"exit code 1","exitCode":1,"format":"node-test","counts":{"ok":98,"fail":1},
+ "failures":[{"line":"✖ injected failure (1.9145ms)","location":"test/zz-injected.test.mjs:2:1",
+   "context":["  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:","  + actual - expected", "..."]}]}
+```
+
+A to usłyszy agent Claude Code, gdy próbuje skończyć bez dowodu (bramka Stop, z żywej sesji):
+
+```json
+{"decision":"block","reason":"agent-verify: the code changed in this session has no valid verification: unit (no cached result). Run: agent-verify unit. Do not stop until each of them returns \"ok\": true for the current tree."}
 ```
 
 ## Bramka Stop dla Claude Code: dowód, nie deklaracja

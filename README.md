@@ -2,11 +2,22 @@
 
 > **Building Phanes, we do not only make commercial things - we also share what may help others.** Today we are publishing `agent-verify-runner`, because we believe it can help anyone who lets AI agents write and verify code. When you have a moment, take a look at [getphanes.com](https://getphanes.com). And if this repo is useful to you, please leave a star.
 
-**A deterministic verification runner for AI coding agents.** Run any test, lint, build or smoke command through it and get ONE JSON
-line with the verdict. The full log stays on disk, the same code is never verified twice, and a run that did not prove itself never counts as a pass.
-For Claude Code it adds a **Stop gate**: the agent cannot say "done" while the code it changed has no passing verification.
+**Your AI agent says "done". This makes it prove it.**
+
+`agent-verify` is a small runner for AI coding agents (Claude Code, Cursor, Codex and others). The agent runs its tests, lint and builds
+through it and, instead of thousands of log lines, gets ONE short JSON verdict. For Claude Code there is also a **Stop gate**: the agent
+cannot end its turn while the code it changed has no passing verification.
 
 [Polski](README.pl.md) | English
+
+## What it does for you
+
+| | |
+|---|---|
+| **Proof instead of promises** | The agent cannot finish with "all tests pass" unless a check really passed for the exact code on disk (Claude Code Stop gate). |
+| **Short answers** | One JSON line per run. Every failure keeps its message and context; the full log stays on disk. |
+| **No pointless reruns** | Same code, same verdict, instantly. Any edit changes the code fingerprint and the check runs again. |
+| **No false passes** | A crash, a timeout or a missing summary line is a failure, even when the exit code says 0. |
 
 Works with any language and any test tool (it only needs a command that exits with a code). Zero dependencies, Node 18 or newer.
 Includes an Agent Skill (`SKILL.md`) so Claude Code, Cursor, Codex and other agents use it correctly.
@@ -18,7 +29,6 @@ AI coding agents verify their own work all day. Four things go wrong again and a
 - **Logs flood the context.** A test run prints thousands of lines; the agent keeps all of them in its context for every following turn.
 - **False passes.** A script that crashed halfway, timed out or never printed its summary still exits 0 in some setups, and the agent reports "tests pass".
 - **The same suite runs again and again** on code that has not changed, and the agent cannot tell a fresh result from an old one.
-
 - **"Done" without proof.** The agent edits code and ends its turn with "all tests pass" without running anything.
 
 `agent-verify` fixes all four with a small, boring, deterministic wrapper and a hook that asks for proof instead of trusting words.
@@ -52,16 +62,28 @@ agent-verify unit            # a named check ...
 agent-verify "npm test"      # ... or any raw command
 ```
 
+## What it looks like
+
+Real output from this repository's own suite (`node --test`, 98 tests). A passing run, one line:
+
 ```json
-{"command":"npm test","name":"npm_test","treeHash":"9f2c...","ok":true,"reason":null,"exitCode":0,"counts":{"ok":12,"fail":0},"summary":null,"failures":[],"durationMs":1840,"logPath":".agent-logs/2026-12-22T10-00-00-000Z-npm_test.log","logBytes":2210,"finishedAt":"2026-12-22T10:00:01.900Z","completed":true,"cached":false}
+{"command":"npm test","name":"npm_test","ok":true,"reason":null,"exitCode":0,"format":"node-test","counts":{"ok":98,"fail":0},"failures":[],"durationMs":24442,"logPath":".agent-logs/2026-12-22T20-31-01-280Z-npm_test.log","logBytes":7228,"completed":true,"cached":false,"reportBytes":402}
 ```
 
-Run it again without touching the code and you get the same verdict instantly with `"cached":true`.
+Run it again without touching the code and you get the same verdict in half a second with `"cached":true` instead of 24 seconds.
 
-A failing run:
+With one failing test the report names it, with the message and where it is (shortened here):
 
 ```json
-{"ok":false,"reason":"exit code 1","exitCode":1,"counts":{"ok":1,"fail":1},"failures":[{"line":"FAIL parses empty input","context":["  expected 1","  received 2"]}],"cached":false}
+{"ok":false,"reason":"exit code 1","exitCode":1,"format":"node-test","counts":{"ok":98,"fail":1},
+ "failures":[{"line":"✖ injected failure (1.9145ms)","location":"test/zz-injected.test.mjs:2:1",
+   "context":["  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:","  + actual - expected", "..."]}]}
+```
+
+And this is what a Claude Code agent is told when it tries to stop without proof (the Stop gate, from a live session):
+
+```json
+{"decision":"block","reason":"agent-verify: the code changed in this session has no valid verification: unit (no cached result). Run: agent-verify unit. Do not stop until each of them returns \"ok\": true for the current tree."}
 ```
 
 ## Stop gate for Claude Code: proof, not claims
