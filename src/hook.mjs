@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveCheck } from "./config.mjs";
+import { resolveCheck, hookProjectRoot } from "./config.mjs";
 import { computeTreeHash, isDirty } from "./hash.mjs";
 import { checkStatus, lastResult } from "./run.mjs";
 import { checkDefinition, readBaseline, readLastBlock, recordBaseline, writeLastBlock } from "./baseline.mjs";
@@ -79,7 +79,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     if (baseline?.defs?.[name]) {
       let now = null;
       try {
-        now = checkDefinition(config, name);
+        now = checkDefinition(config, name, root);
       } catch {
         // unreadable definition: reported below as rewritten
       }
@@ -151,13 +151,13 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
  * SessionStart hook: records the baseline. On "resume" and "compact" an existing baseline is kept, so that work
  * from earlier in the same session still counts as changed. It prints nothing: stdout of a SessionStart hook
  * would be injected into the model's context.
- * @param {{stdinText: string, checks: string[], cwd: string, loadConfig: (root: string) => import("./config.mjs").Config}} args
+ * @param {{stdinText: string, checks: string[], cwd: string, env?: NodeJS.ProcessEnv, loadConfig: (root: string) => import("./config.mjs").Config}} args
  * @returns {{stdout: string, stderr: string}}
  */
-export function runSessionStartHook({ stdinText, checks, cwd, loadConfig }) {
+export function runSessionStartHook({ stdinText, checks, cwd, env = process.env, loadConfig }) {
   const input = parseInput(stdinText);
   if (input === null) return { stdout: "", stderr: "agent-verify: SessionStart hook input is not valid JSON; no baseline recorded\n" };
-  const root = path.resolve(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd);
+  const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   const config = loadConfig(root);
   const names = checks.length ? checks : config.stopGate?.checks || [];
   if (!names.length) return { stdout: "", stderr: "" };
@@ -185,16 +185,16 @@ export function runSessionStartHook({ stdinText, checks, cwd, loadConfig }) {
 /**
  * Runs the Stop hook: stdin JSON in, a decision out. The decision is printed as JSON on stdout with exit code 0,
  * in the shape Claude Code documents for Stop hooks: {"decision":"block","reason":"..."}; allowing prints nothing.
- * @param {{stdinText: string, checks: string[], strict: boolean, cwd: string, loadConfig: (root: string) => import("./config.mjs").Config}} args
+ * @param {{stdinText: string, checks: string[], strict: boolean, cwd: string, env?: NodeJS.ProcessEnv, loadConfig: (root: string) => import("./config.mjs").Config}} args
  * @returns {{stdout: string, stderr: string}}
  */
-export function runStopHook({ stdinText, checks, strict, cwd, loadConfig }) {
+export function runStopHook({ stdinText, checks, strict, cwd, env = process.env, loadConfig }) {
   const input = parseInput(stdinText);
   if (input === null) {
     // never block an agent because of input we cannot read
     return { stdout: "", stderr: "agent-verify: Stop hook input is not valid JSON; allowing the stop\n" };
   }
-  const root = path.resolve(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd);
+  const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   const config = loadConfig(root);
   const names = checks.length ? checks : config.stopGate?.checks || [];
   const recorded = readBaseline(root, sessionIdOf(input))?.checks || [];

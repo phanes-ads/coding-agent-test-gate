@@ -1,11 +1,11 @@
 // @ts-check
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { resolveCheck } from "./config.mjs";
 import { computeTreeHash } from "./hash.mjs";
 import { lastResult } from "./run.mjs";
+import { stateDir } from "./seal.mjs";
 
 /**
  * The baseline is a snapshot taken when an agent session starts: the exact tree fingerprint, the checks the Stop gate
@@ -29,10 +29,7 @@ import { lastResult } from "./run.mjs";
 
 const MAX_AGE_MS = 14 * 24 * 3600 * 1000;
 
-/** Where baselines live. `AGENT_VERIFY_STATE_DIR` overrides it (used by the tests). */
-export function stateDir() {
-  return process.env.AGENT_VERIFY_STATE_DIR || path.join(os.homedir(), ".agent-verify");
-}
+export { stateDir };
 
 /** @param {string} root @param {string | undefined} sessionId */
 export function baselinePath(root, sessionId) {
@@ -56,14 +53,36 @@ export function readBaseline(root, sessionId) {
 }
 
 /**
+ * `npm test` is only a name: what it runs is written in package.json. For a command that starts a package.json script
+ * (npm/pnpm/yarn/bun, `run` optional) this returns that script and its pre/post hooks, so that rewriting the script
+ * is as visible as rewriting the command. Other commands (pytest, go, make) return null: their config files are not watched.
+ * @param {string} root @param {string} cmd
+ * @returns {Record<string, string>|null}
+ */
+export function packageScripts(root, cmd) {
+  const m = cmd.trim().match(/^(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?([\w:.-]+)/);
+  if (!m) return null;
+  try {
+    const scripts = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).scripts || {};
+    /** @type {Record<string, string>} */
+    const out = {};
+    for (const k of [`pre${m[1]}`, m[1], `post${m[1]}`]) if (typeof scripts[k] === "string") out[k] = scripts[k];
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Definition of a check as the gate compares it: everything that decides what a pass means, including the
  * global patterns and format a check falls back to.
  * @param {import("./config.mjs").Config} config
  * @param {string} name
  */
-export function checkDefinition(config, name) {
+export function checkDefinition(config, name, root) {
   const c = resolveCheck(config, [name]);
   return {
+    scripts: root ? packageScripts(root, c.cmd) : null,
     cmd: c.cmd,
     expectSummary: c.expectSummary ?? null,
     okLine: c.okLine ?? config.okLine ?? null,
@@ -98,7 +117,7 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   const counts = {};
   for (const name of checks) {
     try {
-      defs[name] = checkDefinition(config, name);
+      defs[name] = checkDefinition(config, name, root);
       const prev = lastResult({ root, config, check: resolveCheck(config, [name]) });
       if (prev?.ok === true && Number.isFinite(prev.counts?.ok)) counts[name] = prev.counts.ok;
     } catch {

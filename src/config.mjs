@@ -174,6 +174,39 @@ export function loadConfig(root) {
 }
 
 /**
+ * The project folder for a working directory: the nearest folder at or above it that has an `agent-verify.config.json`,
+ * else the folder itself. An agent that ran `cd src` is still working in the same project.
+ * @param {string} start
+ * @returns {string}
+ */
+export function findProjectRoot(start) {
+  const from = path.resolve(start);
+  for (let dir = from; ; ) {
+    if (fs.existsSync(path.join(dir, CONFIG_FILE))) return dir;
+    const up = path.dirname(dir);
+    if (up === dir) return from;
+    dir = up;
+  }
+}
+
+/**
+ * The project folder for a hook. Claude Code reports the CURRENT folder of the session as `cwd` (after the agent
+ * ran `cd src` it is `src`) and sets CLAUDE_PROJECT_DIR to the project. The latter is used when the reported folder
+ * is inside it; otherwise the config is searched upwards.
+ * @param {string} cwd @param {NodeJS.ProcessEnv} [env]
+ * @returns {string}
+ */
+export function hookProjectRoot(cwd, env = process.env) {
+  const here = path.resolve(cwd);
+  const proj = env.CLAUDE_PROJECT_DIR ? path.resolve(env.CLAUDE_PROJECT_DIR) : "";
+  if (proj) {
+    const rel = path.relative(proj, here);
+    if (!rel.startsWith("..") && !path.isAbsolute(rel) && fs.existsSync(proj)) return proj;
+  }
+  return findProjectRoot(here);
+}
+
+/**
  * One positional argument that names a configured check runs that check; anything else is a raw shell command.
  * @param {Config} config
  * @param {string[]} positional

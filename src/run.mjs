@@ -5,6 +5,7 @@ import path from "node:path";
 import { analyze } from "./analyze.mjs";
 import { computeTreeHash } from "./hash.mjs";
 import { Capture } from "./output.mjs";
+import { sign, verify } from "./seal.mjs";
 
 // setTimeout stores its delay in 32 bits; a longer one fires at once, which would turn a generous limit into an instant timeout
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -96,7 +97,8 @@ function cacheIsValid(entry, treeHash, last) {
   if (!entry || entry.treeHash !== treeHash || entry.completed !== true) return false;
   // a "stale" mark newer than the run means something changed the tree outside the hash's sight
   if (last.staleSince && entry.finishedAt && last.staleSince > entry.finishedAt) return false;
-  return true;
+  // a result that agent-verify did not write (typed by hand, copied from elsewhere) is not proof
+  return verify(entry);
 }
 
 /** @param {import("./config.mjs").Config} config @param {string} root */
@@ -200,6 +202,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
         completed: !timedOut && !signal,
         cached: false,
       };
+      result.sig = sign(result);
       withLock(lastPath, () => {
         const fresh = readLast(lastPath);
         fresh.results = fresh.results || {};
@@ -224,6 +227,7 @@ export function checkStatus({ root, config, check }) {
   let reason = null;
   if (!e) reason = "no cached result";
   else if (e.treeHash !== current) reason = "tree changed since the run";
+  else if (!verify(e)) reason = "the stored result has no valid signature (it was not written by agent-verify on this machine); run the check again";
   else if (!e.ok) reason = `last run failed: ${e.reason}`;
   else if (!cacheIsValid(e, current, last)) reason = "marked stale after the run";
   return {

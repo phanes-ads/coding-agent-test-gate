@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig, resolveCheck, CONFIG_FILE } from "./config.mjs";
+import { loadConfig, resolveCheck, findProjectRoot, CONFIG_FILE } from "./config.mjs";
 import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
 import { runStopHook, runSessionStartHook, installClaudeHook, uninstallClaudeHook } from "./hook.mjs";
@@ -148,10 +148,20 @@ export async function main(argv, io = {}) {
       return 2;
     }
 
-    const config = loadConfig(root);
+    let config = loadConfig(root);
+    let projectRoot = root;
+    // a named check can be run from a subfolder: the project is the nearest parent whose config defines it
+    const named = args.statusTarget ?? args.positional;
+    if (args.cwd === undefined && named.length === 1 && !Object.hasOwn(config.checks, named[0])) {
+      const up = findProjectRoot(root);
+      if (up !== root) {
+        const upConfig = loadConfig(up);
+        if (Object.hasOwn(upConfig.checks, named[0])) [config, projectRoot] = [upConfig, up];
+      }
+    }
 
     if (args.markStale) {
-      stdout.write(JSON.stringify(markStale({ root, config })) + "\n");
+      stdout.write(JSON.stringify(markStale({ root: projectRoot, config })) + "\n");
       return 0;
     }
 
@@ -160,7 +170,7 @@ export async function main(argv, io = {}) {
         stderr.write("--status needs a check name or a command\n");
         return 2;
       }
-      const status = checkStatus({ root, config, check: resolveCheck(config, args.statusTarget) });
+      const status = checkStatus({ root: projectRoot, config, check: resolveCheck(config, args.statusTarget) });
       stdout.write(JSON.stringify(status) + "\n");
       return status.valid ? 0 : 1;
     }
@@ -170,15 +180,17 @@ export async function main(argv, io = {}) {
       return 2;
     }
     const result = await runCheck({
-      root,
+      root: projectRoot,
       config,
       check: resolveCheck(config, args.positional),
       force: args.force,
       timeoutMs: args.timeoutMs,
     });
     // reportBytes: the size of this very line, to compare with logBytes (the raw output kept on disk)
-    const line = JSON.stringify(result);
-    const withSize = JSON.stringify({ ...result, reportBytes: Buffer.byteLength(line) });
+    // the signature is for the cache, not for the agent: keep the report short
+    const { sig: _sig, ...shown } = result;
+    const line = JSON.stringify(shown);
+    const withSize = JSON.stringify({ ...shown, reportBytes: Buffer.byteLength(line) });
     stdout.write(withSize + "\n");
     // a failed verdict never exits 0, even when the child exited 0
     return result.ok ? 0 : result.exitCode || 1;
