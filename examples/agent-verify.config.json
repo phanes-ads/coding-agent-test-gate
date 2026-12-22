@@ -1,0 +1,20 @@
+{
+  "logsDir": ".agent-logs",
+  "timeoutMs": 600000,
+  "checks": {
+    "unit": {
+      "cmd": "node --test \"test/*.test.mjs\""
+    },
+    "lint": {
+      "cmd": "npm run lint"
+    },
+    "smoke": {
+      "cmd": "node scripts/smoke.mjs",
+      "expectSummary": "^ALL TESTS OK$"
+    },
+    "build": {
+      "cmd": "npm run build",
+      "timeoutMs": 1800000
+    }
+  }
+}

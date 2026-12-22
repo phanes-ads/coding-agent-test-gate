@@ -1,0 +1,41 @@
+{
+  "name": "agent-verify-runner",
+  "version": "0.1.0",
+  "description": "A deterministic verification runner for AI coding agents: one JSON verdict per run, cached by the exact state of your working tree, never a false pass.",
+  "type": "module",
+  "bin": {
+    "agent-verify": "bin/agent-verify.mjs"
+  },
+  "main": "src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skills",
+    "examples",
+    "README.md",
+    "README.pl.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "agent-skills",
+    "test-runner",
+    "verification",
+    "json-output",
+    "token-efficiency",
+    "cursor",
+    "codex"
+  ],
+  "license": "MIT",
+  "author": "Phanes <noreply@getphanes.com>"
+}

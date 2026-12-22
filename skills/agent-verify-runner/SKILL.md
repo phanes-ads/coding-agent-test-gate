@@ -1,0 +1,75 @@
+---
+name: agent-verify-runner
+description: Use when you need to run tests, lint, build or any verification in a project, or when asked to set up agent-verify. Runs the check through agent-verify so you get ONE JSON verdict (never a false pass, cached per exact tree), instead of dumping raw logs into your context.
+---
+
+# Verify through agent-verify
+
+`agent-verify` runs a command, keeps the full log on disk and prints ONE JSON line with the verdict. Use it for every
+test, lint, build or smoke run, so that raw output never floods your context and you never trust a run that did not prove itself.
+
+## Rules for you (the agent)
+
+1. **Run checks through the runner**, not raw: `agent-verify <check-name>` or `agent-verify "<shell command>"`.
+   If `agent-verify` is not on the PATH, use `node <path-to-repo>/bin/agent-verify.mjs ...`.
+2. **The verdict is `ok` in the JSON and the exit code.** Exit 0 only when `ok` is true. Never decide from the log, never count lines yourself.
+3. **Read in this order:** `ok` and `reason` first, then `failures` (every failing line with its context), then `evidence`
+   (error lines and the tail, present only when nothing printed a failing line). Open the log file (`logPath`) only when those do not explain it.
+4. **`cached: true` means the exact same tree was already verified.** Do not run it again. The same tree gives the same result.
+   If you changed anything, the hash changes and the check runs again by itself.
+5. **A failure is cached too.** After you fix the code the tree changes and the check reruns. Use `--force` only when you suspect
+   a flaky test or a change the tree cannot see (a service, an environment variable).
+6. **While iterating, run only the check that covers what you changed.** Run the full set once before you push or release.
+7. **Gate a push or release with `agent-verify --status <check>`.** Exit 0 means the cached PASS is valid for the CURRENT tree.
+   Exit 1 means run it again; do not push on a stale PASS.
+8. **Timeouts and signals are failures.** A run that was killed, timed out or never printed its required summary line did not pass.
+   Report it as a failure; never describe it as "probably fine".
+9. **Do not weaken a check to make it pass** (loosening a pattern, removing a summary requirement, raising a timeout to hide a hang).
+   If the check itself is wrong, say so and ask.
+
+## What the JSON tells you
+
+| Field | Meaning |
+|---|---|
+| `ok` | The verdict. `true` only if nothing contradicts a pass. |
+| `reason` | Why it failed (`exit code 1`, `timeout after N ms`, `missing summary line ...`, `N failing line(s) with exit code 0`). `null` on a pass. |
+| `counts` | `{ok, fail}` - number of passing and failing lines. |
+| `failures` | Every failing line with the lines that follow it. Never truncated. |
+| `evidence` | Error lines plus the tail of the output, only when a run failed without a failing line (a crash, a build error). |
+| `cached` | `true` when this is a stored verdict for the identical tree. |
+| `logPath` | Full stdout + stderr of the run. |
+
+## Set it up in a project
+
+1. Install: clone the repository and run `npm link` inside it (Node 18 or newer), or call `node bin/agent-verify.mjs` directly.
+2. Add `agent-verify.config.json` at the project root (optional - raw commands work without it):
+
+```json
+{
+  "checks": {
+    "unit":  { "cmd": "npm test" },
+    "lint":  { "cmd": "npm run lint" },
+    "smoke": { "cmd": "node scripts/smoke.mjs", "expectSummary": "^ALL TESTS OK$" },
+    "build": { "cmd": "npm run build", "timeoutMs": 1800000 }
+  }
+}
+```
+
+`expectSummary` is a regex: when set, a run that exits 0 but never prints a matching line FAILS (a crashed or cut-off script must not pass).
+If your tool prints other pass/fail markers, set `okLine` / `failLine` (regexes, matched per line). The exit code is always authoritative.
+
+3. Tell every agent that works in the project. Put this in `CLAUDE.md` / `AGENTS.md`:
+
+```markdown
+## Verification
+- Run every test, lint and build through `agent-verify <check>` (see agent-verify.config.json). Its JSON line is the verdict.
+- `cached: true` = this exact tree was already verified; do not rerun. After an edit the check reruns by itself.
+- While iterating run only the check for the module you changed. Before a push run the full set once, then gate the push with `agent-verify --status <check>`.
+```
+
+4. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
+
+## Notes
+
+- Logs contain the full output of the command. Do not run checks that print secrets, and never commit `.agent-logs/`.
+- Two runs of the same command at the same moment can overwrite each other's entry in `last.json`. Run checks one after another.
