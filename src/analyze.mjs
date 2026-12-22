@@ -9,6 +9,7 @@ import { parseFormat } from "./formats.mjs";
  * @property {string|null} [signal]
  * @property {boolean} [timedOut]
  * @property {number} [timeoutMs]
+ * @property {number} [omittedBytes]      Bytes dropped from the middle of the text because the output was too big.
  * @property {import("./config.mjs").Check} [check]
  * @property {Partial<import("./config.mjs").Config>} [options]
  */
@@ -33,7 +34,7 @@ const ERROR_WORDS = /\b(error|Error|ERROR|TypeError|ReferenceError|SyntaxError|f
  * present (when required) and zero failing tests or lines. Absence of proof is never a pass.
  * @param {AnalyzeInput} input
  */
-export function analyze({ text, code, signal = null, timedOut = false, timeoutMs, check = {}, options = {} }) {
+export function analyze({ text, code, signal = null, timedOut = false, timeoutMs, omittedBytes = 0, check = {}, options = {} }) {
   const contextLines = options.contextLines ?? DEFAULTS.contextLines;
   const tailLines = options.tailLines ?? DEFAULTS.tailLines;
   const okRe = compile("okLine", check.okLine ?? options.okLine ?? DEFAULTS.okLine);
@@ -74,6 +75,9 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
     reason = `missing summary line matching ${summaryRe} - the script did not finish`;
   } else if (failing > 0) {
     reason = parsed ? `${failing} failing test(s) with exit code 0` : `${failing} failing line(s) with exit code 0`;
+  } else if (omittedBytes > 0 && !parsed && !summaryRe) {
+    // the dropped middle could hold a failing line, and nothing at the end proves otherwise
+    reason = `${omittedBytes} bytes of output were dropped (over outputLimitBytes) and no test format or expectSummary proves the run complete`;
   } else if (parsed && parsed.total === 0 && !allowNoTests) {
     // "0 tests, 0 failures" proves nothing: a wrong glob or a deleted suite looks exactly like this
     reason = "no tests ran (the tool reported 0 tests); set allowNoTests if that is expected";

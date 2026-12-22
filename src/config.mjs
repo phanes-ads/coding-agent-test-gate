@@ -26,6 +26,8 @@ export const CONFIG_FILE = "agent-verify.config.json";
  * @property {string} failLine
  * @property {string} format
  * @property {boolean} allowNoTests
+ * @property {boolean} redact            Hide secrets (env values named like secrets, known token shapes) in logs and reports.
+ * @property {number} outputLimitBytes   Output kept in memory for the analysis; the middle of a bigger output is dropped (the log keeps it).
  * @property {{checks?: string[], strict?: boolean}} [stopGate]  Checks the Stop hook requires a valid PASS for.
  * @property {string[]} hashFiles        Lock files folded into the tree hash when they exist.
  * @property {Record<string, Check>} checks
@@ -41,6 +43,8 @@ export const DEFAULTS = Object.freeze({
   failLine: "^(FAIL|FAILED)\\b",
   format: "auto",
   allowNoTests: false,
+  redact: true,
+  outputLimitBytes: 64 * 1024 * 1024,
   hashFiles: [
     "package-lock.json",
     "pnpm-lock.yaml",
@@ -56,8 +60,96 @@ export const DEFAULTS = Object.freeze({
   checks: {},
 });
 
+const FORMAT_NAMES = ["auto", "node-test", "tap", "unittest", "lines"];
+const TOP_KEYS = new Set([...Object.keys(DEFAULTS), "stopGate"]);
+const CHECK_KEYS = new Set(["cmd", "timeoutMs", "expectSummary", "okLine", "failLine", "format", "allowNoTests"]);
+const STOPGATE_KEYS = new Set(["checks", "strict"]);
+
+/** @param {unknown} v */
+const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+
 /**
- * Reads `agent-verify.config.json` from `root` (optional file) and merges it over the defaults.
+ * Checks the shape of a parsed config and returns the problems (empty = fine). A typo such as "expectSumary" must be an
+ * error: silently ignoring it would switch a safeguard off and let a crashed script pass.
+ * @param {any} user
+ * @returns {string[]}
+ */
+export function validateConfig(user) {
+  /** @type {string[]} */
+  const errs = [];
+  if (!isObject(user)) return [`${CONFIG_FILE} must contain a JSON object`];
+  /** @param {string} where @param {any} o @param {Set<string>} known */
+  const unknown = (where, o, known) => {
+    for (const k of Object.keys(o)) if (!known.has(k) && !k.startsWith("$") && !k.startsWith("_")) errs.push(`${where}: unknown key "${k}" (known: ${[...known].join(", ")})`);
+  };
+  /** @param {string} where @param {any} v @param {number} min */
+  const int = (where, v, min) => {
+    if (v !== undefined && !(Number.isInteger(v) && v >= min)) errs.push(`${where} must be an integer >= ${min}`);
+  };
+  /** @param {string} where @param {any} v */
+  const bool = (where, v) => {
+    if (v !== undefined && typeof v !== "boolean") errs.push(`${where} must be true or false`);
+  };
+  /** @param {string} where @param {any} v */
+  const regex = (where, v) => {
+    if (v === undefined) return;
+    if (typeof v !== "string") return void errs.push(`${where} must be a string (a regular expression)`);
+    try {
+      new RegExp(v);
+    } catch (e) {
+      errs.push(`${where} is not a valid regular expression: ${/** @type {Error} */ (e).message}`);
+    }
+  };
+  /** @param {string} where @param {any} v */
+  const format = (where, v) => {
+    if (v !== undefined && !FORMAT_NAMES.includes(v)) errs.push(`${where} must be one of ${FORMAT_NAMES.join(", ")}`);
+  };
+
+  unknown(CONFIG_FILE, user, TOP_KEYS);
+  if (user.logsDir !== undefined && (typeof user.logsDir !== "string" || !user.logsDir.trim())) errs.push("logsDir must be a non-empty string");
+  int("timeoutMs", user.timeoutMs, 1);
+  int("contextLines", user.contextLines, 0);
+  int("tailLines", user.tailLines, 0);
+  int("outputLimitBytes", user.outputLimitBytes, 1024);
+  regex("okLine", user.okLine);
+  regex("failLine", user.failLine);
+  format("format", user.format);
+  bool("allowNoTests", user.allowNoTests);
+  bool("redact", user.redact);
+  if (user.hashFiles !== undefined && !(Array.isArray(user.hashFiles) && user.hashFiles.every((/** @type {any} */ f) => typeof f === "string"))) errs.push("hashFiles must be an array of file names");
+  if (user.stopGate !== undefined) {
+    if (!isObject(user.stopGate)) errs.push("stopGate must be an object");
+    else {
+      unknown("stopGate", user.stopGate, STOPGATE_KEYS);
+      if (user.stopGate.checks !== undefined && !(Array.isArray(user.stopGate.checks) && user.stopGate.checks.every((/** @type {any} */ c) => typeof c === "string"))) errs.push("stopGate.checks must be an array of check names");
+      bool("stopGate.strict", user.stopGate.strict);
+    }
+  }
+  if (user.checks !== undefined) {
+    if (!isObject(user.checks)) errs.push("checks must be an object of named checks");
+    else {
+      for (const [name, c] of Object.entries(user.checks)) {
+        const w = `checks.${name}`;
+        if (!isObject(c)) {
+          errs.push(`${w} must be an object with a "cmd"`);
+          continue;
+        }
+        unknown(w, c, CHECK_KEYS);
+        if (typeof c.cmd !== "string" || !c.cmd.trim()) errs.push(`${w} has no "cmd"`);
+        int(`${w}.timeoutMs`, c.timeoutMs, 1);
+        regex(`${w}.expectSummary`, c.expectSummary);
+        regex(`${w}.okLine`, c.okLine);
+        regex(`${w}.failLine`, c.failLine);
+        format(`${w}.format`, c.format);
+        bool(`${w}.allowNoTests`, c.allowNoTests);
+      }
+    }
+  }
+  return errs;
+}
+
+/**
+ * Reads `agent-verify.config.json` from `root` (optional file), validates it and merges it over the defaults.
  * @param {string} root
  * @returns {Config}
  */
@@ -70,8 +162,15 @@ export function loadConfig(root) {
     } catch (e) {
       throw new Error(`${CONFIG_FILE} is not valid JSON: ${/** @type {Error} */ (e).message}`);
     }
+    const errs = validateConfig(user);
+    if (errs.length) throw new Error(`${CONFIG_FILE} is invalid:\n  - ${errs.join("\n  - ")}`);
   }
-  return { ...DEFAULTS, ...user, checks: { ...(user.checks || {}) } };
+  const cfg = { ...DEFAULTS, ...user, checks: { ...(/** @type {any} */ (user).checks || {}) } };
+  // the logs folder is excluded from the tree fingerprint: it must not be the project itself or one of its parents
+  const logs = path.resolve(root, cfg.logsDir);
+  const rel = path.relative(logs, path.resolve(root));
+  if (!rel || (!rel.startsWith("..") && !path.isAbsolute(rel))) throw new Error(`logsDir "${cfg.logsDir}" must be a folder inside the project, not the project itself or a parent of it`);
+  return cfg;
 }
 
 /**

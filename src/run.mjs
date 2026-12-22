@@ -4,13 +4,90 @@ import fs from "node:fs";
 import path from "node:path";
 import { analyze } from "./analyze.mjs";
 import { computeTreeHash } from "./hash.mjs";
+import { Capture } from "./output.mjs";
 
-/** @param {string} p */
+// setTimeout stores its delay in 32 bits; a longer one fires at once, which would turn a generous limit into an instant timeout
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * The stored cache. Anything that is not the expected shape (a corrupt file, "null", an array) reads as an empty cache.
+ * @param {string} p
+ * @returns {any}
+ */
 function readLast(p) {
   try {
-    return JSON.parse(fs.readFileSync(p, "utf8"));
+    const v = JSON.parse(fs.readFileSync(p, "utf8"));
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return {};
+    if (v.results !== undefined && (v.results === null || typeof v.results !== "object" || Array.isArray(v.results))) v.results = {};
+    return v;
   } catch {
     return {};
+  }
+}
+
+/** A command such as "constructor" or "__proto__" must not read from Object.prototype. @param {any} last @param {string} cmd */
+function ownResult(last, cmd) {
+  return last.results && Object.hasOwn(last.results, cmd) ? last.results[cmd] : undefined;
+}
+
+/** @param {number} ms */
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Runs `fn` while holding a lock file next to the cache, so that two runs that finish at the same moment do not
+ * overwrite each other's entry. A lock older than 10 s is taken over (its owner died); after 5 s of waiting it
+ * proceeds anyway, because a stuck lock must never block a verification.
+ * @template T @param {string} lastPath @param {() => T} fn @returns {T}
+ */
+function withLock(lastPath, fn) {
+  const lock = lastPath + ".lock";
+  const deadline = Date.now() + 5000;
+  /** @type {number|null} */
+  let fd = null;
+  for (;;) {
+    try {
+      fd = fs.openSync(lock, "wx");
+      break;
+    } catch (e) {
+      if (/** @type {NodeJS.ErrnoException} */ (e).code !== "EEXIST") break;
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > 10_000) {
+          fs.rmSync(lock, { force: true });
+          continue;
+        }
+      } catch {
+        continue; // the lock vanished between the two calls: try again
+      }
+      if (Date.now() > deadline) break;
+      sleepSync(15);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+        fs.rmSync(lock, { force: true });
+      } catch {
+        // the lock is only a courtesy
+      }
+    }
+  }
+}
+
+/** Writes the cache atomically (a reader never sees half a file). @param {string} p @param {any} data */
+function writeLast(p, data) {
+  const tmp = `${p}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 1));
+    fs.renameSync(tmp, p);
+  } catch {
+    // rename over a file another process holds open can fail on Windows: fall back to a plain write
+    fs.rmSync(tmp, { force: true });
+    fs.writeFileSync(p, JSON.stringify(data, null, 1));
   }
 }
 
@@ -35,20 +112,21 @@ function paths(config, root) {
  * @returns {Promise<any>}
  */
 export async function runCheck({ root, config, check, force = false, timeoutMs }) {
+  // a mistyped --cwd must be an error, not a freshly created folder in which the command then "passes"
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`working directory does not exist: ${root}`);
   const { logsDir, lastPath } = paths(config, root);
   fs.mkdirSync(logsDir, { recursive: true });
   const limit = timeoutMs ?? check.timeoutMs ?? config.timeoutMs;
   const treeHash = computeTreeHash(root, config);
   const last = readLast(lastPath);
-  const cached = last.results?.[check.cmd];
+  const cached = ownResult(last, check.cmd);
   if (!force && cacheIsValid(cached, treeHash, last)) return { ...cached, cached: true };
 
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   // Windows forbids some characters in file names; a colon would even open an NTFS alternate data stream.
   const logFile = path.join(logsDir, `${ts}-${check.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")}.log`);
   const logStream = fs.createWriteStream(logFile);
-  /** @type {Buffer[]} */
-  const chunks = [];
+  const capture = new Capture(logStream, { limitBytes: config.outputLimitBytes, redact: config.redact });
   const started = Date.now();
   const win = process.platform === "win32";
   const child = spawn(check.cmd, {
@@ -76,21 +154,26 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
 
     /** @type {NodeJS.Timeout | undefined} */
     let fallback;
+    // if this process is interrupted (Ctrl-C, a parent that gives up), do not leave the check running behind it
+    const interrupts = /** @type {NodeJS.Signals[]} */ (["SIGINT", "SIGTERM", "SIGHUP"]);
+    const onInterrupt = (/** @type {NodeJS.Signals} */ sig) => {
+      killTree();
+      process.exit(128 + (sig === "SIGINT" ? 2 : sig === "SIGHUP" ? 1 : 15));
+    };
+    for (const sig of interrupts) process.once(sig, onInterrupt);
+
     const timer = setTimeout(() => {
       timedOut = true;
       killTree();
       // if the streams still do not close, finish anyway: never hang the caller
       fallback = setTimeout(() => finalize(null, "SIGKILL"), 3000);
-    }, limit);
+    }, Math.min(limit, MAX_TIMER_MS));
 
     /** @param {Buffer} d */
-    const onData = (d) => {
-      chunks.push(d);
-      logStream.write(d);
-    };
+    const onData = (d) => capture.write(d);
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
-    child.on("error", (err) => chunks.push(Buffer.from(`\n[agent-verify] spawn error: ${err.message}\n`)));
+    child.on("error", (err) => capture.write(`\n[agent-verify] spawn error: ${err.message}\n`));
     child.on("close", (code, signal) => finalize(code, signal));
 
     /** @param {number|null} code @param {string|null} signal */
@@ -99,9 +182,11 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
       finalized = true;
       clearTimeout(timer);
       clearTimeout(fallback);
+      for (const sig of interrupts) process.removeListener(sig, onInterrupt);
+      capture.end();
       logStream.end();
-      const text = Buffer.concat(chunks).toString("utf8");
-      const verdict = analyze({ text, code, signal, timedOut, timeoutMs: limit, check, options: config });
+      const text = capture.text();
+      const verdict = analyze({ text, code, signal, timedOut, timeoutMs: limit, check, options: config, omittedBytes: capture.omittedBytes });
       const result = {
         command: check.cmd,
         name: check.name,
@@ -109,15 +194,18 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
         ...verdict,
         durationMs: Date.now() - started,
         logPath: path.relative(root, logFile).split(path.sep).join("/"),
-        logBytes: Buffer.byteLength(text),
+        logBytes: capture.logBytes,
+        ...(capture.omittedBytes ? { outputOmittedBytes: capture.omittedBytes } : {}),
         finishedAt: new Date().toISOString(),
         completed: !timedOut && !signal,
         cached: false,
       };
-      const fresh = readLast(lastPath);
-      fresh.results = fresh.results || {};
-      fresh.results[check.cmd] = result;
-      fs.writeFileSync(lastPath, JSON.stringify(fresh, null, 1));
+      withLock(lastPath, () => {
+        const fresh = readLast(lastPath);
+        fresh.results = fresh.results || {};
+        fresh.results[check.cmd] = result;
+        writeLast(lastPath, fresh);
+      });
       resolve(result);
     }
   });
@@ -131,7 +219,7 @@ export function checkStatus({ root, config, check }) {
   const { lastPath } = paths(config, root);
   const current = computeTreeHash(root, config);
   const last = readLast(lastPath);
-  const e = last.results?.[check.cmd];
+  const e = ownResult(last, check.cmd);
   const valid = !!(e && cacheIsValid(e, current, last) && e.ok === true);
   let reason = null;
   if (!e) reason = "no cached result";
@@ -159,7 +247,7 @@ export function checkStatus({ root, config, check }) {
  */
 export function lastResult({ root, config, check }) {
   const { lastPath } = paths(config, root);
-  return readLast(lastPath).results?.[check.cmd] ?? null;
+  return ownResult(readLast(lastPath), check.cmd) ?? null;
 }
 
 /**
@@ -170,8 +258,10 @@ export function lastResult({ root, config, check }) {
 export function markStale({ root, config }) {
   const { logsDir, lastPath } = paths(config, root);
   fs.mkdirSync(logsDir, { recursive: true });
-  const last = readLast(lastPath);
-  last.staleSince = new Date().toISOString();
-  fs.writeFileSync(lastPath, JSON.stringify(last, null, 1));
-  return { staleSince: last.staleSince };
+  return withLock(lastPath, () => {
+    const last = readLast(lastPath);
+    last.staleSince = new Date().toISOString();
+    writeLast(lastPath, last);
+    return { staleSince: last.staleSince };
+  });
 }

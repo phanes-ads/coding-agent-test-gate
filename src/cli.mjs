@@ -106,6 +106,10 @@ export async function main(argv, io = {}) {
 
   const root = path.resolve(args.cwd ?? io.cwd ?? process.cwd());
   const [sub, target] = args.positional;
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+    stderr.write(`agent-verify: working directory does not exist: ${root}\n`);
+    return 2;
+  }
 
   try {
     if (sub === "init" && args.positional.length === 1) {
