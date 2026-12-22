@@ -34,7 +34,7 @@ export function detectChecks(root) {
       // a broken package.json: no checks from it
     }
     const scripts = pkg.scripts || {};
-    const pm = has(root, "pnpm-lock.yaml") ? "pnpm" : has(root, "yarn.lock") ? "yarn" : "npm";
+    const pm = has(root, "pnpm-lock.yaml") ? "pnpm" : has(root, "yarn.lock") ? "yarn" : has(root, "bun.lockb") || has(root, "bun.lock") ? "bun" : "npm";
     /** @param {string} s */
     const run = (s) => (s === "test" ? `${pm} test` : pm === "npm" ? `npm run ${s}` : `${pm} ${s}`);
     // npm's placeholder for "no tests" exits 1 on purpose: not a real check

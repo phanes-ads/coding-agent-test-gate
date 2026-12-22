@@ -17,8 +17,8 @@ test, lint, build or smoke run, so that raw output never floods your context and
    (error lines and the tail, present only when nothing printed a failing line). Open the log file (`logPath`) only when those do not explain it.
 4. **`cached: true` means the exact same tree was already verified.** Do not run it again. The same tree gives the same result.
    If you changed anything, the hash changes and the check runs again by itself.
-5. **A failure is cached too.** After you fix the code the tree changes and the check reruns. Use `--force` only when you suspect
-   a flaky test or a change the tree cannot see (a service, an environment variable).
+5. **Only a PASS is cached.** A failed run is always run again, so a flaky test gets a fresh try. Use `--force` for a PASS that may be stale
+   because of a change the tree cannot see (a service, an environment variable, an ignored file).
 6. **While iterating, run only the check that covers what you changed.** Run the full set once before you push or release.
 7. **Gate a push or release with `agent-verify --status <check>`.** Exit 0 means the cached PASS is valid for the CURRENT tree.
    Exit 1 means run it again; do not push on a stale PASS.
@@ -36,8 +36,8 @@ test, lint, build or smoke run, so that raw output never floods your context and
 | Field | Meaning |
 |---|---|
 | `ok` | The verdict. `true` only if nothing contradicts a pass. |
-| `reason` | Why it failed (`exit code 1`, `timeout after N ms`, `missing summary line ...`, `N failing line(s) with exit code 0`). `null` on a pass. |
-| `format` | `node-test`, `tap` or `unittest` when the output was recognised, otherwise `null`. |
+| `reason` | Why it failed (`exit code 1`, `timeout after N ms`, `missing summary line ...`, `N failing line(s) with exit code 0`, `no tests ran ...`). `null` on a pass. |
+| `format` | `node-test`, `tap`, `unittest`, `pytest` or `jest` when the output was recognised, otherwise `null`. |
 | `counts` | `{ok, fail}` - passing and failing tests (or lines, when the format is not recognised). |
 | `failures` | Every failing test or line with the lines that follow it. Never truncated. |
 | `evidence` | Error lines plus the tail of the output, only when a run failed without a failing line (a crash, a build error). |
@@ -75,9 +75,10 @@ If your tool prints other pass/fail markers, set `okLine` / `failLine` (regexes,
 
 4. Optional, Claude Code only: `agent-verify hook install claude --check=unit --protect` adds a Stop gate (and deny rules for the gate's own files). The agent then cannot end a turn
    while the code it changed has no valid PASS, while a required check was rewritten, or while the number of passing tests dropped (use `--dry-run` first to see what is written).
+   For any other agent (or a person): `agent-verify hook install git --check=unit` writes a pre-push hook that refuses a push without a valid PASS for the current tree.
 5. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
 
 ## Notes
 
-- Logs contain the full output of the command. Do not run checks that print secrets, and never commit `.agent-logs/`.
-- Two runs of the same command at the same moment can overwrite each other's entry in `last.json`. Run checks one after another.
+- Secrets are redacted from logs and reports on a best-effort basis (values of environment variables named like secrets, well-known token shapes). Do not rely on it: avoid checks that print secrets, and never commit `.agent-logs/`.
+- Files that git ignores (build output, `.env`) are not part of the tree fingerprint. If a check depends on one, use `--force` after changing it.

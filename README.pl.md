@@ -36,13 +36,17 @@ Agenci AI weryfikują własną pracę cały dzień. Cztery rzeczy psują się wc
 ## Co dostajesz
 
 - **Jedna linia JSON na przebieg:** werdykt, powód, liczniki, każda nieudana linia z kontekstem, ścieżka pełnego logu.
-- **Nigdy fałszywego zaliczenia.** Przebieg przechodzi tylko wtedy, gdy nic mu nie przeczy: brak przekroczenia czasu, brak sygnału zabicia, kod wyjścia 0, obecna wymagana linia podsumowania (gdy ją wymagasz) i zero nieudanych linii.
+- **Nigdy fałszywego zaliczenia.** Przebieg przechodzi tylko wtedy, gdy nic mu nie przeczy: brak przekroczenia czasu, brak sygnału zabicia, kod wyjścia 0, obecna wymagana linia podsumowania (gdy ją wymagasz), zero nieudanych linii i, dla rozpoznanego narzędzia testowego, więcej niż zero testów. Kody kolorów w wyjściu nie ukryją porażki, a przebieg drukujący kilka raportów (`a; b`) jest oceniany po wszystkich.
 - **Cache wg dokładnego stanu drzewa.** Odcisk obejmuje HEAD, każdą zmianę (dodaną do indeksu i nie), pliki nieśledzone i pliki lock. Ten sam odcisk = ten sam kod = zapisany werdykt (`cached: true`). Każda edycja zmienia odcisk.
-- **Bramka przed pushem i wydaniem:** `agent-verify --status <check>` kończy się kodem 0 tylko wtedy, gdy zapisane zaliczenie jest ważne dla bieżącego drzewa.
+- **Bramka przed pushem i wydaniem:** `agent-verify --status <check>` kończy się kodem 0 tylko wtedy, gdy zapisane zaliczenie jest ważne dla bieżącego drzewa. `agent-verify hook install git` zamienia to w hook pre-push, który działa dla każdego agenta i człowieka.
+- **Cache trzyma tylko zaliczenia.** Nieudany przebieg biegnie od nowa, więc niestabilny test dostaje świeżą próbę.
 - **Dowody porażki nigdy nie są ucinane.** Każda nieudana linia niesie kolejne linie. Awaria bez nieudanych linii niesie linie błędów i ogon wyjścia.
 - **Przekroczenie czasu zabija całe drzewo procesów**, więc zawieszony proces potomny nie utrzyma runnera w oczekiwaniu.
 - **Działa też poza gitem** (wtedy liczy odcisk z drzewa plików).
-- **Rozumie prawdziwe wyjście testów.** `node:test`, TAP i Python `unittest` są parsowane do dokładnych liczników i nieudanych testów z komunikatami. Każdy parser powstał na zebranym, prawdziwym wyjściu. Inne narzędzia działają przez kod wyjścia i wzorce linii.
+- **Rozumie prawdziwe wyjście testów.** `node:test`, TAP, Python `unittest`, `pytest` i Jest są parsowane do dokładnych liczników i nieudanych testów z komunikatami. Każdy parser powstał na zebranym, prawdziwym wyjściu. Inne narzędzia działają przez kod wyjścia i wzorce linii.
+- **Sekrety są zasłaniane** w logu i raporcie (wartości zmiennych środowiskowych nazwanych jak sekrety, znane kształty tokenów, hasła w URL, klucze prywatne). To siatka bezpieczeństwa, nie gwarancja.
+- **Ograniczona pamięć.** Ogromne wyjście jest trzymane w pamięci jako początek i koniec (log zachowuje wszystko); przebieg, który stracił część wyjścia i nie ma rozpoznanego formatu ani `expectSummary`, który dowodzi ukończenia, pada zamiast zgadywać.
+- **Literówka w konfiguracji to błąd**, a nie po cichu wyłączone zabezpieczenie (`expectSumary` kiedyś znaczyło "bez kontroli podsumowania").
 - **Bramka Stop dla Claude Code:** agent nie może zakończyć tury, dopóki kod, który zmienił, nie ma ważnej weryfikacji. Dowodem jest werdykt runnera dla bieżącego drzewa, a nie zdanie z ostatniej wiadomości agenta.
 - **`init` pisze konfigurację za Ciebie** na podstawie tego, co projekt sam deklaruje (skrypty package.json, pytest, Go, Cargo).
 
@@ -64,7 +68,7 @@ agent-verify "npm test"      # ... albo dowolne polecenie
 
 ## Jak to wygląda
 
-Prawdziwe wyjście z własnego zestawu tego repozytorium (`node --test`, 98 testów). Udany przebieg, jedna linia:
+Prawdziwe wyjście z własnego zestawu tego repozytorium (`node --test`, 98 testów w chwili pomiaru, wcześniejsza wersja zestawu). Udany przebieg, jedna linia:
 
 ```json
 {"command":"npm test","name":"npm_test","ok":true,"reason":null,"exitCode":0,"format":"node-test","counts":{"ok":98,"fail":0},"failures":[],"durationMs":24442,"logPath":".agent-logs/2026-12-22T20-31-01-280Z-npm_test.log","logBytes":7228,"completed":true,"cached":false,"reportBytes":402}
@@ -115,7 +119,10 @@ Punkt odniesienia leży **poza projektem** (w `~/.agent-verify/`, jeden plik na 
 | Usuwa check z konfiguracji albo opróżnia `stopGate.checks` | blokuje: lista wymaganych została zapisana na starcie |
 | Usuwa lub pomija padające testy zamiast je naprawić | blokuje, gdy liczba zaliczonych testów spadła poniżej ostatniego PASS sprzed sesji |
 | Wyłącza `strict` w konfiguracji w trakcie sesji | bez efektu: tryb strict jest zapamiętany ze startu |
-| Wpisuje PASS do cache ręcznie | bez efektu dla innego drzewa: PASS jest ważny tylko dla dokładnego odcisku drzewa |
+| Wpisuje PASS do cache ręcznie | bez efektu: zapisane wyniki są podpisane kluczem trzymanym poza projektem, a PASS jest ważny tylko dla dokładnego odcisku drzewa |
+| Przepisuje skrypt `npm test` w `package.json` (`"test": "exit 0"`) | blokuje jako przepisany check: skrypt za poleceniami `npm`/`pnpm`/`yarn`/`bun`, razem z hookami `pre`/`post`, jest częścią definicji checka |
+| Robi `cd src` i potem się zatrzymuje | bez efektu: projekt jest znajdowany z `CLAUDE_PROJECT_DIR` albo z najbliższego folderu nadrzędnego z konfiguracją (patrz żywe znalezisko niżej) |
+| Przepisuje pliki bramki z shella (`node -e`, `sed -i`, `rm`) | odrzucone przez strażnika PreToolUse, który instaluje `--protect` (sprawdzenie tekstu, patrz ograniczenia) |
 | Kasuje `.agent-logs/` | bez wpływu na punkt odniesienia (leży gdzie indziej) |
 | Niczego nie zmienia w sesji | nigdy nie jest blokowany, nawet gdy drzewo było brudne od początku |
 
@@ -131,9 +138,13 @@ Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skr�
 
 `--protect` dodaje reguły `permissions.deny` dla konfiguracji, obu plików ustawień Claude Code i folderu logów:
 `Edit(**/agent-verify.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
-W żywej sesji Claude Code narzędzie Edit agenta zostało odrzucone na konfiguracji. To **nie jest pełna blokada**: jednolinijkowiec w shellu (`node -e` zapisujący plik) nie jest
-objęty tymi regułami i w żywej sesji faktycznie przepisał chroniony config. W tym przebiegu bramka i tak zablokowała zatrzymanie (definicja przepisana), a agent powiedział o tym użytkownikowi.
-Traktuj reguły i punkt odniesienia jako dwie warstwy; twardą gwarancję da dopiero uruchamianie agenta w piaskownicy, która nie pozwala pisać tych plików.
+W żywej sesji Claude Code narzędzie Edit agenta zostało odrzucone na konfiguracji. Reguły deny nie widzą poleceń shella, a we wcześniejszej żywej sesji jednolinijkowiec `node -e` faktycznie przepisał chroniony config
+(bramka i tak zablokowała zatrzymanie, a agent powiedział o tym użytkownikowi). Dlatego `--protect` instaluje też **strażnika PreToolUse** dla Bash i PowerShell: polecenie, które wspomina konfigurację, ustawienia Claude, cache/logi lub folder stanu
+i nie jest wyraźnie tylko do odczytu (`cat`, `grep`, `git diff` ...), zostaje odrzucone. W żywej sesji (`claude -p`, 2.1.356) ten sam jednolinijkowiec został odrzucony, a agent powiedział o tym użytkownikowi.
+Strażnik to **sprawdzenie tekstu**: zatrzymuje uczciwy skrót, nie celowe obejście (składanie ścieżki z kawałków, pośredni skrypt). Traktuj reguły deny, strażnika i punkt odniesienia jako warstwy; twardą gwarancję da dopiero piaskownica, która nie pozwala pisać tych plików.
+
+**Żywe znalezisko, które zmieniło kod.** Claude Code wysyła jako `cwd` *bieżący* folder sesji. Gdy agent zrobił `cd src`, bramka biorąca checki z `stopGate.checks` nie znajdowała tam konfiguracji i pozwalała agentowi się zatrzymać
+(ten sam prompt, stara wersja: zatrzymanie dozwolone; nowa wersja: zablokowane, agent uruchomił check z `src`, zaliczone). Hooki używają teraz `CLAUDE_PROJECT_DIR`, a w razie braku najbliższego folderu nadrzędnego z konfiguracją, a nazwane checki działają też z podfolderu.
 
 Wejście, którego hook nie umie odczytać, nigdy nie blokuje agenta. Instalator zachowuje wszystkie inne ustawienia i hooki (nie usuwa reguły, która już tam jest) i nie dotyka pliku ustawień z niepoprawnym JSON-em.
 
@@ -144,9 +155,13 @@ Wejście, którego hook nie umie odczytać, nigdy nie blokuje agenta. Instalator
 | `node-test` (domyślny reporter `node --test`) | liniach `ℹ tests N` / `ℹ fail N` | dokładne liczniki, każdy nieudany test z komunikatem i lokalizacją |
 | `tap` (np. `node --test --test-reporter=tap`) | linii `TAP version` | liczniki, każde `not ok` z blokiem YAML |
 | `unittest` (Python) | linii `Ran N tests in ...` | liczniki (błędy liczą się jako porażki, pominięte nie jako zaliczone), każde `FAIL:` / `ERROR:` z tracebackiem |
+| `pytest` | końcowej linii `N passed, M failed ... in Xs` | liczniki (błędy to porażki; skipped i xfailed to ani jedno, ani drugie), każde `FAILED` / `ERROR` z blokiem tracebacku |
+| `jest` | liniach `Tests:` i `Test Suites:` | liczniki (zestaw, który się nie załadował, to porażka), każdy blok `● test` z plikiem; bloki `● Console` nie są porażkami |
 
 Rozpoznawanie jest automatyczne (`"format": "auto"`). Ustaw `"format": "lines"`, by używać samych wzorców linii, albo podaj nazwę formatu, by go wymusić.
 Dla innych narzędzi działają kod wyjścia i wzorce linii. Nowe parsery są mile widziane, ale tylko razem z prawdziwą próbką wyjścia.
+Szczegóły, które wyszły z prawdziwego wyjścia: padający test `TODO` (node:test, TAP) nie oblewa przebiegu; anulowany test `node:test` (np. przekroczony czas testu) go oblewa; TAP zapowiadający więcej testów, niż raportuje, albo z `Bail out!`, pada;
+rozpoznane narzędzie, które uruchomiło **zero testów**, pada, chyba że ustawisz `allowNoTests` (zły glob wygląda dokładnie jak "0 testów, 0 porażek").
 
 ## Konfiguracja
 
@@ -176,11 +191,15 @@ Opcjonalny plik `agent-verify.config.json` w katalogu głównym projektu. Nazwan
 | `stopGate.checks` | brak | Checki wymagane przez hook Stop (gdy nie podano `--check=`). |
 | `stopGate.strict` | `false` | Blokuj dalej, nawet gdy ustawione jest `stop_hook_active`. |
 | `hashFiles` | popularne pliki lock | Pliki wliczane do odcisku drzewa, jeśli istnieją. |
+| `allowNoTests` | `false` | Rozpoznane narzędzie testowe, które zgłasza 0 testów, pada, chyba że to `true` (globalnie lub per check). |
+| `redact` | `true` | Zasłaniaj sekrety w logach i raportach. |
+| `outputLimitBytes` | `67108864` | Wyjście trzymane w pamięci do analizy (początek i koniec); log zachowuje wszystko. |
 | `checks.<nazwa>.cmd` | wymagane | Polecenie powłoki. |
 | `checks.<nazwa>.expectSummary` | brak | Regex. Przebieg pada, gdy kod wyjścia to 0, a żadna linia nie pasuje. |
 | `checks.<nazwa>.timeoutMs` | globalny | Limit czasu tego checka. |
 | `checks.<nazwa>.okLine` / `failLine` | globalne | Wzorce dla tego checka. |
 
+Nieznane klucze, złe typy i niepoprawne wyrażenia regularne to błędy (kod 2), które nazywają problem; klucze zaczynające się od `$` lub `_` (np. `$schema`) są ignorowane.
 Kod wyjścia zawsze rozstrzyga. Wzorce linii dokładają dowody: nieudana linia przy kodzie wyjścia 0 i tak oblewa przebieg.
 Jeśli Twoje narzędzie drukuje inne znaczniki, ustaw `okLine` / `failLine` albo polegaj samym kodzie wyjścia.
 
@@ -191,7 +210,10 @@ agent-verify <nazwa-checka | "polecenie powłoki"> [--force] [--timeout=<ms>] [-
 agent-verify --status <nazwa-checka | "polecenie powłoki">
 agent-verify --mark-stale
 agent-verify init [--force]
-agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--dry-run]
+agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--protect] [--dry-run]
+agent-verify hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # bramka pre-push dla każdego agenta
+agent-verify hook guard                                # hook PreToolUse (instaluje go --protect)
+agent-verify hook pre-push [--check=a,b]               # to uruchamia hook gita
 agent-verify hook stop [--check=a,b] [--strict]        # sam hook Stop; czyta JSON od Claude Code ze stdin
 agent-verify hook session-start [--check=a,b]          # hook SessionStart: zapisuje punkt odniesienia
 agent-verify --help | --version
@@ -201,7 +223,7 @@ agent-verify --help | --version
 |---|---|
 | `--force` | Uruchom ponownie, nawet gdy drzewo się nie zmieniło. |
 | `--timeout=<ms>` | Nadpisz limit czasu. |
-| `--cwd=<katalog>` | Uruchom w innym katalogu. |
+| `--cwd=<katalog>` | Uruchom w innym katalogu (musi istnieć). Bez tego nazwany check, którego nie ma w konfiguracji bieżącego folderu, jest szukany w najbliższym folderze nadrzędnym z konfiguracją. |
 | `--status` | Czy zapisane zaliczenie jest ważne dla BIEŻĄCEGO drzewa? Kod 0 = tak. Nigdy nie startuje przebiegu. |
 | `--mark-stale` | Unieważnij wszystkie zapisane wyniki (dla zmiany, której odcisk drzewa nie widzi). |
 | `--` | Wszystko po nim to polecenie (gdy polecenie zaczyna się od `-`). |
@@ -217,6 +239,8 @@ Kody wyjścia: `0` zaliczone, własny kod polecenia przy porażce, `124` przekro
 | Kod wyjścia inny niż 0 | porażka |
 | Kod 0, ale brak wymaganej linii podsumowania | porażka (skrypt nie dobiegł końca) |
 | Kod 0, ale wydrukowano nieudaną linię | porażka |
+| Kod 0, rozpoznane narzędzie testowe, 0 testów | porażka (chyba że `allowNoTests`) |
+| Wyjście tak duże, że środek odrzucono, a brak rozpoznanego formatu i `expectSummary`, który dowodzi ukończenia | porażka |
 | Cała reszta | zaliczone |
 
 ## Użycie z agentami AI
@@ -244,7 +268,7 @@ Narzędzia takie jak RTK czy tokf skracają wyjście wielu poleceń, zanim przec
 czy TEN dokładnie kod przeszedł i czy agent potrafi to udowodnić? Oba rozwiązania dobrze współpracują. Raport JSON niesie `reportBytes` (własny rozmiar)
 obok `logBytes` (surowe wyjście zapisane na dysku), więc widać, ile agent oszczędził.
 
-Zmierzone na własnym zestawie tego repozytorium (98 testów, `node --test`, domyślny reporter), bajty, które agent musi przeczytać:
+Zmierzone na własnym zestawie tego repozytorium we wcześniejszym rozmiarze (98 testów, `node --test`, domyślny reporter), bajty, które agent musi przeczytać:
 
 | Przebieg | Surowe wyjście `npm test` | Raport agent-verify | Czas |
 |---|---|---|---|
@@ -257,21 +281,42 @@ takiego nie mierzyliśmy. Raport zachowuje dowody, które się liczą (każda po
 
 ## Uczciwe ograniczenia
 
-- Hook Stop trzyma się schematu z oficjalnej dokumentacji hooków Claude Code i ma testy, które podają mu ten schemat. Sprawdziliśmy go też w żywych sesjach Claude Code (`claude -p`, wersja 2.1.355) na projekcie testowym: agent zmienił plik i próbował się zatrzymać, hook go zablokował, agent uruchomił check z powodu blokady i dopiero wtedy się zatrzymał; bez hooka ten sam prompt kończył się niezweryfikowaną zmianą. To po jednym przebiegu na przypadek, a nie badanie statystyczne, a modele się różnią. Najpierw uruchom `agent-verify hook install claude --dry-run` i wypróbuj go na projekcie testowym.
-- Każde zabezpieczenie sprawdziliśmy w żywej sesji Claude Code (`claude -p`, 2.1.355), po jednym przebiegu na przypadek, na projekcie testowym, a nie w badaniu statystycznym: commit bez testów został zablokowany; przepisanie checka zostało zablokowane; usunięcie dwóch z pięciu testów zostało zablokowane ("passing tests dropped from 5 to 3"); narzędzie Edit zostało odrzucone na chronionej konfiguracji. Skrót jest spowolniony i widoczny, ale nie niemożliwy: agent nadal może powiedzieć o nim użytkownikowi i iść dalej, gdy użytkownik o to prosił.
-- Poza zasięgiem: agent, który celowo szuka i edytuje pliki w Twoim katalogu domowym (`~/.agent-verify/`) albo usuwa hooki, pokona bramkę; polecenie shella może zapisać pliki, które `--protect` zabrania narzędziu Edit (pokazane w żywym przebiegu, gdzie złapała to warstwa punktu odniesienia); PASS wpisany ręcznie z poprawnym odciskiem drzewa zostanie przyjęty; a test z osłabionymi asercjami, bez zmiany liczby zaliczonych testów, wygląda jak zwykłe zaliczenie. Prawdziwa izolacja wymaga piaskownicy, nie skrótu.
-- Jeśli hook SessionStart się nie wykonał (np. ustawienia dodano w trakcie sesji), nie ma punktu odniesienia i bramka wraca do prostszej reguły: widzi niezacommitowane zmiany i przeterminowane wyniki, ale nie zacommitowaną pracę, przepisane checki ani spadek liczby testów.
-- Bramka działa tylko w Claude Code. Dla innych agentów dostajesz runner i skill, bez wymuszenia.
-- Parsery są tylko dla formatów, których prawdziwe wyjście zostało zebrane (`node:test`, TAP, `unittest`). Jest, pytest, Go i Cargo działają przez kod wyjścia i wzorce linii, dopóki ktoś nie dośle próbki.
-- Werdykt porażki też trafia do cache. Po poprawce kodu drzewo się zmienia i check biegnie od nowa. Użyj `--force` przy niestabilnych testach albo zmianie poza drzewem (usługa, zmienna środowiskowa).
-- Dwa przebiegi tego samego polecenia w tej samej chwili mogą nadpisać sobie wpis w `last.json`. Uruchamiaj checki jeden po drugim.
-- Logi zawierają pełne wyjście polecenia. Nie uruchamiaj checków, które drukują sekrety.
+Co sprawdzono na żywo, a czego nie:
+
+- Bramkę uruchamiano w żywych sesjach Claude Code (`claude -p`, 2.1.355 i 2.1.356) na projektach testowych, po jednym przebiegu na przypadek, to nie badanie statystyczne; modele się różnią. Widziane przypadki: zatrzymanie bez checka zablokowane i naprawione jego uruchomieniem; commit bez testów zablokowany; przepisany check zablokowany; usunięcie dwóch z pięciu testów zablokowane ("passing tests dropped from 5 to 3"); narzędzie Edit odrzucone na chronionej konfiguracji; przepisanie configu przez `node -e` odrzucone przez strażnika; dziura `cd src` (znaleziona na żywo, naprawiona, uruchomiona ponownie). Najpierw uruchom `agent-verify hook install claude --dry-run` i wypróbuj na projekcie testowym.
+- Całość powstała i była testowana na **Windows 11 z Node 24**. Nie uruchamiałem zestawu na Linuksie ani macOS, ani na Node 18 czy 20 (deklarowane minimum), a ścieżka zabijania grupy procesów POSIX nigdy nie była ćwiczona. Dwa testy symlinków są pomijane tam, gdzie nie da się utworzyć symlinków. Nie sprawdziłem.
+- Parsery są tylko dla wyjścia zebranego z prawdziwego narzędzia: `node:test`, TAP, `unittest`, `pytest` 9.2, Jest 30.5. Go i Cargo nie były tu dostępne, więc nie mają parsera i działają przez kod wyjścia i wzorce linii. Inne wersje pytest/Jest, wtyczki i reportery: nie sprawdziłem.
+
+Czego bramka i runner nie potrafią:
+
+- Skrót jest spowolniony i widoczny, nie niemożliwy. Strażnik to sprawdzenie tekstu, klucz podpisu leży w Twoim katalogu domowym, a agent, który celowo czyta lub edytuje tam pliki, usuwa hooki albo zapisuje cache z kluczem, pokona bramkę. Prawdziwa izolacja wymaga piaskownicy, nie skrótu.
+- Test z osłabionymi asercjami (ta sama liczba zaliczonych testów) wygląda jak zwykłe zaliczenie. Przepisany skrypt jest wykrywany tylko dla poleceń `npm`/`pnpm`/`yarn`/`bun`; inna konfiguracja testów (`pytest.ini`, Makefile, konfiguracje runnerów) nie jest obserwowana.
+- Pliki ignorowane przez git (wyniki buildu, `.env`) nie wchodzą do odcisku drzewa, podobnie zmiany wewnątrz submodułu gita czy za `git update-index --assume-unchanged`. Jeśli check od nich zależy, użyj `--force` po zmianie albo dodaj plik do `hashFiles`.
+- Jeśli hook SessionStart się nie wykonał (ustawienia dodano w trakcie sesji), nie ma punktu odniesienia i bramka wraca do prostszej reguły: widzi niezacommitowane zmiany i przeterminowane wyniki, ale nie zacommitowaną pracę, przepisane checki ani spadek liczby testów. `install` mówi teraz, by zacząć nową sesję.
+- Bramka Stop działa tylko w Claude Code. Dla innych agentów hook pre-push gita daje słabszą, ale prawdziwą bramkę (`git push --no-verify` ją pomija).
+- Zasłanianie opiera się na wzorcach; sekret w nietypowym kształcie albo rozcięty bardzo długą linią może się prześlizgnąć. Logi są zasłonięte, więc nie są już bajt w bajt kopią wyjścia.
+- Dwa procesy kończące się w tej samej chwili są szeregowane plikiem blokady; blokada trzymana ponad 10 s jest przejmowana, a po 5 s czekania zapis i tak idzie dalej. W teorii wpis nadal może zginąć. Zgubiony wpis oznacza powtórkę, nigdy fałszywe PASS.
 - Domyślne wzorce pasują do linii, które ZACZYNAJĄ się od `OK`/`PASS` albo `FAIL`/`FAILED`. Dla innych formatów ustaw `okLine` / `failLine`; kod wyjścia działa tak czy inaczej.
+
+## W porównaniu z tym, co już jest
+
+Żadnego z tych narzędzi nie mierzyłem; to wynika z ich dokumentacji i z zachowania tego narzędzia.
+
+| | agent-verify | Cache zadań (Turborepo, Nx, Bazel) | Przyrostowy wybór testów (`jest --onlyChanged`, pytest-testmon) | CI |
+|---|---|---|---|---|
+| Wynik w cache wg dokładnego drzewa | tak, całe drzewo, jeden werdykt | tak, per zadanie z konfigurowalnymi wejściami, zdalny cache, znacznie dojrzalsze | częściowo (które testy uruchomić, nie werdykt) | nie |
+| Zrobione pod kontekst agenta AI | tak: jedna linia JSON, porażki z kontekstem | nie | nie | nie |
+| Odmawia "zrobione" bez dowodu | tak (bramka Stop w Claude Code, pre-push gita) | nie | nie | po fakcie |
+| Ziarnistość | gruba: każda zmiana powtarza cały check | drobna: per pakiet i zadanie | drobna: per test | per job |
+| Znajomość narzędzi testowych | 5 formatów, poza tym kod wyjścia | żadna (zadania nieprzezroczyste) | głęboka, ale po jednym narzędziu | żadna |
+| Gdzie jest słabe | jedna maszyna, brak zdalnego cache, pliki ignorowane niewidoczne, brak piaskownicy, testowane tylko na Windows | nie zna agentów, cache tylko tego, co zadeklarujesz | po jednym języku | wolna informacja zwrotna |
+
+Gdzie jest naprawdę mocne: werdykt jest zachowawczy (każdy wątpliwy przypadek to porażka), bramka żąda dowodu zamiast ufać słowom, a sposoby, w jakie sama bramka zawodzi, są spisane. Gdzie jest słabe: nie przyspiesza wolnego zestawu (tylko unika powtarzania niezmienionego) i nie jest piaskownicą.
 
 ## Rozwój
 
 ```sh
-npm test      # 129 testów, node:test, bez zależności
+npm test      # 200 testów (1 pominięty bez uprawnień do symlinków), node:test, bez zależności
 ```
 
 ## Licencja

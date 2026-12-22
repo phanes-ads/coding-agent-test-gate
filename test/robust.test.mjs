@@ -210,3 +210,42 @@ test("a huge output with a failing line in the dropped middle cannot pass withou
 test("config: every parser can be named as a format", () => {
   for (const format of ["auto", "node-test", "tap", "unittest", "pytest", "jest", "lines"]) assert.deepEqual(validateConfig({ format }), []);
 });
+
+test("a timeout kills the whole process tree, grandchildren included", async () => {
+  const parent = `
+    import { spawn } from "node:child_process";
+    import fs from "node:fs";
+    const kid = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" });
+    fs.writeFileSync("kid.pid", String(kid.pid));
+    console.log("OK  started");
+    setInterval(() => {}, 1000);
+  `;
+  const d = project({ files: { "parent.mjs": parent } });
+  const r = runCli(d, ["--timeout=1500", "node parent.mjs"]);
+  assert.equal(r.json.ok, false);
+  assert.equal(r.status, 124);
+  const pid = Number(fs.readFileSync(path.join(d, "kid.pid"), "utf8"));
+  await new Promise((res) => setTimeout(res, 500));
+  let alive = true;
+  try {
+    process.kill(pid, 0);
+  } catch {
+    alive = false;
+  }
+  if (alive) process.kill(pid, "SIGKILL"); // do not leave it behind if the assertion fails
+  assert.equal(alive, false, "the grandchild must be dead");
+});
+
+test("a command that cannot start is a failure with a reason, not a crash or a hang", () => {
+  const d = project();
+  const r = runCli(d, ["definitely-not-a-real-command-xyz"]);
+  assert.equal(r.json.ok, false);
+  assert.notEqual(r.status, 0);
+});
+
+test("a command line with quotes, spaces and non-ASCII characters runs as typed", () => {
+  const d = project();
+  const r = runCli(d, [`node -e "console.log('zażółć gęślą jaźń \u2713')"`]);
+  assert.equal(r.json.ok, true);
+  assert.match(fs.readFileSync(path.join(d, r.json.logPath), "utf8"), /zażółć gęślą jaźń ✓/);
+});

@@ -72,3 +72,8 @@ test("init in a project with nothing detectable is a clear error", () => {
   assert.equal(r.status, 2);
   assert.match(r.stderr, /could not detect any check/);
 });
+
+test("a bun project gets bun commands", () => {
+  assert.equal(detectChecks(project({ ...pkg({ test: "bun test", lint: "x" }), "bun.lockb": "" })).lint.cmd, "bun lint");
+  assert.equal(detectChecks(project({ ...pkg({ test: "bun test" }), "bun.lock": "" })).unit.cmd, "bun test");
+});

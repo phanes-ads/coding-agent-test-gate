@@ -36,13 +36,17 @@ AI coding agents verify their own work all day. Four things go wrong again and a
 ## What you get
 
 - **One JSON line per run:** verdict, reason, counts, every failing line with its context, the path of the full log.
-- **Never a false pass.** A run passes only when nothing contradicts it: no timeout, no kill signal, exit code 0, the required summary line present (when you require one) and zero failing lines.
+- **Never a false pass.** A run passes only when nothing contradicts it: no timeout, no kill signal, exit code 0, the required summary line present (when you require one), zero failing lines and, for a recognised test tool, more than zero tests. Colour codes in the output cannot hide a failure, and a run that prints several reports (`a; b`) is judged on all of them.
 - **Cache keyed by the exact tree.** The fingerprint covers HEAD, every staged and unstaged change, untracked files and your lock files. Same fingerprint = same code = stored verdict (`cached: true`). Any edit changes it.
-- **A gate for pushes and releases:** `agent-verify --status <check>` exits 0 only if the cached PASS is valid for the current tree.
+- **A gate for pushes and releases:** `agent-verify --status <check>` exits 0 only if the cached PASS is valid for the current tree. `agent-verify hook install git` turns that into a pre-push hook that works for any agent or person.
+- **Only a PASS is cached.** A failed run is run again, so a flaky test gets a fresh try.
 - **Failure evidence is never truncated.** Every failing line carries the lines after it. A crash without failing lines carries the error lines and the tail.
 - **Timeouts kill the whole process tree**, so a hung child cannot keep the runner waiting.
 - **Works outside git too** (it hashes the file tree instead).
-- **Understands real test output.** `node:test`, TAP and Python `unittest` are parsed into exact counts and the failing tests with their messages. Every parser was written against captured real output. Any other tool works through its exit code and line patterns.
+- **Understands real test output.** `node:test`, TAP, Python `unittest`, `pytest` and Jest are parsed into exact counts and the failing tests with their messages. Every parser was written against captured real output. Any other tool works through its exit code and line patterns.
+- **Secrets are redacted** from the log and the report (values of environment variables named like secrets, well-known token shapes, URL passwords, private keys). A safety net, not a guarantee.
+- **Bounded memory.** A huge output is kept head and tail in memory (the log keeps everything); a run that dropped output and has no parsed format or `expectSummary` to prove it finished fails instead of guessing.
+- **A typo in the config is an error**, not a silently disabled safeguard (`expectSumary` used to mean "no summary check").
 - **A Stop gate for Claude Code:** the agent cannot end its turn while the code it changed has no valid verification. The proof is the runner's verdict for the current tree, not a sentence in the agent's last message.
 - **`init` writes the config for you** from what the project already declares (package.json scripts, pytest, Go, Cargo).
 
@@ -64,7 +68,7 @@ agent-verify "npm test"      # ... or any raw command
 
 ## What it looks like
 
-Real output from this repository's own suite (`node --test`, 98 tests). A passing run, one line:
+Real output from this repository's own suite (`node --test`, 98 tests at the time of measuring, an earlier version of the suite). A passing run, one line:
 
 ```json
 {"command":"npm test","name":"npm_test","ok":true,"reason":null,"exitCode":0,"format":"node-test","counts":{"ok":98,"fail":0},"failures":[],"durationMs":24442,"logPath":".agent-logs/2026-12-22T20-31-01-280Z-npm_test.log","logBytes":7228,"completed":true,"cached":false,"reportBytes":402}
@@ -115,7 +119,10 @@ The baseline is stored **outside the project** (in `~/.agent-verify/`, one file 
 | Deletes the check from the config, or empties `stopGate.checks` | blocks: the required list was recorded at the start |
 | Deletes or skips failing tests instead of fixing them | blocks when the number of passing tests dropped below the last PASS before the session |
 | Switches `strict` off in the config mid-session | no effect: strict mode is remembered from the start |
-| Writes a PASS into the cache by hand | no effect on a different tree: a PASS is valid only for the exact tree fingerprint |
+| Writes a PASS into the cache by hand | no effect: stored results are signed with a key kept outside the project, and a PASS is valid only for the exact tree fingerprint |
+| Rewrites the `npm test` script in `package.json` (`"test": "exit 0"`) | blocks as a rewritten check: the script behind `npm`/`pnpm`/`yarn`/`bun` commands, with its `pre`/`post` hooks, is part of the check's definition |
+| Runs `cd src` and then stops | no effect: the project is found from `CLAUDE_PROJECT_DIR` or the nearest parent with a config (see the live finding below) |
+| Rewrites the gate's files from the shell (`node -e`, `sed -i`, `rm`) | refused by the PreToolUse guard that `--protect` installs (string check, see the limits) |
 | Deletes `.agent-logs/` | no effect on the baseline (it lives elsewhere) |
 | Changes nothing in the session | never blocked, even if the tree was already dirty |
 
@@ -131,9 +138,13 @@ The gate cannot know whether the user asked for a rewrite or a deletion; it make
 
 `--protect` adds `permissions.deny` rules for the config, both Claude Code settings files and the logs folder:
 `Edit(**/agent-verify.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
-In a live Claude Code session the agent's Edit tool was refused on the config. It is **not a complete lock**: a shell one-liner (`node -e` writing the file) is not covered
-by these rules, and in a live session it did rewrite a protected config. In that run the gate still blocked the stop (definition rewritten) and the agent told the user.
-Treat the rules and the baseline as two layers; for a hard guarantee, run the agent in a sandbox that cannot write those files.
+In a live Claude Code session the agent's Edit tool was refused on the config. The deny rules do not see shell commands, and in an earlier live session a `node -e` one-liner did rewrite a protected config
+(the gate still blocked the stop and the agent told the user). So `--protect` also installs a **PreToolUse guard** on Bash and PowerShell: a command that mentions the config, Claude's settings, the cache/logs or the state folder
+and is not plainly read-only (`cat`, `grep`, `git diff` ...) is refused. In a live session (`claude -p`, 2.1.356) the same one-liner was refused and the agent told the user instead.
+The guard is a **string check**: it stops the honest shortcut, not a deliberate evasion (building the path from pieces, an indirect script). Treat deny rules, guard and baseline as layers; for a hard guarantee, run the agent in a sandbox that cannot write those files.
+
+**Live finding that changed the code.** Claude Code sends the session's *current* folder as `cwd`. After the agent ran `cd src`, a gate that took its checks from `stopGate.checks` found no config there and let the agent stop
+(same prompt, old version: stop allowed; new version: blocked, the agent ran the check from `src`, passed). The hooks now use `CLAUDE_PROJECT_DIR`, else the nearest parent folder with a config, and named checks also run from a subfolder.
 
 Input the hook cannot read never blocks the agent. The installer keeps every other setting and hook (never removing a rule that is already there) and refuses to touch a settings file that is not valid JSON.
 
@@ -144,9 +155,13 @@ Input the hook cannot read never blocks the agent. The installer keeps every oth
 | `node-test` (the default `node --test` reporter) | `ℹ tests N` / `ℹ fail N` lines | exact counts, each failing test with message and location |
 | `tap` (e.g. `node --test --test-reporter=tap`) | `TAP version` line | counts, each `not ok` with its YAML block |
 | `unittest` (Python) | `Ran N tests in ...` line | counts (errors count as failures, skipped are not passes), each `FAIL:` / `ERROR:` with its traceback |
+| `pytest` | the final `N passed, M failed ... in Xs` line | counts (errors count as failures; skipped and xfailed are neither), each `FAILED` / `ERROR` with its traceback block |
+| `jest` | `Tests:` and `Test Suites:` lines | counts (a suite that failed to load is a failure), each `● test` block with its file; `● Console` blocks are not failures |
 
 Detection is automatic (`"format": "auto"`). Set `"format": "lines"` to use only the line patterns, or name a format to force it.
 For other tools the exit code and the line patterns apply. New parsers are welcome, but only together with a real captured output sample.
+Details that came from real output: a failing `TODO` test (node:test, TAP) does not fail the run; a cancelled `node:test` test (for example a test timeout) does; TAP that announces more tests than it reports, or says `Bail out!`, fails;
+a recognised tool that ran **zero tests** fails unless `allowNoTests` is set (a wrong glob looks exactly like "0 tests, 0 failures").
 
 ## Configuration
 
@@ -176,11 +191,15 @@ Optional file `agent-verify.config.json` in the project root. Named checks let a
 | `stopGate.checks` | none | Checks the Stop hook requires (when `--check=` is not given). |
 | `stopGate.strict` | `false` | Keep blocking even while `stop_hook_active` is set. |
 | `hashFiles` | common lock files | Files folded into the tree hash when they exist. |
+| `allowNoTests` | `false` | A recognised test tool that reports 0 tests is a failure unless this is `true` (global or per check). |
+| `redact` | `true` | Hide secrets in logs and reports. |
+| `outputLimitBytes` | `67108864` | Output kept in memory for the analysis (head and tail); the log keeps everything. |
 | `checks.<name>.cmd` | required | The shell command. |
 | `checks.<name>.expectSummary` | none | Regex. The run fails when exit code is 0 but no line matches. |
 | `checks.<name>.timeoutMs` | global | Time limit for this check. |
 | `checks.<name>.okLine` / `failLine` | global | Per-check patterns. |
 
+Unknown keys, wrong types and invalid regular expressions are errors (exit 2) that name the problem; keys starting with `$` or `_` (for example `$schema`) are ignored.
 The exit code is always authoritative. The line patterns add evidence on top of it: a failing line with exit code 0 still fails the run.
 If your test tool prints other markers, set `okLine` / `failLine`, or rely on the exit code alone.
 
@@ -191,7 +210,10 @@ agent-verify <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<d
 agent-verify --status <check-name | "shell command">
 agent-verify --mark-stale
 agent-verify init [--force]
-agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--dry-run]
+agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--protect] [--dry-run]
+agent-verify hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # pre-push gate for any agent
+agent-verify hook guard                                # the PreToolUse hook (installed by --protect)
+agent-verify hook pre-push [--check=a,b]               # what the git hook runs
 agent-verify hook stop [--check=a,b] [--strict]        # the Stop hook itself; reads Claude Code's JSON on stdin
 agent-verify hook session-start [--check=a,b]          # the SessionStart hook: records the baseline
 agent-verify --help | --version
@@ -201,7 +223,7 @@ agent-verify --help | --version
 |---|---|
 | `--force` | Rerun even when the tree is unchanged. |
 | `--timeout=<ms>` | Override the time limit. |
-| `--cwd=<dir>` | Run in another directory. |
+| `--cwd=<dir>` | Run in another directory (it must exist). Without it, a named check that is not in the current folder's config is looked up in the nearest parent that has one. |
 | `--status` | Is the cached PASS valid for the CURRENT tree? Exit 0 = yes. Never starts a run. |
 | `--mark-stale` | Invalidate every cached result (for a change the tree hash cannot see). |
 | `--` | Everything after it is the command (for a command that starts with `-`). |
@@ -217,6 +239,8 @@ Exit codes: `0` pass, the command's own code on a failure, `124` timeout, `128` 
 | Exit code other than 0 | fail |
 | Exit code 0 but the required summary line is missing | fail (the script did not finish) |
 | Exit code 0 but a failing line was printed | fail |
+| Exit code 0, recognised test tool, 0 tests | fail (unless `allowNoTests`) |
+| Output so big that the middle was dropped, and no parsed format or `expectSummary` proves the run finished | fail |
 | Anything else | pass |
 
 ## Use it with AI agents
@@ -244,7 +268,7 @@ Tools such as RTK or tokf shorten the output of many commands before an agent re
 did THIS exact code pass, and can the agent prove it? The two work well side by side. The JSON report carries `reportBytes` (its own size)
 next to `logBytes` (the raw output kept on disk), so you can see what the agent was spared.
 
-Measured on this repository's own suite (98 tests, `node --test`, default reporter), bytes the agent has to read:
+Measured on this repository's own suite at an earlier size (98 tests, `node --test`, default reporter), bytes the agent has to read:
 
 | Run | Raw output of `npm test` | agent-verify report | Time |
 |---|---|---|---|
@@ -257,21 +281,42 @@ We did not measure one. The report keeps the evidence that matters (every failur
 
 ## Honest limits
 
-- The Stop hook follows the schema in the official Claude Code hooks documentation and is covered by tests that feed it that schema. It was also exercised in live Claude Code sessions (`claude -p`, version 2.1.355) on a scratch project: the agent edited a file and tried to stop, the hook blocked it, the agent ran the check named in the reason and only then stopped; without the hook the same prompt ended with the edit unverified. That is one run per case, not a statistical study, and models vary. Run `agent-verify hook install claude --dry-run` first and try it on a scratch project.
-- Each protection was checked in a live Claude Code session (`claude -p`, 2.1.355), one run per case, on a scratch project, not a statistical study: committing without testing was blocked; rewriting a check was blocked; deleting two of five tests was blocked ("passing tests dropped from 5 to 3"); the Edit tool was refused on a protected config. A shortcut is slowed down and made visible, not made impossible: the agent can still say it to the user and go on when the user asked for it.
-- Not covered: an agent that deliberately hunts down and edits files in your home folder (`~/.agent-verify/`), or removes the hooks, defeats the gate; a shell command can write files that `--protect` denies to the Edit tool (shown in a live run, where the baseline layer caught it instead); a cached PASS written by hand with the correct tree fingerprint is accepted; and a test whose assertions were weakened without changing the number of passing tests looks like a normal pass. Real isolation needs a sandbox, not a hash.
-- If the SessionStart hook did not run (for example the settings were added mid-session), there is no baseline and the gate falls back to the simpler rule: it sees uncommitted changes and stale results, not committed work, rewritten checks or dropped tests.
-- The gate runs only in Claude Code. For other agents you get the runner and the skill, not the enforcement.
-- Parsers exist only for formats whose real output was captured (`node:test`, TAP, `unittest`). Jest, pytest, Go and Cargo work through exit code and line patterns until a sample is contributed.
-- A failed verdict is cached as well. After you fix the code the tree changes and the check reruns. Use `--force` for flaky tests or for a change outside the tree (a service, an environment variable).
-- Two runs of the same command at the same moment can overwrite each other's entry in `last.json`. Run checks one after another.
-- Logs contain the complete output of your command. Do not run checks that print secrets.
+What was checked live and what was not:
+
+- The gate was exercised in live Claude Code sessions (`claude -p`, 2.1.355 and 2.1.356) on scratch projects, one run per case, not a statistical study; models vary. Cases seen: stop without a check blocked and fixed by running it; commit without testing blocked; a rewritten check blocked; deleting two of five tests blocked ("passing tests dropped from 5 to 3"); the Edit tool refused on a protected config; a `node -e` rewrite of the config refused by the guard; the `cd src` hole (found live, fixed, re-run). Run `agent-verify hook install claude --dry-run` first and try it on a scratch project.
+- All of it was developed and tested on **Windows 11 with Node 24**. I did not run the suite on Linux or macOS, nor on Node 18 or 20 (the declared minimum), and the POSIX process-group kill path was never exercised. The two symlink tests are skipped where symlinks cannot be created. Not checked.
+- Parsers exist only for output that was captured from the real tool: `node:test`, TAP, `unittest`, `pytest` 9.2, Jest 30.5. Go and Cargo were not available here, so they have no parser and work through exit code and line patterns. Other pytest/Jest versions, plugins and reporters: not checked.
+
+What the gate and the runner cannot do:
+
+- A shortcut is slowed down and made visible, not made impossible. The guard is a string check, the signing key lives in your home folder, and an agent that deliberately reads or edits files there, removes the hooks, or writes the cache with the key defeats the gate. Real isolation needs a sandbox, not a hash.
+- A test with weakened assertions (same number of passing tests) looks like a normal pass. A rewritten script is caught for `npm`/`pnpm`/`yarn`/`bun` commands only; other test configuration (`pytest.ini`, Makefile, runner configs) is not watched.
+- Files that git ignores (build output, `.env`) are not part of the tree fingerprint, nor are changes inside a git submodule or behind `git update-index --assume-unchanged`. If a check depends on one, use `--force` after changing it, or list a file in `hashFiles`.
+- If the SessionStart hook did not run (the settings were added mid-session), there is no baseline and the gate falls back to the simpler rule: uncommitted changes and stale results, not committed work, rewritten checks or dropped tests. `install` now says to start a new session.
+- The Stop gate runs only in Claude Code. For other agents, the git pre-push hook gives a weaker but real gate (`git push --no-verify` skips it).
+- Redaction is pattern based; a secret in an unusual shape, or one split across a very long line, can pass through. Logs are redacted, so they are no longer byte-exact copies of the output.
+- Two processes that finish at the same moment are serialised by a lock file; a lock held for over 10 s is taken over, and after 5 s of waiting the writer goes ahead. Under that, an entry can still be lost in theory. A lost entry means a rerun, never a false PASS.
 - The default line patterns match lines that START with `OK`/`PASS` or `FAIL`/`FAILED`. For other formats set `okLine` / `failLine`; the exit code keeps working either way.
+
+## Compared with what is already out there
+
+I did not benchmark any of these tools; this is from what they document and from how this one behaves.
+
+| | agent-verify | Task caches (Turborepo, Nx, Bazel) | Incremental test selection (`jest --onlyChanged`, pytest-testmon) | CI |
+|---|---|---|---|---|
+| Result cached by the exact tree | yes, whole tree, one verdict | yes, per task with configurable inputs, remote cache, far more mature | partly (which tests to run, not a verdict) | no |
+| Built for an AI agent's context | yes: one JSON line, failures with context | no | no | no |
+| Refuses "done" without proof | yes (Claude Code Stop gate, git pre-push) | no | no | after the fact |
+| Granularity | coarse: any change reruns the whole check | fine: per package and task | fine: per test | per job |
+| Test-tool knowledge | 5 formats, otherwise exit code | none (opaque tasks) | deep, but for one tool each | none |
+| Where it is weak | one machine, no remote cache, ignored files invisible, no sandbox, tested on Windows only | not agent-aware, caches only what you declare | one language each | slow feedback |
+
+Where it is genuinely strong: the verdict is conservative (every doubtful case fails), the gate asks for proof instead of trusting words, and the failure modes of the gate itself are written down. Where it is weak: it does not make a slow suite fast (it only avoids repeating an unchanged one), and it is not a sandbox.
 
 ## Development
 
 ```sh
-npm test      # 129 tests, node:test, no dependencies
+npm test      # 200 tests (1 skipped without symlink rights), node:test, no dependencies
 ```
 
 ## License
