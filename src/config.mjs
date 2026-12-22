@@ -13,6 +13,7 @@ export const CONFIG_FILE = "agent-verify.config.json";
  * @property {string} [okLine]            Regex for a passing line (overrides the global one).
  * @property {string} [failLine]          Regex for a failing line (overrides the global one).
  * @property {string} [format]            "auto" (default), "node-test", "tap", "unittest" or "lines" (line patterns only).
+ * @property {boolean} [allowNoTests]     A recognised test tool that reports 0 tests is a failure unless this is true.
  */
 
 /**
@@ -24,6 +25,7 @@ export const CONFIG_FILE = "agent-verify.config.json";
  * @property {string} okLine
  * @property {string} failLine
  * @property {string} format
+ * @property {boolean} allowNoTests
  * @property {{checks?: string[], strict?: boolean}} [stopGate]  Checks the Stop hook requires a valid PASS for.
  * @property {string[]} hashFiles        Lock files folded into the tree hash when they exist.
  * @property {Record<string, Check>} checks
@@ -38,6 +40,7 @@ export const DEFAULTS = Object.freeze({
   okLine: "^(OK|PASS)\\b",
   failLine: "^(FAIL|FAILED)\\b",
   format: "auto",
+  allowNoTests: false,
   hashFiles: [
     "package-lock.json",
     "pnpm-lock.yaml",

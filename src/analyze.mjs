@@ -13,6 +13,18 @@ import { parseFormat } from "./formats.mjs";
  * @property {Partial<import("./config.mjs").Config>} [options]
  */
 
+// colour and cursor sequences (CSI) and OSC titles/hyperlinks: they sit in front of "FAIL" or "ℹ tests" and defeat the anchored patterns
+const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+
+/** @param {string} name @param {string} source */
+function compile(name, source) {
+  try {
+    return new RegExp(source);
+  } catch (e) {
+    throw new Error(`"${name}" is not a valid regular expression (${source}): ${/** @type {Error} */ (e).message}`);
+  }
+}
+
 const ERROR_WORDS = /\b(error|Error|ERROR|TypeError|ReferenceError|SyntaxError|failed|FAILED|Traceback|panic|AssertionError)\b/;
 
 /**
@@ -24,12 +36,13 @@ const ERROR_WORDS = /\b(error|Error|ERROR|TypeError|ReferenceError|SyntaxError|f
 export function analyze({ text, code, signal = null, timedOut = false, timeoutMs, check = {}, options = {} }) {
   const contextLines = options.contextLines ?? DEFAULTS.contextLines;
   const tailLines = options.tailLines ?? DEFAULTS.tailLines;
-  const okRe = new RegExp(check.okLine ?? options.okLine ?? DEFAULTS.okLine);
-  const failRe = new RegExp(check.failLine ?? options.failLine ?? DEFAULTS.failLine);
-  const summaryRe = check.expectSummary ? new RegExp(check.expectSummary) : null;
+  const okRe = compile("okLine", check.okLine ?? options.okLine ?? DEFAULTS.okLine);
+  const failRe = compile("failLine", check.failLine ?? options.failLine ?? DEFAULTS.failLine);
+  const summaryRe = check.expectSummary ? compile("expectSummary", check.expectSummary) : null;
+  const allowNoTests = check.allowNoTests ?? options.allowNoTests ?? false;
   const formatName = check.format ?? options.format ?? "auto";
 
-  const lines = text.split(/\r?\n/);
+  const lines = text.replace(ANSI, "").split(/\r?\n/);
   const parsed = formatName === "lines" ? null : parseFormat(lines, formatName, contextLines);
 
   const okCount = lines.filter((l) => okRe.test(l)).length;
@@ -61,6 +74,9 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
     reason = `missing summary line matching ${summaryRe} - the script did not finish`;
   } else if (failing > 0) {
     reason = parsed ? `${failing} failing test(s) with exit code 0` : `${failing} failing line(s) with exit code 0`;
+  } else if (parsed && parsed.total === 0 && !allowNoTests) {
+    // "0 tests, 0 failures" proves nothing: a wrong glob or a deleted suite looks exactly like this
+    reason = "no tests ran (the tool reported 0 tests); set allowNoTests if that is expected";
   }
   const ok = reason === null;
 

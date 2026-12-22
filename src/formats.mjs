@@ -7,6 +7,7 @@
  * @typedef {Object} Parsed
  * @property {string} format
  * @property {{ok: number, fail: number}} counts
+ * @property {number} total                 Tests the tool says it ran (skipped ones included). 0 means nothing was verified.
  * @property {{line: string, context: string[], location?: string}[]} failures
  */
 
@@ -18,6 +19,16 @@ function take(lines, from, max, stop) {
     out.push(lines[j]);
   }
   return out;
+}
+
+/** Sum of the first capture group over every matching line (a command can run several suites one after another). @param {string[]} lines @param {RegExp} re @returns {number|null} */
+function sumNumber(lines, re) {
+  let total = null;
+  for (const l of lines) {
+    const m = l.match(re);
+    if (m) total = (total ?? 0) + Number(m[1]);
+  }
+  return total;
 }
 
 /** @param {string[]} lines @param {RegExp} re @returns {number|null} */
@@ -38,28 +49,36 @@ const nodeSpec = {
   name: "node-test",
   detect: (lines) => lines.some((l) => /^ℹ tests \d+/.test(l)) && lines.some((l) => /^ℹ fail \d+/.test(l)),
   parse(lines, contextLines) {
-    const pass = lastNumber(lines, /^ℹ pass (\d+)/) ?? 0;
-    const fail = lastNumber(lines, /^ℹ fail (\d+)/) ?? 0;
+    const pass = sumNumber(lines, /^ℹ pass (\d+)/) ?? 0;
+    // a cancelled test (for example one that hit its own timeout) did not pass
+    const fail = (sumNumber(lines, /^ℹ fail (\d+)/) ?? 0) + (sumNumber(lines, /^ℹ cancelled (\d+)/) ?? 0);
+    const total = sumNumber(lines, /^ℹ tests (\d+)/) ?? 0;
     /** @type {Parsed["failures"]} */
     const failures = [];
-    const section = lines.findIndex((l) => /^✖ failing tests:/.test(l));
-    if (section >= 0) {
-      for (let i = section + 1; i < lines.length; i++) {
-        if (!/^✖ /.test(lines[i])) continue;
-        const prev = lines[i - 1] || "";
-        const loc = prev.match(/^test at (.+)$/);
-        failures.push({
-          line: lines[i],
-          context: take(lines, i + 1, contextLines, (l) => /^test at /.test(l)),
-          ...(loc ? { location: loc[1] } : {}),
-        });
+    // a command can print several reports (a; b): read the details of every "failing tests" section
+    const sections = lines.flatMap((l, i) => (/^✖ failing tests:/.test(l) ? [i] : []));
+    if (sections.length) {
+      for (const section of sections) {
+        for (let i = section + 1; i < lines.length; i++) {
+          if (/^ℹ /.test(lines[i])) break;
+          if (!/^✖ /.test(lines[i])) continue;
+          // a failing TODO test is expected to fail: the tool does not count it either
+          if (/ # TODO\b/.test(lines[i])) continue;
+          const prev = lines[i - 1] || "";
+          const loc = prev.match(/^test at (.+)$/);
+          failures.push({
+            line: lines[i],
+            context: take(lines, i + 1, contextLines, (l) => /^test at /.test(l)),
+            ...(loc ? { location: loc[1] } : {}),
+          });
+        }
       }
     } else {
       lines.forEach((l, i) => {
-        if (/^\s*✖ /.test(l)) failures.push({ line: l.trim(), context: take(lines, i + 1, contextLines, (x) => /^\s*[✔✖] /.test(x)) });
+        if (/^\s*✖ /.test(l) && !/ # TODO\b/.test(l)) failures.push({ line: l.trim(), context: take(lines, i + 1, contextLines, (x) => /^\s*[✔✖] /.test(x)) });
       });
     }
-    return { format: "node-test", counts: { ok: pass, fail }, failures };
+    return { format: "node-test", counts: { ok: pass, fail }, total, failures };
   },
 };
 
@@ -72,17 +91,28 @@ const tap = {
   name: "tap",
   detect: (lines) => lines.some((l) => /^TAP version \d+/.test(l)),
   parse(lines, contextLines) {
-    const okLines = lines.filter((l) => /^ok \d+/.test(l)).length;
+    const directive = /\s#\s*(TODO|SKIP)\b/i;
+    const results = lines.filter((l) => /^(not )?ok \d+/.test(l));
+    const okLines = results.filter((l) => /^ok /.test(l) && !directive.test(l)).length;
     /** @type {Parsed["failures"]} */
     const failures = [];
     lines.forEach((l, i) => {
-      if (/^not ok \d+/.test(l)) {
+      // "not ok ... # TODO" is a test that is allowed to fail
+      if (/^not ok \d+/.test(l) && !directive.test(l)) {
         failures.push({ line: l, context: take(lines, i + 1, contextLines, (x) => /^(ok|not ok) \d+|^# Subtest|^1\.\.\d+/.test(x)) });
       }
     });
-    const pass = lastNumber(lines, /^# pass (\d+)/);
-    const fail = lastNumber(lines, /^# fail (\d+)/);
-    return { format: "tap", counts: { ok: pass ?? okLines, fail: fail ?? failures.length }, failures };
+    // a stream that stops early (a crash, a cut pipe) announces more tests than it delivers, or bails out
+    const bail = lines.findIndex((l) => /^Bail out!/i.test(l));
+    if (bail >= 0) failures.push({ line: lines[bail], context: lines.slice(bail + 1, bail + 1 + contextLines) });
+    const plans = lines.filter((l) => /^1\.\.\d+/.test(l));
+    if (plans.length === 1) {
+      const planned = Number(plans[0].slice(3).match(/^\d+/)?.[0]);
+      if (planned !== results.length) failures.push({ line: `plan ${plans[0].trim()} but ${results.length} result(s) were reported`, context: [] });
+    }
+    const pass = lastNumber(lines, /^# pass\s+(\d+)/);
+    const fail = lastNumber(lines, /^# fail\s+(\d+)/);
+    return { format: "tap", counts: { ok: pass ?? okLines, fail: fail ?? failures.length }, total: results.length, failures };
   },
 };
 
@@ -108,7 +138,7 @@ const unittest = {
         failures.push({ line: l, context: take(lines, i + 1, contextLines, (x) => /^={20,}$/.test(x) || /^Ran \d+ tests?/.test(x)) });
       }
     });
-    return { format: "unittest", counts: { ok: Math.max(0, ran - fail - skipped), fail }, failures };
+    return { format: "unittest", counts: { ok: Math.max(0, ran - fail - skipped), fail }, total: ran, failures };
   },
 };
 
