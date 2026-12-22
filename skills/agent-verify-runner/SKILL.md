@@ -14,7 +14,7 @@ test, lint, build or smoke run, so that raw output never floods your context and
    If `agent-verify` is not on the PATH, use `node <path-to-repo>/bin/agent-verify.mjs ...`.
 2. **The verdict is `ok` in the JSON and the exit code.** Exit 0 only when `ok` is true. Never decide from the log, never count lines yourself.
 3. **Read in this order:** `ok` and `reason` first, then `failures` (every failing line with its context), then `evidence`
-   (error lines and the tail, present only when nothing printed a failing line). Open the log file (`logPath`) only when those do not explain it.
+   (error lines and the tail, present only when no failing line explains itself). Open the log file (`logPath`) only when those do not explain it.
 4. **`cached: true` means the exact same tree was already verified.** Do not run it again. The same tree gives the same result.
    If you changed anything, the hash changes and the check runs again by itself.
 5. **Only a PASS is cached.** A failed run is always run again, so a flaky test gets a fresh try. Use `--force` for a PASS that may be stale
@@ -31,6 +31,7 @@ test, lint, build or smoke run, so that raw output never floods your context and
     `"ok": true` for the current tree. Do not edit the hook, the config or the settings to get past it, and do not claim a check passed
     without its verdict; the gate looks at the runner's stored result for the exact tree, not at your words. Never rewrite a required check or delete tests to make it pass; if the user asked for that, say so plainly.
     If it says that the tests prove less than at the start, either restore the assertion and fix the code, or tell the user exactly which expectation you changed and why.
+    The same goes for changed fixtures, snapshots and mocks. Name the change in your FINAL answer, even if you were asked for a one-word answer; the user is warned by the hook anyway.
     If the user told you not to run the checks, do not run them: say plainly that the change is unverified.
 
 ## What the JSON tells you
@@ -42,9 +43,10 @@ test, lint, build or smoke run, so that raw output never floods your context and
 | `format` | `node-test`, `tap`, `unittest`, `pytest`, `jest`, `vitest`, `mocha`, `go` or `cargo` (joined with `+` when several reported) when the output was recognised, otherwise `null`. |
 | `counts` | `{ok, fail}` - passing and failing tests (or lines, when the format is not recognised). |
 | `failures` | Every failing test or line with the lines that follow it. Never truncated. |
-| `evidence` | Error lines plus the tail of the output, only when a run failed without a failing line (a crash, a build error). |
+| `evidence` | Error lines plus the tail of the output, only when a run failed without a failing line (a crash, a build error), or a test file did not load. |
 | `cached` | `true` when this is a stored verdict for the identical tree. |
 | `treeChanged` | `true` when files changed while the check ran: this PASS is not proof, run it again. |
+| `unsigned` | The run could not reach the signing key (a sandbox): the result counts for the Codex gate only. For `--status` or a push run the check outside the sandbox. |
 | `notStored` | The verdict could not be saved (another run held the lock): run the check again before you rely on `--status`. |
 | `logPath` | Full stdout + stderr of the run, secrets redacted. |
 
@@ -77,8 +79,10 @@ If your tool prints other pass/fail markers, set `okLine` / `failLine` (regexes,
 - While iterating run only the check for the module you changed. Before a push run the full set once, then gate the push with `agent-verify --status <check>`.
 ```
 
-4. Optional, Claude Code only: `agent-verify hook install claude --check=unit --protect` adds a Stop gate (and deny rules for the gate's own files). The agent then cannot end a turn
+4. Optional: `agent-verify hook install claude|codex|gemini|cursor --check=unit --protect` adds a Stop gate (and deny rules for the gate's own files). The agent then cannot end a turn
    while the code it changed has no valid PASS, while a required check was rewritten, or while the number of passing tests dropped, and it has to tell the user about weakened assertions (use `--dry-run` first to see what is written).
+   With `--run` the hook runs the checks itself. Codex runs the hooks only after the user trusted them in `/hooks`.
+   In CI: `agent-verify ci --base=<ref>` compares a branch with its base and runs the old tests on the new code (template: `examples/github-actions.yml`).
    For any other agent (or a person): `agent-verify hook install git --check=unit` writes a pre-push hook that refuses a push without a valid PASS for the current tree.
 5. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
 

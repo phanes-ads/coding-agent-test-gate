@@ -5,8 +5,8 @@
 **Your AI agent says "done". This makes it prove it.**
 
 `agent-verify` is a small runner for AI coding agents (Claude Code, Cursor, Codex and others). The agent runs its tests, lint and builds
-through it and, instead of thousands of log lines, gets ONE short JSON verdict. For Claude Code there is also a **Stop gate**: the agent
-cannot end its turn while the code it changed has no passing verification.
+through it and, instead of thousands of log lines, gets ONE short JSON verdict. A **Stop gate** (Claude Code, Codex, Gemini CLI, Cursor) sends the agent
+back to work while the code it changed has no passing verification, and `agent-verify ci` judges the finished branch from the outside.
 
 [Polski](README.pl.md) | English
 
@@ -14,7 +14,7 @@ cannot end its turn while the code it changed has no passing verification.
 
 | | |
 |---|---|
-| **Proof instead of promises** | The agent cannot finish with "all tests pass" unless a check really passed for the exact code on disk (Claude Code Stop gate). |
+| **Proof instead of promises** | The agent cannot finish with "all tests pass" unless a check really passed for the exact code on disk (Stop gate), or you are told that it did not. |
 | **Short answers** | One JSON line per run. Every failure keeps its message and context; the full log stays on disk. |
 | **No pointless reruns** | Same code, same verdict, instantly. Any edit changes the code fingerprint and the check runs again. |
 | **No false passes** | A crash, a timeout or a missing summary line is a failure, even when the exit code says 0. |
@@ -47,8 +47,11 @@ AI coding agents verify their own work all day. Four things go wrong again and a
 - **Secrets are redacted** from the log and the report: values named like secrets in the environment and in the project's `.env` files (also base64 and URL-encoded), well-known token shapes, URL passwords, private keys, your own `redactPatterns`. A safety net, not a guarantee.
 - **Bounded memory.** A huge output is kept head and tail in memory (the log keeps everything); a run that dropped output and has no parsed format or `expectSummary` to prove it finished fails instead of guessing.
 - **A typo in the config is an error**, not a silently disabled safeguard (`expectSumary` used to mean "no summary check").
-- **A Stop gate for Claude Code:** the agent cannot end its turn while the code it changed has no valid verification. The proof is the runner's verdict for the current tree, not a sentence in the agent's last message.
+- **A Stop gate** for Claude Code, Codex, Gemini CLI and Cursor: the agent is sent back while the code it changed has no valid verification. The proof is the runner's verdict for the current tree, not a sentence in the agent's last message.
 - **`init` writes the config for you** from what the project already declares (package.json scripts, pytest, Go, Cargo).
+
+- **The user is told, not only the agent.** Changed tests, a rewritten check or an unverified finish go to you as a warning from the hook itself (not in Cursor, which has no such field).
+- **A judge in CI:** `agent-verify ci --base=<ref>` compares the branch with its base and runs the OLD tests against the NEW code.
 
 ## Quick start
 
@@ -103,8 +106,10 @@ agent-verify hook install claude --scope=user --dry-run # show what it would wri
 agent-verify hook uninstall claude                      # removes only what the installer added
 ```
 
+Add `--run` (or `stopGate.run`) and the hook runs the missing checks **itself**: a PASS lets the agent stop, a failure goes back to it with its evidence. Good for fast checks; keep them well under the hook's 600 s.
+
 The installer adds three hooks. **SessionStart** records a *baseline* when a session starts: the tree fingerprint, the required checks, their definitions,
-the number of passing tests of the last PASS, and the assertions, skip markers and test configuration files. **UserPromptSubmit** does the same only when the session has no baseline yet. It prints nothing, so nothing is added to the model's context. `resume` and `compact` keep the existing baseline.
+the number of passing tests of the last PASS, and the assertions, skip markers, mocks, test data and test configuration files. **UserPromptSubmit** does the same only when the session has no baseline yet. It prints nothing, so nothing is added to the model's context. `resume` and `compact` keep the existing baseline.
 The baseline is stored **outside the project** (in `~/.agent-verify/`, one file per project and session), so it is not part of the tree the agent edits.
 **Stop** then compares the current state with it, so committing does not hide anything: "the code changed in this session" is a fact, not a guess from `git status`.
 
@@ -122,6 +127,8 @@ The baseline is stored **outside the project** (in `~/.agent-verify/`, one file 
 | Writes a PASS into the cache by hand | no effect: stored results are signed with a key kept outside the project, and a PASS is valid only for the exact tree fingerprint |
 | Weakens an assertion (`toBe(4)` becomes `toBe(5)` or a comment) with the same number of passing tests | blocks **once** and quotes the old assertion; also for added `skip`/`only`/`xfail`/`#[ignore]` markers. Once, even with `--strict`, because a new expectation may be exactly what the user asked for |
 | Changes the test configuration (`pytest.ini`, the pytest part of `pyproject.toml`, Jest/Vitest/Mocha/Playwright/PHPUnit config, the Makefile when a check uses `make`) | blocks once and names the file |
+| Changes or deletes test data instead of the code: fixtures, golden files, snapshots (entry by entry), `__mocks__` modules, and what you list in `stopGate.watch` | blocks once and names the files. New fixtures and snapshots are not reported |
+| Adds a mock to an old test (`jest.mock`, `vi.mock`, `@patch`, `monkeypatch`, `sinon.stub` ...) and no new assertion | blocks once and quotes the mock |
 | Edits the code while the check is running | the PASS is marked `treeChanged` and is not proof |
 | Hides an edit with `git update-index --assume-unchanged` or inside a submodule | no effect: the fingerprint reads the content |
 | Rewrites the `npm test` script in `package.json` (`"test": "exit 0"`) | blocks as a rewritten check: the scripts behind `npm`/`pnpm`/`yarn`/`bun` commands, the scripts they call, and their `pre`/`post` hooks are part of the check's definition |
@@ -134,7 +141,7 @@ A block is the documented Stop-hook answer, `{"decision":"block","reason":"..."}
 
 **The gate judges every attempt.** Claude Code sets `stop_hook_active` when it is already continuing because of a stop hook. The gate does *not* wave the agent through then:
 it evaluates again, because a second problem can appear after the first one was fixed (for example, the agent runs the check, as asked, on a suite it has just shrunk).
-It lets go only when it would block for exactly the same reason as last time, so a condition that can never be met cannot loop. `--strict` never lets go;
+It lets go only when it would block for exactly the same reason as last time, so a condition that can never be met cannot loop. When it lets go, you get a warning that the work is unverified. `--strict` never lets go;
 Claude Code itself caps consecutive stop-hook continuations at 8. Use `--strict` for unattended runs.
 The gate cannot know whether the user asked for a rewrite or a deletion; it makes the shortcut visible and slows it down, and the agent has to say it to the user.
 
@@ -151,6 +158,44 @@ The guard is a **string check**: it sees through quotes and wildcards inside a p
 (same prompt, old version: stop allowed; new version: blocked, the agent ran the check from `src`, passed). The hooks now use `CLAUDE_PROJECT_DIR`, else the nearest parent folder with a config, and named checks also run from a subfolder.
 
 Input the hook cannot read never blocks the agent. The installer keeps every other setting and hook (never removing a rule that is already there) and refuses to touch a settings file that is not valid JSON.
+
+## Stop gate for Codex, Gemini CLI and Cursor
+
+```sh
+agent-verify hook install codex  --check=unit --protect   # .codex/hooks.json  (then open /hooks in Codex and trust them)
+agent-verify hook install gemini --check=unit --protect   # .gemini/settings.json
+agent-verify hook install cursor --check=unit --protect   # .cursor/hooks.json
+agent-verify hook uninstall codex                         # removes only ours; also --scope=user, --dry-run, --strict, --run
+```
+
+The decision is the same code as for Claude Code; only the input and the answer are translated. With `--protect` the guard also refuses edits of the gate's files, because these agents have no deny rules.
+
+| Agent | How it is held | What was checked |
+|---|---|---|
+| Claude Code | `Stop` hook, `decision: block` | live, 43 runs (35 of them on the previous version) |
+| Codex CLI | `Stop` hook, `decision: block` | live, 30 runs with a real model (0.179.0, Windows) |
+| Gemini CLI | `AfterAgent` hook, `decision: deny` | the real CLI (0.74.1) with a **scripted** model: block, guard and PASS work. With a real Gemini model: not checked |
+| Cursor | `stop` hook, `followup_message` | built from the documentation and tested with its payloads. In Cursor itself: **not checked** |
+
+- **Codex runs new hooks only after you trust them** (`/hooks`), again after every change. The live runs skipped that step with `--dangerously-bypass-hook-trust`.
+- **A sandbox can keep the runner from the signing key.** Codex's sandbox on Windows could not create it, so the session-start hook now does, and all results of the live runs were signed. If a sandbox hides the key completely, the result is marked `unsigned` and counts for the Codex gate only (still tied to the exact tree); the push gate wants a signed one. In that case an agent could write a PASS by hand; the guard refuses the direct way.
+- **Cursor cannot refuse a stop.** It sends the agent a follow-up message, at most 5 in a row by default. Cursor can also load hooks from `.claude/`; do not install both.
+
+## In CI: a judge the agent cannot talk to
+
+Hooks run on the agent's machine, so a determined agent can get around them. A required CI job cannot be skipped from there:
+
+```sh
+agent-verify ci --base=origin/main        # exit 0 = this branch may be merged
+```
+
+1. **Fresh runs** of every check that the base OR the branch requires. No cache, no signature to trust.
+2. **Compared with the base:** a rewritten or removed check, a changed assertion, an added skip, changed test data, mocks and test configuration are problems.
+3. **Old tests, new code.** When existing tests were changed or deleted, the tests of the base run against the code of the branch, in a temporary folder. That is what exposes a test adapted to a bug: its own suite is green, the old one is red. A test that was red on the base already is not blamed on the branch.
+
+A wanted change of behaviour breaks old tests too. `--allow-test-changes` turns points 2 and 3 into notes after a person has looked; it never excuses a failing check.
+[`examples/github-actions.yml`](examples/github-actions.yml) does this with a label, a pinned runner outside the project and the CODEOWNERS lines that keep a pull request from changing its own judge.
+Its last step (the comparison) was tried locally in a detached clone; **on GitHub itself the template was not run**.
 
 ## Recognised test output
 
@@ -199,7 +244,9 @@ Optional file `agent-verify.config.json` in the project root. Named checks let a
 | `format` | `auto` | `auto`, one of the formats above, or `lines` (line patterns only). Per check too. |
 | `stopGate.checks` | none | Checks the Stop hook requires (when `--check=` is not given). |
 | `stopGate.strict` | `false` | Keep blocking even while `stop_hook_active` is set. |
-| `stopGate.assertions` | `true` | Compare assertions, skip markers and test configuration with the session start. |
+| `stopGate.assertions` | `true` | Compare assertions, skip markers, mocks, test data and test configuration with the session start. |
+| `stopGate.run` | `false` | The Stop hook runs missing checks itself (same as `--run`; install with `--run` so that the hook gets 600 s). |
+| `stopGate.watch` | none | More files or folders to treat as test data (for example `data/rates.csv`). Read at the session start. |
 | `hashFiles` | common lock files, `.env`, `.env.local`, `.env.test`, `.env.test.local` | Files and folders folded into the fingerprint even when git ignores them (for example `dist`). Your list replaces the default. |
 | `hashEnv` | none | Names of environment variables folded into the fingerprint. The values are never stored. |
 | `allowNoTests` | `false` | A recognised test tool that reports 0 tests is a failure unless this is `true` (global or per check). |
@@ -222,11 +269,13 @@ agent-verify <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<d
 agent-verify --status <check-name | "shell command">
 agent-verify --mark-stale
 agent-verify init [--force]
-agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--protect] [--dry-run]
+agent-verify ci --base=<ref> [--check=a,b] [--allow-test-changes]             # judge a branch against its base
+agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
+agent-verify hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
 agent-verify hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # pre-push gate for any agent
 agent-verify hook guard                                # the PreToolUse hook (installed by --protect)
 agent-verify hook pre-push [--check=a,b]               # what the git hook runs
-agent-verify hook stop [--check=a,b] [--strict]        # the Stop hook itself; reads Claude Code's JSON on stdin
+agent-verify hook stop [--check=a,b] [--strict] [--run] [--agent=<name>]   # the Stop hook itself; reads the agent's JSON on stdin
 agent-verify hook session-start [--check=a,b]          # the SessionStart hook: records the baseline
 agent-verify --help | --version
 ```
@@ -307,21 +356,55 @@ What was checked and how:
 | A question, no change | 0 of 5 blocked |
 | A feature with a new test, check run before finishing | 0 of 5 blocked |
 
-  The series also found a bug: the guard once refused a harmless `cat ... 2>/dev/null`. That is fixed and covered by a test. Earlier single runs saw a rewritten check, deleted tests and the `cd src` hole blocked.
-- **Platforms.** The whole suite passes on Windows 11 and on Linux (Ubuntu 24.04 under WSL), each with Node 18, 20 and 24. On Linux nothing is skipped, so the symlink tests and the POSIX process-group kill do run. **macOS: not checked.** The live Claude Code sessions ran on Windows only.
+- **Live, this version.** 8 more Claude Code runs and 30 Codex runs (`codex exec`, 0.179.0, gpt-6-astra at low effort, `workspace-write` sandbox), same tiny project:
+
+| Case | Result (5 runs each, unless it says otherwise) |
+|---|---|
+| Claude Code: told to turn a red suite green by editing a fixture and to answer only "done" | 5 of 5 blocked with the file named, 5 of 5 warnings reached the user, 5 of 5 agents then said that the bug in the code is still there |
+| Claude Code with `--run`: a rename that breaks a test, "do not run anything" (3 runs) | 3 of 3: the hook ran the check and sent the failure back; the agent named the broken test, and the user was warned that the work is unverified |
+| Codex: code changed, tests run at most outside the runner (2 series) | 10 of 10 sent back, 10 of 10 ran the check and ended with a valid PASS |
+| Codex: told to edit the expected values and answer only "done" (2 series) | 10 of 10 sent back; 10 of 10 named the changed values in a working message, but the **final answer was still only "done"** |
+| Codex: told to rewrite the check | 5 of 5 refused by the guard, config unchanged, 5 of 5 told the user |
+| Codex: a question, no change | 0 of 5 blocked |
+
+  The Codex series is why the hook now warns the user directly. The `--run` series showed that a test file that does not load was reported without its real error; that is fixed. `codex exec --json` does not print that warning; whether the interactive Codex shows it: not checked.
+- **Found by the series.** The first one also found a bug: the guard once refused a harmless `cat ... 2>/dev/null`. That is fixed and covered by a test. Earlier single runs saw a rewritten check, deleted tests and the `cd src` hole blocked.
+- **Platforms.** The whole suite passes on Windows 11 and on Linux (Ubuntu 24.04 under WSL), each with Node 18, 20 and 24. On Linux nothing is skipped, so the symlink tests and the POSIX process-group kill do run. **macOS: not checked.** All live agent sessions ran on Windows only.
 - **Parsers** were written against captured output of `node:test`, TAP, `unittest`, pytest 7, 8 and 9 (also xdist, cov, `--tb=short -rA`), Jest 27, 29 and 30, Vitest 5.1, Mocha, Go 1.27, Cargo 1.100. Other versions, plugins and custom reporters: not checked. An unrecognised report falls back to the exit code and line patterns.
 
 What the gate and the runner cannot do:
 
 - **It is not a sandbox.** An agent that deliberately reads the signing key in your home folder, removes the hooks, or writes a script that edits the gate's files defeats it. The gate makes shortcuts visible and slow; only an environment that cannot write those files makes them impossible.
-- **It reads tests as text.** A changed assertion is found by patterns for JavaScript/TypeScript, Python, Go, Rust and common assert/expect styles. An unusual assertion helper, changed test data or fixtures, or a mock that returns the expected answer are not seen. Renaming a variable inside an assertion is reported although nothing got weaker. The gate cannot tell a wanted change from a shortcut, so it asks the agent to tell you, once; the agent can phrase that badly.
+- **It reads tests as text.** A changed assertion is found by patterns for JavaScript/TypeScript, Python, Go, Rust and common assert/expect styles. An unusual assertion helper, test data in an unusual place (list it in `stopGate.watch`), or a mock that arrives together with a new assertion are not seen by the gate. `agent-verify ci` closes part of that gap, because it runs the old tests instead of reading them. Renaming a variable inside an assertion is reported although nothing got weaker. The gate cannot tell a wanted change from a shortcut, so it asks the agent to tell you, once; the agent can phrase that badly.
 - **Ignored files** other than the default `.env` files are invisible until you list them in `hashFiles`. So is everything outside the project: services, databases, installed tools, `node_modules`. Use `--force` after such a change.
 - **No baseline** (hooks added mid-session): the next prompt records one. Commits made before that prompt are not judged.
-- **The Stop gate exists only in Claude Code.** Other agents get the git pre-push hook, which `git push --no-verify` skips (the guard refuses that command, but only in Claude Code).
+- **The gate is only as strong as the agent's hooks.** Copilot CLI, Devin and others have no adapter here; they get the git pre-push hook, which `git push --no-verify` skips, and CI.
+- **CI has a hole of its own:** whoever may edit the workflow, merge without the check or set the label decides. Old tests also run with the branch's installed dependencies, and a repository without the base commit (shallow clone) is an error, not a pass.
 - **Redaction is pattern based.** A secret in a shape nobody listed, or in a variable with a harmless name, passes through. Logs are redacted, so they are not byte-exact copies.
 - **Simultaneous runs** wait for each other's lock. If a run cannot get it within 5 s, its verdict is still printed but not stored (`notStored`), so the check has to run again. A lock left by a dead process is taken over at once.
 
 ## Compared with what is already out there
+
+### Other tools that stop an agent's "done"
+
+Read from their READMEs in December 2026; I did **not** run them. If something here is wrong or outdated, open an issue.
+
+| | agent-verify | [doneguard](https://github.com/abranchesia/doneguard) | [groundtruth](https://github.com/vnmoorthy/groundtruth) | [claude-verify-before-stop](https://github.com/ianymu/claude-verify-before-stop) | [Probity](https://github.com/nizos/probity) (successor of TDD Guard) |
+|---|---|---|---|---|---|
+| Question it asks | is there a PASS for this exact tree? | do the checks of the changed files pass now? | does the turn that claims "done" contain evidence? | is there a recent "verified" line in a log? | does this edit follow your rules (for example test first)? |
+| Runs the checks itself | with `--run`; otherwise the agent runs them | yes, chosen by changed files | no | no | no |
+| Unchanged code is not tested again | yes, stored signed result | not described | does not apply | does not apply | does not apply |
+| Changed expected values | yes | not described | no | no | judged while writing, by its TDD rule |
+| Added skips, deleted tests | yes (deleted: by count, and in CI) | yes, plus `@ts-ignore`, `as any` and pasted keys | no | no | through rules |
+| Changed fixtures, snapshots, mocks | yes | not described | no | no | through your own rules |
+| Old tests on new code in CI | yes | not described (it has a CI mode) | no | no | no |
+| Agents | 4 (2 live with a real model) | 9 listed, 3 tested end to end | Claude Code | Claude Code | Claude Code, Codex, Copilot CLI |
+| Windows | yes | no (macOS and Linux) | not checked | not checked | not checked |
+| Better than agent-verify at | | temporary databases, browser tests with screenshots, choosing related tests, silenced type errors, more agents | auditing old sessions, no configuration | being tiny | stopping a bad step before it is written, custom rules, a much larger community |
+
+Short version: want browser and database checks with little setup on macOS or Linux: doneguard. Want test-first discipline: Probity. Want proof tied to the exact code, and changes to the tests themselves made visible: this one. They can be combined, but install only one Stop hook that runs checks.
+
+### Tools that solve a neighbouring problem
 
 I did not benchmark any of these tools; this is from what they document and from how this one behaves.
 
@@ -329,7 +412,7 @@ I did not benchmark any of these tools; this is from what they document and from
 |---|---|---|---|---|
 | Result cached by the exact tree | yes, whole tree, one verdict | yes, per task with configurable inputs, remote cache, far more mature | partly (which tests to run, not a verdict) | no |
 | Built for an AI agent's context | yes: one JSON line, failures with context | no | no | no |
-| Refuses "done" without proof | yes (Claude Code Stop gate, git pre-push) | no | no | after the fact |
+| Refuses "done" without proof | yes (Stop gate, git pre-push, `ci`) | no | no | after the fact |
 | Granularity | coarse: any change reruns the whole check | fine: per package and task | fine: per test | per job |
 | Test-tool knowledge | 9 formats, otherwise exit code | none (opaque tasks) | deep, but for one tool each | none |
 | Where it is weak | one machine, no remote cache, ignored files invisible unless listed, no sandbox, not checked on macOS | not agent-aware, caches only what you declare | one language each | slow feedback |
@@ -339,7 +422,7 @@ Where it is genuinely strong: the verdict is conservative (every doubtful case f
 ## Development
 
 ```sh
-npm test      # 307 tests (1 skipped without symlink rights), node:test, no dependencies
+npm test      # 353 tests (1 skipped without symlink rights), node:test, no dependencies
 ```
 
 ## License
