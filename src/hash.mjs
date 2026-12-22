@@ -26,6 +26,46 @@ function isGitWorkTree(root) {
   }
 }
 
+/**
+ * Is the project folder itself ignored by a repository above it? Then git sees none of its files and an empty
+ * diff would mean "nothing changed" forever.
+ * @param {string} root
+ */
+function rootIsIgnored(root) {
+  try {
+    git(root, ["check-ignore", "-q", "--", "."]);
+    return true; // exit 0: ignored
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Feeds one file into the hash. A symlink contributes its target name and, when it points at a file, that file's content
+ * (a link to a folder is not followed, so there are no loops). Never throws.
+ * @param {import("node:crypto").Hash} h @param {string} abs
+ */
+function hashEntry(h, abs) {
+  try {
+    const st = fs.lstatSync(abs);
+    if (st.isSymbolicLink()) {
+      h.update("L=" + fs.readlinkSync(abs) + "\n");
+      try {
+        if (fs.statSync(abs).isFile()) h.update(fs.readFileSync(abs));
+        else h.update("<not a file>");
+      } catch {
+        h.update("<dangling>");
+      }
+    } else if (st.isFile()) {
+      h.update(fs.readFileSync(abs));
+    } else {
+      h.update("<not a file>");
+    }
+  } catch {
+    h.update("<unreadable>");
+  }
+}
+
 /** @param {string} p */
 const posix = (p) => p.split(path.sep).join("/");
 
@@ -36,7 +76,7 @@ const posix = (p) => p.split(path.sep).join("/");
  * @returns {boolean|null} null when `root` is not a git work tree (the question has no answer there)
  */
 export function isDirty(root, config) {
-  if (!isGitWorkTree(root)) return null;
+  if (!isGitWorkTree(root) || rootIsIgnored(root)) return null;
   const logsRel = posix(path.relative(root, path.resolve(root, config.logsDir)));
   const entries = git(root, ["status", "--porcelain", "-z", "--untracked-files=all", "--", "."])
     .toString()
@@ -59,7 +99,7 @@ function walk(dir, root, logsRel) {
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name) || rel === logsRel) continue;
       out.push(...walk(abs, root, logsRel));
-    } else if (entry.isFile()) {
+    } else if (entry.isFile() || entry.isSymbolicLink()) {
       out.push(rel);
     }
   }
@@ -79,7 +119,7 @@ export function computeTreeHash(root, config) {
   const h = crypto.createHash("sha256");
   const logsRel = posix(path.relative(root, path.resolve(root, config.logsDir)));
 
-  if (isGitWorkTree(root)) {
+  if (isGitWorkTree(root) && !rootIsIgnored(root)) {
     let head = "NOHEAD";
     try {
       head = git(root, ["rev-parse", "HEAD"]).toString();
@@ -88,9 +128,9 @@ export function computeTreeHash(root, config) {
     }
     h.update("MODE=git\nHEAD=" + head);
     h.update("\nDIFF=");
-    h.update(git(root, ["diff", "--no-color", "--no-ext-diff", "--", "."]));
+    h.update(git(root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--", "."]));
     h.update("\nCACHED=");
-    h.update(git(root, ["diff", "--cached", "--no-color", "--no-ext-diff", "--", "."]));
+    h.update(git(root, ["diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", "--", "."]));
     const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"])
       .toString()
       .split("\0")
@@ -99,21 +139,13 @@ export function computeTreeHash(root, config) {
       .sort();
     for (const f of untracked) {
       h.update("\nU=" + f + "\n");
-      try {
-        h.update(fs.readFileSync(path.join(root, f)));
-      } catch {
-        h.update("<unreadable>");
-      }
+      hashEntry(h, path.join(root, f));
     }
   } else {
     h.update("MODE=files");
     for (const f of walk(root, root, logsRel)) {
       h.update("\nF=" + f + "\n");
-      try {
-        h.update(fs.readFileSync(path.join(root, f)));
-      } catch {
-        h.update("<unreadable>");
-      }
+      hashEntry(h, path.join(root, f));
     }
   }
 
