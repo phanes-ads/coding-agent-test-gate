@@ -1,0 +1,24 @@
+=== RUN   TestAdd
+--- PASS: TestAdd (0.00s)
+=== RUN   TestBreaks
+    calc_test.go:4: Add(2, 2) = 4, want 5
+--- FAIL: TestBreaks (0.00s)
+=== RUN   TestSkipped
+    calc_test.go:5: later
+--- SKIP: TestSkipped (0.00s)
+=== RUN   TestTable
+=== RUN   TestTable/good
+=== RUN   TestTable/bad
+    calc_test.go:8: sub broke
+--- FAIL: TestTable (0.00s)
+    --- PASS: TestTable/good (0.00s)
+    --- FAIL: TestTable/bad (0.00s)
+FAIL
+FAIL	example.com/proj/calc	0.003s
+=== RUN   TestOne
+--- PASS: TestOne (0.00s)
+=== RUN   TestTwo
+--- PASS: TestTwo (0.00s)
+PASS
+ok  	example.com/proj/ok	(cached)
+FAIL

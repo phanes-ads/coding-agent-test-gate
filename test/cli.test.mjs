@@ -141,9 +141,9 @@ test("a real node:test run is parsed: format, counts and the failing test", () =
   const d = project({ files });
   const r = runCli(d, ["node --test a.test.mjs"]);
   assert.notEqual(r.status, 0);
-  assert.equal(r.json.format, "node-test");
+  assert.ok(["node-test", "tap"].includes(r.json.format), "Node 18 and 20 print TAP when the output is not a terminal");
   assert.deepEqual(r.json.counts, { ok: 1, fail: 1 });
-  assert.match(r.json.failures[0].line, /^✖ breaks/);
+  assert.match(r.json.failures[0].line, /^(✖|not ok \d+ -) breaks/);
 });
 
 test("the report carries its own size next to the raw log size", () => {

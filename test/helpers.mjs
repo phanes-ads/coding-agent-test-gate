@@ -57,6 +57,9 @@ export function runCli(cwd, args, input = "") {
   // inside `node --test` this variable makes a nested `node --test` behave as a child of the outer run
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
+  // the `node` inside a check must be the version that runs this suite, not whatever is first on the PATH
+  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  env[pathKey] = path.dirname(process.execPath) + path.delimiter + env[pathKey];
   const r = spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: "utf8", timeout: 60_000, input, env });
   const lines = (r.stdout || "").split(/\r?\n/).filter(Boolean);
   let json = null;

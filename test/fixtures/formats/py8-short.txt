@@ -1,0 +1,31 @@
+[1m============================= test session starts =============================[0m
+platform win32 -- Python 3.14.2, pytest-8.4.2, pluggy-1.7.0
+rootdir: /tmp/proj
+plugins: cov-7.1.0, xdist-3.9.0
+collected 5 items
+
+test_a.py [32m.[0m[31mF[0m[33ms[0m[33mx[0m[31mE[0m[31m                                                          [100%][0m
+
+=================================== ERRORS ====================================
+[31m[1m________________________ ERROR at setup of test_errors ________________________[0m
+file /tmp/proj\test_a.py, line 8
+  def test_errors(nope): pass
+[31mE       fixture 'nope' not found[0m
+[31m>       available fixtures: cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, cov, doctest_namespace, monkeypatch, no_cover, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, testrun_uid, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, worker_id[0m
+[31m>       use 'pytest --fixtures [testpath]' for help on them.[0m
+
+/tmp/proj\test_a.py:8
+================================== FAILURES ===================================
+[31m[1m_________________________________ test_breaks _________________________________[0m
+[1m[31mtest_a.py[0m:3: in test_breaks
+    [0m[94mdef[39;49;00m[90m [39;49;00m[92mtest_breaks[39;49;00m(): [94massert[39;49;00m [94m2[39;49;00m + [94m2[39;49;00m == [94m5[39;49;00m[90m[39;49;00m
+                       ^^^^^^^^^^^^^^^^^[90m[39;49;00m
+[1m[31mE   assert (2 + 2) == 5[0m
+=================================== PASSES ====================================
+[36m[1m=========================== short test summary info ===========================[0m
+[32mPASSED[0m test_a.py::[1mtest_adds[0m
+[33mSKIPPED[0m [1] test_a.py:4: later
+[33mXFAIL[0m test_a.py::[1mtest_xfail[0m - known
+[31mERROR[0m test_a.py::[1mtest_errors[0m
+[31mFAILED[0m test_a.py::[1mtest_breaks[0m - assert (2 + 2) == 5
+[31m========= [31m[1m1 failed[0m, [32m1 passed[0m, [33m1 skipped[0m, [33m1 xfailed[0m, [31m[1m1 error[0m[31m in 0.16s[0m[31m ==========[0m

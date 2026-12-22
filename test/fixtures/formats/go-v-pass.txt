@@ -1,0 +1,6 @@
+=== RUN   TestOne
+--- PASS: TestOne (0.00s)
+=== RUN   TestTwo
+--- PASS: TestTwo (0.00s)
+PASS
+ok  	example.com/proj/ok	0.002s

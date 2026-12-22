@@ -38,7 +38,7 @@ test("npm's 'no test specified' placeholder is not a check", () => {
 test("pytest, Go and Cargo projects get their standard command", () => {
   assert.equal(detectChecks(project({ "pytest.ini": "[pytest]\n" })).unit.cmd, "python -m pytest");
   assert.equal(detectChecks(project({ "pyproject.toml": "[tool.pytest.ini_options]\n" })).unit.cmd, "python -m pytest");
-  assert.equal(detectChecks(project({ "go.mod": "module x\n" })).unit.cmd, "go test ./...");
+  assert.equal(detectChecks(project({ "go.mod": "module x\n" })).unit.cmd, "go test -v ./...");
   assert.equal(detectChecks(project({ "Cargo.toml": "[package]\n" })).unit.cmd, "cargo test");
 });
 

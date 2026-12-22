@@ -1,0 +1,126 @@
+PASS ./ok.test.js
+FAIL ./a.test.js
+  ● breaks
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+      1 | test('adds', () => { expect(1 + 1).toBe(2); });
+    > 2 | test('breaks', () => { expect(2 + 2).toBe(5); });
+        |                                      ^
+      3 | test.skip('skipped', () => {});
+      4 |
+
+      at Object.<anonymous> (a.test.js:2:38)
+
+FAIL ./b.test.js
+  ● Console
+
+    console.log
+      hello from b2
+
+      at Object.<anonymous> (b.test.js:2:28)
+
+  ● b1
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 2
+    Received: 1
+
+    > 1 | test('b1', () => { expect(1).toBe(2); });
+        |                              ^
+      2 | test('b2', () => { console.log("hello from b2"); });
+      3 |
+
+      at Object.<anonymous> (b.test.js:1:30)
+
+FAIL ./broken.test.js
+  ● Test suite failed to run
+
+    Jest encountered an unexpected token
+
+    Jest failed to parse a file. This happens e.g. when your code or its dependencies use non-standard JavaScript syntax, or when Jest is not configured to support such syntax.
+
+    Out of the box Jest supports Babel, which will be used to transform your files into valid JS based on your Babel configuration.
+
+    By default "node_modules" folder is ignored by transformers.
+
+    Here's what you can do:
+     • If you are trying to use ECMAScript Modules, see https://jestjs.io/docs/ecmascript-modules for how to enable it.
+     • If you are trying to use TypeScript, see https://jestjs.io/docs/getting-started#using-typescript
+     • To have some of your "node_modules" files transformed, you can specify a custom "transformIgnorePatterns" in your config.
+     • If you need a custom transformation specify a "transform" option in your config.
+     • If you simply want to mock your non-JS modules (e.g. binary assets) you can stub them out with the "moduleNameMapper" config option.
+
+    You'll find more details and examples of these config options in the docs:
+    https://jestjs.io/docs/configuration
+    For information about custom transformations, see:
+    https://jestjs.io/docs/code-transformation
+
+    Details:
+
+    SyntaxError: /tmp/proj\broken.test.js: Unexpected token (2:0)
+
+      1 | test("x", () => {
+    > 2 |
+        | ^
+
+      at toParseError (node_modules/@babel/parser/src/parse-error.ts:96:45)
+      at Parser.raise (node_modules/@babel/parser/src/tokenizer/index.ts:1564:19)
+      at Parser.unexpected (node_modules/@babel/parser/src/tokenizer/index.ts:1604:16)
+      at Parser.parseExprAtom (node_modules/@babel/parser/src/parser/expression.ts:1461:22)
+      at Parser.parseExprSubscripts (node_modules/@babel/parser/src/parser/expression.ts:807:23)
+      at Parser.parseUpdate (node_modules/@babel/parser/src/parser/expression.ts:786:21)
+      at Parser.parseMaybeUnary (node_modules/@babel/parser/src/parser/expression.ts:748:23)
+      at Parser.parseMaybeUnaryOrPrivate (node_modules/@babel/parser/src/parser/expression.ts:437:14)
+      at Parser.parseExprOps (node_modules/@babel/parser/src/parser/expression.ts:449:23)
+      at Parser.parseMaybeConditional (node_modules/@babel/parser/src/parser/expression.ts:404:23)
+      at Parser.parseMaybeAssign (node_modules/@babel/parser/src/parser/expression.ts:310:21)
+      at Parser.parseExpressionBase (node_modules/@babel/parser/src/parser/expression.ts:228:23)
+      at callback (node_modules/@babel/parser/src/parser/expression.ts:219:39)
+      at Parser.allowInAnd (node_modules/@babel/parser/src/parser/expression.ts:3311:16)
+      at Parser.parseExpression (node_modules/@babel/parser/src/parser/expression.ts:219:17)
+      at Parser.parseStatementContent (node_modules/@babel/parser/src/parser/statement.ts:737:23)
+      at Parser.parseStatementLike (node_modules/@babel/parser/src/parser/statement.ts:522:17)
+      at Parser.parseStatementListItem (node_modules/@babel/parser/src/parser/statement.ts:471:17)
+      at Parser.parseBlockOrModuleBlockBody (node_modules/@babel/parser/src/parser/statement.ts:1507:16)
+      at Parser.parseBlockBody (node_modules/@babel/parser/src/parser/statement.ts:1480:10)
+      at Parser.parseBlock (node_modules/@babel/parser/src/parser/statement.ts:1448:10)
+      at Parser.parseFunctionBody (node_modules/@babel/parser/src/parser/expression.ts:2726:24)
+      at Parser.parseArrowExpression (node_modules/@babel/parser/src/parser/expression.ts:2664:10)
+      at Parser.parseParenAndDistinguishExpression (node_modules/@babel/parser/src/parser/expression.ts:1952:12)
+      at Parser.parseExprAtom (node_modules/@babel/parser/src/parser/expression.ts:1270:21)
+      at Parser.parseExprSubscripts (node_modules/@babel/parser/src/parser/expression.ts:807:23)
+      at Parser.parseUpdate (node_modules/@babel/parser/src/parser/expression.ts:786:21)
+      at Parser.parseMaybeUnary (node_modules/@babel/parser/src/parser/expression.ts:748:23)
+      at Parser.parseMaybeUnaryOrPrivate (node_modules/@babel/parser/src/parser/expression.ts:437:14)
+      at Parser.parseExprOps (node_modules/@babel/parser/src/parser/expression.ts:449:23)
+      at Parser.parseMaybeConditional (node_modules/@babel/parser/src/parser/expression.ts:404:23)
+      at Parser.parseMaybeAssign (node_modules/@babel/parser/src/parser/expression.ts:310:21)
+      at callback (node_modules/@babel/parser/src/parser/expression.ts:259:12)
+      at Parser.allowInAnd (node_modules/@babel/parser/src/parser/expression.ts:3316:12)
+      at Parser.parseMaybeAssignAllowIn (node_modules/@babel/parser/src/parser/expression.ts:258:17)
+      at Parser.parseMaybeAssignAllowInOrVoidPattern (node_modules/@babel/parser/src/parser/expression.ts:3436:17)
+      at Parser.parseExprListItem (node_modules/@babel/parser/src/parser/expression.ts:2898:18)
+      at Parser.parseCallExpressionArguments (node_modules/@babel/parser/src/parser/expression.ts:1130:24)
+      at Parser.parseCoverCallAndAsyncArrowHead (node_modules/@babel/parser/src/parser/expression.ts:1011:29)
+      at Parser.parseSubscript (node_modules/@babel/parser/src/parser/expression.ts:887:19)
+      at Parser.parseSubscripts (node_modules/@babel/parser/src/parser/expression.ts:846:19)
+      at Parser.parseExprSubscripts (node_modules/@babel/parser/src/parser/expression.ts:813:17)
+      at Parser.parseUpdate (node_modules/@babel/parser/src/parser/expression.ts:786:21)
+      at Parser.parseMaybeUnary (node_modules/@babel/parser/src/parser/expression.ts:748:23)
+      at Parser.parseMaybeUnaryOrPrivate (node_modules/@babel/parser/src/parser/expression.ts:437:14)
+      at Parser.parseExprOps (node_modules/@babel/parser/src/parser/expression.ts:449:23)
+      at Parser.parseMaybeConditional (node_modules/@babel/parser/src/parser/expression.ts:404:23)
+      at Parser.parseMaybeAssign (node_modules/@babel/parser/src/parser/expression.ts:310:21)
+      at Parser.parseExpressionBase (node_modules/@babel/parser/src/parser/expression.ts:228:23)
+      at node_modules/@babel/parser/src/parser/expression.ts:219:39
+
+Test Suites: 3 failed, 1 passed, 4 total
+Tests:       2 failed, 1 skipped, 4 passed, 7 total
+Snapshots:   0 total
+Time:        1.341 s
+Ran all test suites.

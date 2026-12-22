@@ -13,7 +13,7 @@ export const CONFIG_FILE = "agent-verify.config.json";
  *                                        (a crashed or cut-off script must never pass).
  * @property {string} [okLine]            Regex for a passing line (overrides the global one).
  * @property {string} [failLine]          Regex for a failing line (overrides the global one).
- * @property {string} [format]            "auto" (default), "node-test", "tap", "unittest", "pytest", "jest" or "lines" (line patterns only).
+ * @property {string} [format]            "auto" (default), "node-test", "tap", "unittest", "pytest", "jest", "vitest", "mocha", "go", "cargo" or "lines" (line patterns only).
  * @property {boolean} [allowNoTests]     A recognised test tool that reports 0 tests is a failure unless this is true.
  */
 
@@ -40,8 +40,8 @@ export const DEFAULTS = Object.freeze({
   timeoutMs: 10 * 60 * 1000,
   contextLines: 30,
   tailLines: 80,
-  okLine: "^(OK|PASS)\\b",
-  failLine: "^(FAIL|FAILED)\\b",
+  okLine: "^\\s*((OK|PASS|PASSED)\\b|[✓✔✅])",
+  failLine: "^\\s*((FAIL|FAILED)\\b(?!\\s*[:=]?\\s*0\\b)|[✗✘✖❌])",
   format: "auto",
   allowNoTests: false,
   redact: true,

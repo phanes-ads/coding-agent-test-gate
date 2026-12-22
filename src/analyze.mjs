@@ -1,6 +1,6 @@
 // @ts-check
 import { DEFAULTS } from "./config.mjs";
-import { parseFormat } from "./formats.mjs";
+import { FORMATS, parseFormat } from "./formats.mjs";
 
 /**
  * @typedef {Object} AnalyzeInput
@@ -56,8 +56,8 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
 
   // A recognised test-tool format gives exact counts and the failing tests; otherwise the line patterns decide.
   const counts = parsed ? parsed.counts : { ok: okCount, fail: failIdx.length };
-  const failures = parsed && parsed.failures.length ? parsed.failures : lineFailures;
-  const failing = parsed ? Math.max(parsed.counts.fail, failures.length) : failIdx.length;
+  // With a recognised format a printed "FAIL ..." line is only output of the code under test, not a verdict.
+  const failing = parsed ? Math.max(parsed.counts.fail, parsed.failures.length) : failIdx.length;
   const summary = summaryRe ? (lines.find((l) => summaryRe.test(l)) ?? null) : null;
 
   /** @type {string|null} */
@@ -75,6 +75,9 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
     reason = `missing summary line matching ${summaryRe} - the script did not finish`;
   } else if (failing > 0) {
     reason = parsed ? `${failing} failing test(s) with exit code 0` : `${failing} failing line(s) with exit code 0`;
+  } else if (!parsed && Object.hasOwn(FORMATS, formatName)) {
+    // the config says which tool prints here; exit 0 without its report means the tool did not run
+    reason = `no ${formatName} report in the output, although the check declares that format`;
   } else if (omittedBytes > 0 && !parsed && !summaryRe) {
     // the dropped middle could hold a failing line, and nothing at the end proves otherwise
     reason = `${omittedBytes} bytes of output were dropped (over outputLimitBytes) and no test format or expectSummary proves the run complete`;
@@ -83,6 +86,7 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
     reason = "no tests ran (the tool reported 0 tests); set allowNoTests if that is expected";
   }
   const ok = reason === null;
+  const failures = parsed && (ok || parsed.failures.length) ? parsed.failures : lineFailures;
 
   /** @type {string[]} */
   const evidence = [];

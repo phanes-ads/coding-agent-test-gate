@@ -1,0 +1,13 @@
+# example.com/proj/broken [example.com/proj/broken.test]
+broken/b_test.go:3:28: undefined: undefinedThing
+FAIL	example.com/proj/broken [build failed]
+--- FAIL: TestBreaks (0.00s)
+    calc_test.go:4: Add(2, 2) = 4, want 5
+--- FAIL: TestTable (0.00s)
+    --- FAIL: TestTable/bad (0.00s)
+        calc_test.go:8: sub broke
+FAIL
+FAIL	example.com/proj/calc	0.002s
+?   	example.com/proj/empty	[no test files]
+ok  	example.com/proj/ok	(cached)
+FAIL

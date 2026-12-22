@@ -1,0 +1,9 @@
+
+
+  ok
+    [32m✔[39m one
+    [32m✔[39m two
+
+
+  2 passing (2ms)
+

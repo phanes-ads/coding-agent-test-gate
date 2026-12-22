@@ -72,9 +72,10 @@ test("unittest: skipped tests are not counted as passed", () => {
 
 test("format: lines switches the parsers off (line patterns only)", () => {
   const r = analyze({ text: fx("node-test-fail.txt"), code: 1, check: { cmd: "x", format: "lines" } });
-  assert.equal(r.format, null);
-  assert.equal(r.counts.fail, 0);
-  assert.ok(r.evidence, "a failure without a failing line still carries evidence");
+  assert.equal(r.format, null, "judged by the ✔ and ✖ markers, not by the node:test report");
+  assert.ok(r.counts.fail > 0);
+  const silent = analyze({ text: "Error: boom\n", code: 1, check: { cmd: "x", format: "lines" } });
+  assert.ok(silent.evidence, "a failure without a failing line still carries evidence");
 });
 
 test("an explicit format that does not match the output falls back to the line patterns", () => {
@@ -186,7 +187,7 @@ test("CRLF, Unicode and an empty output do not break the parsers", () => {
   const crlf = fx("node-test-pass.txt").replace(/\n/g, "\r\n");
   assert.deepEqual(analyze({ text: crlf, code: 0 }).counts, { ok: 2, fail: 0 });
   assert.equal(analyze({ text: "", code: 0 }).ok, true);
-  assert.equal(analyze({ text: "✔ zażółć gęślą jaźń 🚀\nOK  ü\n", code: 0 }).counts.ok, 1);
+  assert.equal(analyze({ text: "✔ zażółć gęślą jaźń 🚀\nOK  ü\n", code: 0 }).counts.ok, 2);
 });
 
 test("property: random text never crashes the analyzer and exit 0 plus a FAIL line never passes", () => {

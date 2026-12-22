@@ -48,7 +48,7 @@ export function detectChecks(root) {
   if (!checks.unit) {
     const pyTools = ["pyproject.toml", "pytest.ini", "tox.ini", "setup.cfg"].map((f) => read(root, f)).join("\n");
     if (/pytest/i.test(pyTools) || has(root, "pytest.ini")) checks.unit = { cmd: "python -m pytest" };
-    else if (has(root, "go.mod")) checks.unit = { cmd: "go test ./..." };
+    else if (has(root, "go.mod")) checks.unit = { cmd: "go test -v ./..." };
     else if (has(root, "Cargo.toml")) checks.unit = { cmd: "cargo test" };
   }
   return checks;

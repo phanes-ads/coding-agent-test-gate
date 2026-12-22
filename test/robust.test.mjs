@@ -28,7 +28,7 @@ test("config: a mistyped key is an error, not a silently disabled safeguard", ()
 });
 
 test("config: wrong types and invalid regexes are listed together", () => {
-  const errs = validateConfig({ timeoutMs: "abc", contextLines: -1, okLine: "(", format: "mocha", redact: "yes", hashFiles: "x", stopGate: { checks: "unit", strict: 1, nope: 1 }, checks: { a: { cmd: "" }, b: { cmd: "x", timeoutMs: 0, expectSummary: "[" }, c: 5 } });
+  const errs = validateConfig({ timeoutMs: "abc", contextLines: -1, okLine: "(", format: "nope", redact: "yes", hashFiles: "x", stopGate: { checks: "unit", strict: 1, nope: 1 }, checks: { a: { cmd: "" }, b: { cmd: "x", timeoutMs: 0, expectSummary: "[" }, c: 5 } });
   const text = errs.join("\n");
   for (const needle of ["timeoutMs must be", "contextLines must be", "okLine is not a valid", "format must be one of", "redact must be", "hashFiles must be", "stopGate.checks must be", "stopGate.strict must be", 'unknown key "nope"', 'checks.a has no "cmd"', "checks.b.timeoutMs", "checks.b.expectSummary is not a valid", "checks.c must be an object"]) {
     assert.ok(text.includes(needle), `missing: ${needle}\n${text}`);

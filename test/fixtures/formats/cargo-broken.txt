@@ -1,0 +1,10 @@
+   Compiling proj v0.1.0 (/tmp/proj/rs)
+error: expected one of `!` or `::`, found `<eof>`
+  --> src/lib.rs:12:1
+   |
+12 | oops
+   | ^^^^ expected one of `!` or `::`
+
+error: could not compile `proj` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `proj` (lib test) due to 1 previous error
