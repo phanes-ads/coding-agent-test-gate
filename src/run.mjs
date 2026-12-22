@@ -52,7 +52,8 @@ function withLock(lastPath, fn) {
       fd = fs.openSync(lock, "wx");
       break;
     } catch (e) {
-      if (/** @type {NodeJS.ErrnoException} */ (e).code !== "EEXIST") break;
+      // Windows reports a lock file that another process is just deleting as EPERM/EBUSY/EACCES, not EEXIST
+      if (!["EEXIST", "EPERM", "EBUSY", "EACCES"].includes(/** @type {NodeJS.ErrnoException} */ (e).code ?? "")) break;
       try {
         if (Date.now() - fs.statSync(lock).mtimeMs > 10_000) {
           fs.rmSync(lock, { force: true });

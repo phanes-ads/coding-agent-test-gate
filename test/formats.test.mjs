@@ -206,3 +206,69 @@ test("property: random text never crashes the analyzer and exit 0 plus a FAIL li
     assert.equal(withFail.ok, false);
   }
 });
+
+// ---- pytest and Jest (real output, captured from pytest 9.2.0 and Jest 30.5.2) ----
+
+test("pytest, passing run", () => {
+  const r = analyze({ text: fx("pytest-pass.txt"), code: 0 });
+  assert.equal(r.format, "pytest");
+  assert.deepEqual(r.counts, { ok: 2, fail: 0 });
+  assert.equal(r.ok, true);
+});
+
+test("pytest, failing run: a failure and a setup error, with their messages; skipped and xfailed are neither", () => {
+  const r = analyze({ text: fx("pytest-fail.txt"), code: 1 });
+  assert.equal(r.format, "pytest");
+  assert.deepEqual(r.counts, { ok: 1, fail: 2 });
+  assert.equal(r.failures.length, 2);
+  assert.match(r.failures[0].line, /^FAILED test_a\.py::test_breaks/);
+  assert.ok(r.failures[0].context.some((l) => l.includes("assert (2 + 2) == 5")), "the assertion is in the context");
+  assert.match(r.failures[1].line, /^ERROR test_a\.py::test_errors/);
+  assert.ok(r.failures[1].context.some((l) => l.includes("fixture 'nope' not found")));
+});
+
+test("pytest -q (no banner) is recognised too", () => {
+  const r = analyze({ text: fx("pytest-q-fail.txt"), code: 1 });
+  assert.equal(r.format, "pytest");
+  assert.deepEqual(r.counts, { ok: 3, fail: 2 });
+});
+
+test("pytest: failures with exit code 0 never pass, and 'no tests ran' is not a pass", () => {
+  assert.equal(analyze({ text: fx("pytest-fail.txt"), code: 0 }).ok, false);
+  const none = analyze({ text: fx("pytest-none.txt"), code: 0 });
+  assert.equal(none.ok, false);
+  assert.match(none.reason, /no tests ran/);
+});
+
+test("Jest, passing run", () => {
+  const r = analyze({ text: fx("jest-pass.txt"), code: 0 });
+  assert.equal(r.format, "jest");
+  assert.deepEqual(r.counts, { ok: 2, fail: 0 });
+  assert.equal(r.ok, true);
+});
+
+test("Jest, failing run (real output with colour codes): the test, its file and the assertion", () => {
+  const r = analyze({ text: fx("jest-fail.txt"), code: 1 });
+  assert.equal(r.format, "jest");
+  assert.deepEqual(r.counts, { ok: 1, fail: 1 });
+  assert.equal(r.failures.length, 1);
+  assert.equal(r.failures[0].line, "● breaks");
+  assert.equal(r.failures[0].location, "./a.test.js");
+  assert.ok(r.failures[0].context.some((l) => l.includes("Expected: 5")));
+  assert.equal(analyze({ text: fx("jest-fail.txt"), code: 0 }).ok, false);
+});
+
+test("Jest: a suite that failed to run counts as a failure, console output is not a failure", () => {
+  const r = analyze({ text: fx("jest-multi.txt"), code: 1 });
+  assert.equal(r.format, "jest");
+  assert.deepEqual(r.counts, { ok: 2, fail: 3 });
+  const lines = r.failures.map((f) => f.line);
+  assert.deepEqual(lines, ["● breaks", "● b1", "● Test suite failed to run"]);
+  assert.equal(analyze({ text: fx("jest-multi.txt"), code: 0 }).ok, false);
+});
+
+test("Jest 'No tests found' is a plain failure through the exit code", () => {
+  const r = analyze({ text: fx("jest-none.txt"), code: 1 });
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, "exit code 1");
+});

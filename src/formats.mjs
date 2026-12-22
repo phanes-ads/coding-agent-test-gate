@@ -142,7 +142,77 @@ const unittest = {
   },
 };
 
-export const FORMATS = Object.freeze({ "node-test": nodeSpec, tap, unittest });
+/**
+ * pytest. The last line is "N passed, M failed, ... in 0.08s" (wrapped in "=" signs unless -q) or "no tests ran in 0.02s".
+ * Failures are the "FAILED path::test - message" and "ERROR path::test" lines of the short summary; the traceback
+ * block with the test's name is the context. skipped, xfailed and deselected are neither passes nor failures.
+ * @type {{name: string, detect: (lines: string[]) => boolean, parse: (lines: string[], contextLines: number) => Parsed}}
+ */
+const PYTEST_SUMMARY = /^(?:=+ )?((?:\d+ \w+(?:, )?)+|no tests ran)(?: in [\d.]+s)(?: \([^)]*\))?(?: =+)?$/;
+const pytest = {
+  name: "pytest",
+  detect: (lines) => lines.some((l) => PYTEST_SUMMARY.test(l) && /passed|failed|error|skipped|xfailed|xpassed|deselected|no tests ran/.test(l)),
+  parse(lines, contextLines) {
+    const summary = [...lines].reverse().find((l) => PYTEST_SUMMARY.test(l)) || "";
+    /** @param {RegExp} re */
+    const n = (re) => Number((summary.match(re) || [])[1] || 0);
+    const passed = n(/(\d+) passed/);
+    const failed = n(/(\d+) failed/) + n(/(\d+) errors?\b/);
+    const total = passed + failed + n(/(\d+) skipped/) + n(/(\d+) xfailed/) + n(/(\d+) xpassed/);
+    /** @type {Parsed["failures"]} */
+    const failures = [];
+    lines.forEach((l) => {
+      const m = l.match(/^(FAILED|ERROR) (\S+)/);
+      if (!m) return;
+      const name = m[2].split("::").pop() || m[2];
+      // the block of this test: "____ name ____" up to the next block header or "====" line
+      const head = lines.findIndex((x) => /^_{2,} .+ _{2,}$/.test(x) && x.includes(name));
+      const context = head >= 0 ? take(lines, head + 1, contextLines, (x) => /^_{3,} .+ _{3,}$/.test(x) || /^={3,}/.test(x)) : [];
+      failures.push({ line: l, context });
+    });
+    return { format: "pytest", counts: { ok: passed, fail: failed }, total, failures };
+  },
+};
+
+/**
+ * Jest. "Tests:  1 failed, 1 skipped, 1 passed, 3 total". A failing test is a "  ● name" block (the "FAIL ./file" header
+ * above it gives the location). "● Console" blocks are console.log output, not failures. A suite that could not even
+ * load ("● Test suite failed to run") counts as one failure: Jest does not count it in "Tests:".
+ * @type {{name: string, detect: (lines: string[]) => boolean, parse: (lines: string[], contextLines: number) => Parsed}}
+ */
+const JEST_TESTS = /^Tests:\s+((?:\d+ \w+(?:, )?)+)$/;
+const jest = {
+  name: "jest",
+  detect: (lines) => lines.some((l) => JEST_TESTS.test(l)) && lines.some((l) => /^Test Suites:\s/.test(l)),
+  parse(lines, contextLines) {
+    const row = lines.filter((l) => JEST_TESTS.test(l)).pop() || "";
+    /** @param {string} k */
+    const n = (k) => Number((row.match(new RegExp(`(\\d+) ${k}`)) || [])[1] || 0);
+    /** @type {Parsed["failures"]} */
+    const failures = [];
+    const seen = new Set();
+    let file = "";
+    let unloadable = 0;
+    lines.forEach((l, i) => {
+      const f = l.match(/^(?:FAIL|PASS) (.+)$/);
+      if (f) file = f[1].trim();
+      const b = l.match(/^  ● (.+)$/);
+      if (!b || /^Console\b/.test(b[1])) return;
+      const key = `${file}|${b[1]}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (/^Test suite failed to run/.test(b[1])) unloadable++;
+      failures.push({
+        line: `● ${b[1]}`,
+        context: take(lines, i + 1, contextLines, (x) => /^  ● /.test(x) || /^(FAIL|PASS) /.test(x) || /^Test Suites:/.test(x)),
+        ...(file ? { location: file } : {}),
+      });
+    });
+    return { format: "jest", counts: { ok: n("passed"), fail: n("failed") + unloadable }, total: n("total") + unloadable, failures };
+  },
+};
+
+export const FORMATS = Object.freeze({ "node-test": nodeSpec, tap, unittest, pytest, jest });
 
 /**
  * @param {string[]} lines

@@ -1,6 +1,7 @@
 // @ts-check
 import fs from "node:fs";
 import path from "node:path";
+import { FORMATS } from "./formats.mjs";
 
 export const CONFIG_FILE = "agent-verify.config.json";
 
@@ -12,7 +13,7 @@ export const CONFIG_FILE = "agent-verify.config.json";
  *                                        (a crashed or cut-off script must never pass).
  * @property {string} [okLine]            Regex for a passing line (overrides the global one).
  * @property {string} [failLine]          Regex for a failing line (overrides the global one).
- * @property {string} [format]            "auto" (default), "node-test", "tap", "unittest" or "lines" (line patterns only).
+ * @property {string} [format]            "auto" (default), "node-test", "tap", "unittest", "pytest", "jest" or "lines" (line patterns only).
  * @property {boolean} [allowNoTests]     A recognised test tool that reports 0 tests is a failure unless this is true.
  */
 
@@ -60,7 +61,7 @@ export const DEFAULTS = Object.freeze({
   checks: {},
 });
 
-const FORMAT_NAMES = ["auto", "node-test", "tap", "unittest", "lines"];
+const FORMAT_NAMES = ["auto", ...Object.keys(FORMATS), "lines"];
 const TOP_KEYS = new Set([...Object.keys(DEFAULTS), "stopGate"]);
 const CHECK_KEYS = new Set(["cmd", "timeoutMs", "expectSummary", "okLine", "failLine", "format", "allowNoTests"]);
 const STOPGATE_KEYS = new Set(["checks", "strict"]);

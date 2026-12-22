@@ -1,0 +1,28 @@
+============================= test session starts =============================
+platform win32 -- Python 3.14.2, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/proj
+collected 5 items
+
+test_a.py .FsxE                                                          [100%]
+
+=================================== ERRORS ====================================
+________________________ ERROR at setup of test_errors ________________________
+file /tmp/proj\test_a.py, line 8
+  def test_errors(nope): pass
+E       fixture 'nope' not found
+>       available fixtures: cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, doctest_namespace, monkeypatch, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/tmp/proj\test_a.py:8
+================================== FAILURES ===================================
+_________________________________ test_breaks _________________________________
+
+>   def test_breaks(): assert 2 + 2 == 5
+                       ^^^^^^^^^^^^^^^^^
+E   assert (2 + 2) == 5
+
+test_a.py:3: AssertionError
+=========================== short test summary info ===========================
+FAILED test_a.py::test_breaks - assert (2 + 2) == 5
+ERROR test_a.py::test_errors
+========= 1 failed, 1 passed, 1 skipped, 1 xfailed, 1 error in 0.08s ==========
