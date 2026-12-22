@@ -65,12 +65,18 @@ test("a failing command: ok false, the failure and its context are in the JSON, 
   assert.deepEqual(r.json.failures[0].context.slice(0, 2), ["  expected 1", "  received 2"]);
 });
 
-test("a failed verdict is cached too, and still exits non-zero", () => {
-  const d = project();
-  runCli(d, ["node fail.mjs"]);
-  const again = runCli(d, ["node fail.mjs"]);
-  assert.equal(again.json.cached, true);
-  assert.notEqual(again.status, 0);
+test("a failed verdict is NOT served from the cache: a flaky test gets a fresh run on the same tree", () => {
+  const flaky = `import fs from "node:fs"; const f = ".agent-logs/flaky-count"; if (fs.existsSync(f)) { console.log("OK  second try"); } else { fs.writeFileSync(f, "1"); console.log("FAIL first try"); process.exit(1); }\n`;
+  const d = project({ files: { "flaky.mjs": flaky } });
+  fs.mkdirSync(path.join(d, ".agent-logs"), { recursive: true });
+  const first = runCli(d, ["node flaky.mjs"]);
+  assert.equal(first.json.ok, false);
+  assert.notEqual(first.status, 0);
+  const again = runCli(d, ["node flaky.mjs"]);
+  assert.equal(again.json.cached, false, "rerun, not replayed");
+  assert.equal(again.json.ok, true);
+  assert.equal(again.status, 0);
+  assert.equal(runCli(d, ["node flaky.mjs"]).json.cached, true, "the PASS is cached");
 });
 
 test("a FAIL line with exit code 0 never passes", () => {

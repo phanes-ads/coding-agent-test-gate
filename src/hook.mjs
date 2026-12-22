@@ -1,4 +1,5 @@
 // @ts-check
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +10,8 @@ import { checkDefinition, readBaseline, readLastBlock, recordBaseline, writeLast
 
 const MARKER = "hook stop";
 const START_MARKER = "hook session-start";
+const GUARD_MARKER = "hook guard";
+const GIT_MARKER = "agent-verify managed pre-push gate";
 
 /**
  * Permission rules `--protect` adds, so that the agent's file-editing tools cannot rewrite the gate, its settings or the cached results.
@@ -219,21 +222,23 @@ function settingsPath(scope, root, home) {
 
 /** @param {any} h */
 const isOurs = (h) =>
-  typeof h?.command === "string" && h.command.includes("agent-verify") && (h.command.includes(MARKER) || h.command.includes(START_MARKER));
+  typeof h?.command === "string" && h.command.includes("agent-verify") && (h.command.includes(MARKER) || h.command.includes(START_MARKER) || h.command.includes(GUARD_MARKER));
 
 /**
- * @param {any} settings @param {string} event @param {string} cmd
+ * @param {any} settings @param {string} event @param {string | null} cmd  null only removes our entry
+ * @param {string} [matcher]
  * @returns {void}
  */
-function putHook(settings, event, cmd) {
+function putHook(settings, event, cmd, matcher) {
   const hooks = (settings.hooks = settings.hooks || {});
   const groups = Array.isArray(hooks[event]) ? hooks[event] : [];
   const kept = groups
     .map((/** @type {any} */ g) => ({ ...g, hooks: (g.hooks || []).filter((/** @type {any} */ h) => !isOurs(h)) }))
     .filter((/** @type {any} */ g) => g.hooks.length);
   // Stop has no matcher: the group is just a list of handlers. timeout is in seconds.
-  kept.push({ hooks: [{ type: "command", command: cmd, timeout: 60 }] });
-  hooks[event] = kept;
+  if (cmd !== null) kept.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: cmd, timeout: matcher ? 10 : 60 }] });
+  if (kept.length) hooks[event] = kept;
+  else delete hooks[event];
 }
 
 /**
@@ -256,6 +261,9 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
   const cmd = `${command} ${MARKER}${checkArg}${strict ? " --strict" : ""}`;
   putHook(settings, "Stop", cmd);
   putHook(settings, "SessionStart", `${command} ${START_MARKER}${checkArg}`);
+  // the guard refuses shell commands that write the gate's own files, the hole the Edit deny rules leave open
+  putHook(settings, "PreToolUse", protect ? `${command} ${GUARD_MARKER}` : null, "Bash|PowerShell");
+  if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
   if (protect) {
     const perms = (/** @type {any} */ (settings).permissions = /** @type {any} */ (settings).permissions || {});
     const deny = Array.isArray(perms.deny) ? perms.deny : [];
@@ -268,7 +276,14 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, next);
   }
-  return { file, command: cmd, changed, dryRun, protect };
+  return {
+    file,
+    command: cmd,
+    changed,
+    dryRun,
+    protect,
+    note: "start a NEW Claude Code session: the SessionStart hook records the baseline, and a session that began before the hooks existed has none (the gate then sees only uncommitted changes)",
+  };
 }
 
 /**
@@ -285,7 +300,7 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
     throw new Error(`${file} is not valid JSON; fix it first, nothing was changed`);
   }
   let removed = false;
-  for (const event of ["Stop", "SessionStart"]) {
+  for (const event of ["Stop", "SessionStart", "PreToolUse"]) {
     const groups = Array.isArray(settings.hooks?.[event]) ? settings.hooks[event] : [];
     const kept = groups
       .map((/** @type {any} */ g) => ({ ...g, hooks: (g.hooks || []).filter((/** @type {any} */ h) => !isOurs(h)) }))
@@ -309,4 +324,112 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
     fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
   }
   return { file, removed };
+}
+
+// ---- the guard: shell commands that write the gate's own files ----
+
+/** Paths the guard watches: the config, Claude Code's settings, the cache and logs, the baselines and the signing key. */
+const GUARDED = [/agent-verify\.config\.json/i, /\.claude[\\/]+settings(\.local)?\.json/i, /\.agent-logs/i, /last\.json/i, /\.agent-verify\b/i];
+/** A command that starts like this only reads. (Anything with a redirect is never read-only.) */
+const READ_ONLY = /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|git\s+(diff|status|log|show|check-ignore|ls-files)|get-content|get-childitem|select-string|test-path)\b/i;
+
+/**
+ * Decides whether a Bash/PowerShell command may run. A command is refused when one of its parts mentions a file of the
+ * gate and is not plainly read-only. It is a string check: it stops the honest shortcut (`sed -i`, `node -e` writing the
+ * config) that deny rules for the Edit tool cannot see, not a deliberate evasion such as building the path from pieces.
+ * @param {any} input PreToolUse hook input
+ * @returns {{deny: boolean, reason?: string}}
+ */
+export function guardDecision(input) {
+  const tool = input?.tool_name;
+  const cmd = input?.tool_input?.command;
+  if ((tool !== "Bash" && tool !== "PowerShell") || typeof cmd !== "string") return { deny: false };
+  for (const part of cmd.split(/&&|\|\||;|\r?\n/)) {
+    const hit = GUARDED.find((re) => re.test(part));
+    if (!hit) continue;
+    // a read-only verb, no redirect, and nothing piped into a shell or an interpreter
+    if (READ_ONLY.test(part) && !/>/.test(part) && !/\|\s*(tee|sh|bash|node|python3?|powershell|pwsh|set-content|out-file)\b/i.test(part)) continue;
+    return {
+      deny: true,
+      reason:
+        `agent-verify: this command touches a file that guards the verification (${hit.source.replace(/\\/g, "")}). ` +
+        `Do not change the gate, its configuration or its results from the shell. If the user asked for such a change, tell them plainly and let them make it.`,
+    };
+  }
+  return { deny: false };
+}
+
+/**
+ * The PreToolUse hook: stdin JSON in, a documented permissionDecision out. Unreadable input never blocks anything.
+ * @param {{stdinText: string}} args
+ * @returns {{stdout: string, stderr: string}}
+ */
+export function runGuardHook({ stdinText }) {
+  const input = parseInput(stdinText);
+  if (input === null) return { stdout: "", stderr: "agent-verify: PreToolUse hook input is not valid JSON; allowing\n" };
+  const d = guardDecision(input);
+  if (!d.deny) return { stdout: "", stderr: "" };
+  return { stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: d.reason } }) + "\n", stderr: "" };
+}
+
+// ---- the same proof for every agent: a git pre-push hook ----
+
+/** @param {string} root @returns {string} */
+function gitHooksDir(root) {
+  try {
+    return path.resolve(root, execFileSync("git", ["rev-parse", "--git-path", "hooks"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+  } catch {
+    throw new Error("not a git repository: a git hook cannot be installed here");
+  }
+}
+
+/**
+ * Writes `.git/hooks/pre-push`: a push is refused while a required check has no valid PASS for the current tree.
+ * Works for any agent or person; `git push --no-verify` skips it, as it skips any git hook.
+ * @param {{root: string, checks?: string[], command?: string, force?: boolean, dryRun?: boolean}} args
+ */
+export function installGitHook({ root, checks = [], command = "agent-verify", force = false, dryRun = false }) {
+  const file = path.join(gitHooksDir(root), "pre-push");
+  if (fs.existsSync(file) && !fs.readFileSync(file, "utf8").includes(GIT_MARKER) && !force) {
+    throw new Error(`${file} already exists and is not ours (use --force to replace it)`);
+  }
+  const arg = checks.length ? ` --check=${checks.join(",")}` : "";
+  const script = `#!/bin/sh\n# ${GIT_MARKER}\nexec ${command} hook pre-push${arg}\n`;
+  const changed = !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== script;
+  if (!dryRun && changed) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, script, { mode: 0o755 });
+  }
+  return { file, changed, dryRun };
+}
+
+/** @param {{root: string}} args */
+export function uninstallGitHook({ root }) {
+  const file = path.join(gitHooksDir(root), "pre-push");
+  if (!fs.existsSync(file) || !fs.readFileSync(file, "utf8").includes(GIT_MARKER)) return { file, removed: false };
+  fs.rmSync(file);
+  return { file, removed: true };
+}
+
+/**
+ * What the pre-push hook runs: every required check must have a valid PASS for the current tree.
+ * @param {{root: string, config: import("./config.mjs").Config, checks: string[]}} args
+ * @returns {{ok: boolean, stderr: string}}
+ */
+export function runPrePush({ root, config, checks }) {
+  const names = checks.length ? checks : config.stopGate?.checks || [];
+  if (!names.length) return { ok: true, stderr: "agent-verify: no checks configured for the pre-push gate (use --check=<name> or stopGate.checks); allowing the push\n" };
+  const bad = [];
+  for (const name of names) {
+    let status;
+    try {
+      status = checkStatus({ root, config, check: resolveCheck(config, [name]) });
+    } catch (e) {
+      bad.push(`${name} (${/** @type {Error} */ (e).message})`);
+      continue;
+    }
+    if (!status.valid) bad.push(`${name} (${status.reason})`);
+  }
+  if (!bad.length) return { ok: true, stderr: "" };
+  return { ok: false, stderr: `agent-verify: push refused, no valid verification for the current tree: ${bad.join(", ")}. Run: ${names.map((n) => `agent-verify ${n}`).join(" ; ")}\n` };
 }

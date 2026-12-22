@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, resolveCheck, findProjectRoot, CONFIG_FILE } from "./config.mjs";
 import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
-import { runStopHook, runSessionStartHook, installClaudeHook, uninstallClaudeHook } from "./hook.mjs";
+import { runStopHook, runSessionStartHook, runGuardHook, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
 const HELP = `agent-verify - a deterministic verification runner for AI coding agents
 
@@ -16,6 +16,9 @@ Usage:
   agent-verify init [--force]                                write ${CONFIG_FILE} from what the project declares
   agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--protect] [--dry-run]
   agent-verify hook uninstall claude [--scope=project|local|user]
+  agent-verify hook install git [--check=a,b] [--force] [--dry-run]    a pre-push hook for ANY agent: no push without a valid PASS
+  agent-verify hook uninstall git
+  agent-verify hook guard                                    the PreToolUse hook (installed by --protect): refuses shell writes to the gate's files
   agent-verify hook stop [--check=a,b] [--strict]            the Stop hook itself (reads Claude Code's JSON on stdin)
   agent-verify hook session-start [--check=a,b]              the SessionStart hook: records the baseline the Stop gate compares with
   agent-verify --version | --help
@@ -131,6 +134,23 @@ export async function main(argv, io = {}) {
         if (r.stderr) stderr.write(r.stderr);
         return 0;
       }
+      if (target === "guard") {
+        const stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        const r = runGuardHook({ stdinText });
+        if (r.stdout) stdout.write(r.stdout);
+        if (r.stderr) stderr.write(r.stderr);
+        return 0;
+      }
+      if (target === "pre-push") {
+        const r = runPrePush({ root: findProjectRoot(root), config: loadConfig(findProjectRoot(root)), checks: args.checks });
+        if (r.stderr) stderr.write(r.stderr);
+        return r.ok ? 0 : 1;
+      }
+      if ((target === "install" || target === "uninstall") && args.positional[2] === "git") {
+        const res = target === "install" ? installGitHook({ root, checks: args.checks, command: args.commandName, force: args.force, dryRun: args.dryRun }) : uninstallGitHook({ root });
+        stdout.write(JSON.stringify(res) + "\n");
+        return 0;
+      }
       if ((target === "install" || target === "uninstall") && args.positional[2] === "claude") {
         const scope = args.scope ?? "project";
         if (!["project", "local", "user"].includes(scope)) {
@@ -144,7 +164,7 @@ export async function main(argv, io = {}) {
         stdout.write(JSON.stringify(res) + "\n");
         return 0;
       }
-      stderr.write("usage: agent-verify hook install|uninstall claude | hook stop\n");
+      stderr.write("usage: agent-verify hook install|uninstall claude|git | hook stop | hook session-start | hook guard | hook pre-push\n");
       return 2;
     }
 

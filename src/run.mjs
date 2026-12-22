@@ -123,7 +123,8 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
   const treeHash = computeTreeHash(root, config);
   const last = readLast(lastPath);
   const cached = ownResult(last, check.cmd);
-  if (!force && cacheIsValid(cached, treeHash, last)) return { ...cached, cached: true };
+  // only a PASS is served from the cache: a failure (a flaky test, a service that was down) gets a fresh run
+  if (!force && cached?.ok === true && cacheIsValid(cached, treeHash, last)) return { ...cached, cached: true };
 
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   // Windows forbids some characters in file names; a colon would even open an NTFS alternate data stream.
