@@ -12,6 +12,7 @@ export const CONFIG_FILE = "agent-verify.config.json";
  *                                        (a crashed or cut-off script must never pass).
  * @property {string} [okLine]            Regex for a passing line (overrides the global one).
  * @property {string} [failLine]          Regex for a failing line (overrides the global one).
+ * @property {string} [format]            "auto" (default), "node-test", "tap", "unittest" or "lines" (line patterns only).
  */
 
 /**
@@ -22,7 +23,9 @@ export const CONFIG_FILE = "agent-verify.config.json";
  * @property {number} tailLines           Tail kept when a run fails without any failing line.
  * @property {string} okLine
  * @property {string} failLine
- * @property {string[]} hashFiles         Lock files folded into the tree hash when they exist.
+ * @property {string} format
+ * @property {{checks?: string[], strict?: boolean}} [stopGate]  Checks the Stop hook requires a valid PASS for.
+ * @property {string[]} hashFiles        Lock files folded into the tree hash when they exist.
  * @property {Record<string, Check>} checks
  */
 
@@ -34,6 +37,7 @@ export const DEFAULTS = Object.freeze({
   tailLines: 80,
   okLine: "^(OK|PASS)\\b",
   failLine: "^(FAIL|FAILED)\\b",
+  format: "auto",
   hashFiles: [
     "package-lock.json",
     "pnpm-lock.yaml",

@@ -1,5 +1,6 @@
 // @ts-check
 import { DEFAULTS } from "./config.mjs";
+import { parseFormat } from "./formats.mjs";
 
 /**
  * @typedef {Object} AnalyzeInput
@@ -17,7 +18,7 @@ const ERROR_WORDS = /\b(error|Error|ERROR|TypeError|ReferenceError|SyntaxError|f
 /**
  * Turns the raw output of a run into a verdict. Pure: no I/O, so it is easy to test.
  * A run passes ONLY when nothing contradicts it: no timeout, no signal, exit code 0, the expected summary line
- * present (when required) and zero failing lines. Absence of proof is never a pass.
+ * present (when required) and zero failing tests or lines. Absence of proof is never a pass.
  * @param {AnalyzeInput} input
  */
 export function analyze({ text, code, signal = null, timedOut = false, timeoutMs, check = {}, options = {} }) {
@@ -26,14 +27,23 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
   const okRe = new RegExp(check.okLine ?? options.okLine ?? DEFAULTS.okLine);
   const failRe = new RegExp(check.failLine ?? options.failLine ?? DEFAULTS.failLine);
   const summaryRe = check.expectSummary ? new RegExp(check.expectSummary) : null;
+  const formatName = check.format ?? options.format ?? "auto";
 
   const lines = text.split(/\r?\n/);
+  const parsed = formatName === "lines" ? null : parseFormat(lines, formatName, contextLines);
+
   const okCount = lines.filter((l) => okRe.test(l)).length;
   /** @type {number[]} */
   const failIdx = [];
   lines.forEach((l, i) => {
     if (failRe.test(l)) failIdx.push(i);
   });
+  const lineFailures = failIdx.map((i) => ({ line: lines[i], context: lines.slice(i + 1, i + 1 + contextLines) }));
+
+  // A recognised test-tool format gives exact counts and the failing tests; otherwise the line patterns decide.
+  const counts = parsed ? parsed.counts : { ok: okCount, fail: failIdx.length };
+  const failures = parsed && parsed.failures.length ? parsed.failures : lineFailures;
+  const failing = parsed ? Math.max(parsed.counts.fail, failures.length) : failIdx.length;
   const summary = summaryRe ? (lines.find((l) => summaryRe.test(l)) ?? null) : null;
 
   /** @type {string|null} */
@@ -49,17 +59,14 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
     reason = `exit code ${code}`;
   } else if (summaryRe && summary === null) {
     reason = `missing summary line matching ${summaryRe} - the script did not finish`;
-  } else if (failIdx.length) {
-    reason = `${failIdx.length} failing line(s) with exit code 0`;
+  } else if (failing > 0) {
+    reason = parsed ? `${failing} failing test(s) with exit code 0` : `${failing} failing line(s) with exit code 0`;
   }
   const ok = reason === null;
 
-  // Every failing line is reported with its following context, never truncated.
-  const failures = failIdx.map((i) => ({ line: lines[i], context: lines.slice(i + 1, i + 1 + contextLines) }));
-
   /** @type {string[]} */
   const evidence = [];
-  if (!ok && failIdx.length === 0) {
+  if (!ok && failures.length === 0) {
     const seen = new Set();
     lines.forEach((l, i) => {
       if (!ERROR_WORDS.test(l)) return;
@@ -77,7 +84,8 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
     ok,
     reason,
     exitCode,
-    counts: { ok: okCount, fail: failIdx.length },
+    format: parsed ? parsed.format : null,
+    counts,
     summary,
     failures,
     evidence: evidence.length ? evidence : undefined,

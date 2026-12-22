@@ -30,6 +30,23 @@ function isGitWorkTree(root) {
 const posix = (p) => p.split(path.sep).join("/");
 
 /**
+ * Does the working tree have uncommitted changes (the logs directory excluded)?
+ * @param {string} root
+ * @param {{logsDir: string}} config
+ * @returns {boolean|null} null when `root` is not a git work tree (the question has no answer there)
+ */
+export function isDirty(root, config) {
+  if (!isGitWorkTree(root)) return null;
+  const logsRel = posix(path.relative(root, path.resolve(root, config.logsDir)));
+  const entries = git(root, ["status", "--porcelain", "-z", "--untracked-files=all", "--", "."])
+    .toString()
+    .split("\0")
+    .filter(Boolean)
+    .map((e) => e.slice(3));
+  return entries.some((p) => !(logsRel && (p === logsRel || p.startsWith(logsRel + "/"))));
+}
+
+/**
  * @param {string} dir @param {string} root @param {string} logsRel
  * @returns {string[]} relative posix paths, sorted
  */

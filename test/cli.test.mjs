@@ -130,6 +130,24 @@ test("a named check whose script never prints the summary fails even with exit 0
   assert.notEqual(r.status, 0);
 });
 
+test("a real node:test run is parsed: format, counts and the failing test", () => {
+  const files = { "a.test.mjs": `import { test } from "node:test"; import assert from "node:assert/strict";\ntest("adds", () => assert.equal(2, 2));\ntest("breaks", () => assert.equal(2, 3));\n` };
+  const d = project({ files });
+  const r = runCli(d, ["node --test a.test.mjs"]);
+  assert.notEqual(r.status, 0);
+  assert.equal(r.json.format, "node-test");
+  assert.deepEqual(r.json.counts, { ok: 1, fail: 1 });
+  assert.match(r.json.failures[0].line, /^✖ breaks/);
+});
+
+test("the report carries its own size next to the raw log size", () => {
+  const d = project();
+  const r = runCli(d, [PASS]);
+  assert.ok(r.json.reportBytes > 0);
+  assert.ok(Math.abs(r.json.reportBytes - Buffer.byteLength(r.lines[0])) < 20, "reportBytes is the size of the printed line");
+  assert.equal(typeof r.json.logBytes, "number");
+});
+
 test("--status: invalid before a run, valid after a pass, invalid after an edit", () => {
   const d = project();
   const none = runCli(d, ["--status", PASS]);

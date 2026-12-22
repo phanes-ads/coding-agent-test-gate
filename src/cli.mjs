@@ -4,6 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, resolveCheck, CONFIG_FILE } from "./config.mjs";
 import { runCheck, checkStatus, markStale } from "./run.mjs";
+import { initConfig } from "./init.mjs";
+import { runStopHook, installClaudeHook, uninstallClaudeHook } from "./hook.mjs";
 
 const HELP = `agent-verify - a deterministic verification runner for AI coding agents
 
@@ -11,9 +13,13 @@ Usage:
   agent-verify <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
   agent-verify --status <check-name | "shell command">      is the cached PASS valid for the CURRENT tree? (exit 0 = yes)
   agent-verify --mark-stale                                  invalidate every cached result
+  agent-verify init [--force]                                write ${CONFIG_FILE} from what the project declares
+  agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--dry-run]
+  agent-verify hook uninstall claude [--scope=project|local|user]
+  agent-verify hook stop [--check=a,b] [--strict]            the Stop hook itself (reads Claude Code's JSON on stdin)
   agent-verify --version | --help
 
-Prints ONE JSON line: {command, name, treeHash, ok, reason, exitCode, counts, summary, failures, evidence, logPath, cached, ...}.
+Prints ONE JSON line: {command, name, treeHash, ok, reason, exitCode, format, counts, summary, failures, evidence, logPath, cached, ...}.
 The exit code mirrors the verdict: 0 only when "ok" is true. Full output goes to <logsDir>/<timestamp>-<name>.log.
 A raw command that starts with "-" must come after "--":  agent-verify -- --flag-first-command
 
@@ -21,42 +27,60 @@ Configuration: ${CONFIG_FILE} in the working directory (optional). See the READM
 
 /**
  * @param {string[]} argv
- * @returns {{force: boolean, timeoutMs?: number, cwd?: string, statusTarget?: string[], markStale: boolean, help: boolean, version: boolean, positional: string[], error?: string}}
+ * @returns {any}
  */
 export function parseArgs(argv) {
-  const out = { force: false, markStale: false, help: false, version: false, positional: /** @type {string[]} */ ([]) };
   /** @type {any} */
-  const res = out;
+  const out = {
+    force: false,
+    markStale: false,
+    help: false,
+    version: false,
+    strict: false,
+    dryRun: false,
+    checks: /** @type {string[]} */ ([]),
+    positional: /** @type {string[]} */ ([]),
+  };
   let status = false;
-  let i = 0;
-  for (; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
       out.positional.push(...argv.slice(i + 1));
       break;
     }
-    if (a === "--force") res.force = true;
-    else if (a === "--mark-stale") res.markStale = true;
-    else if (a === "--help" || a === "-h") res.help = true;
-    else if (a === "--version" || a === "-v") res.version = true;
+    if (a === "--force") out.force = true;
+    else if (a === "--mark-stale") out.markStale = true;
+    else if (a === "--strict") out.strict = true;
+    else if (a === "--dry-run") out.dryRun = true;
+    else if (a === "--help" || a === "-h") out.help = true;
+    else if (a === "--version" || a === "-v") out.version = true;
     else if (a === "--status") status = true;
     else if (a.startsWith("--timeout=")) {
       const n = Number(a.split("=")[1]);
       if (!Number.isFinite(n) || n <= 0) return { ...out, error: `invalid --timeout value: ${a}` };
-      res.timeoutMs = n;
-    } else if (a.startsWith("--cwd=")) res.cwd = a.slice("--cwd=".length);
+      out.timeoutMs = n;
+    } else if (a.startsWith("--cwd=")) out.cwd = a.slice("--cwd=".length);
+    else if (a.startsWith("--check=")) out.checks = a.slice("--check=".length).split(",").map((s) => s.trim()).filter(Boolean);
+    else if (a.startsWith("--scope=")) out.scope = a.slice("--scope=".length);
+    else if (a.startsWith("--command=")) out.commandName = a.slice("--command=".length);
     else if (a.startsWith("--")) return { ...out, error: `unknown option: ${a}` };
     else out.positional.push(a);
   }
-  if (status) {
-    res.statusTarget = out.positional.splice(0);
-  }
-  return res;
+  if (status) out.statusTarget = out.positional.splice(0);
+  return out;
+}
+
+/** @param {NodeJS.ReadStream} stream */
+async function readStdin(stream) {
+  if (stream.isTTY) return "";
+  const chunks = [];
+  for await (const c of stream) chunks.push(c);
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**
  * @param {string[]} argv
- * @param {{cwd?: string, stdout?: {write: (s: string) => any}, stderr?: {write: (s: string) => any}}} [io]
+ * @param {{cwd?: string, stdinText?: string, home?: string, stdout?: {write: (s: string) => any}, stderr?: {write: (s: string) => any}}} [io]
  * @returns {Promise<number>} the process exit code
  */
 export async function main(argv, io = {}) {
@@ -78,20 +102,46 @@ export async function main(argv, io = {}) {
   }
 
   const root = path.resolve(args.cwd ?? io.cwd ?? process.cwd());
-  let config;
-  try {
-    config = loadConfig(root);
-  } catch (e) {
-    stderr.write(/** @type {Error} */ (e).message + "\n");
-    return 2;
-  }
-
-  if (args.markStale) {
-    stdout.write(JSON.stringify(markStale({ root, config })) + "\n");
-    return 0;
-  }
+  const [sub, target] = args.positional;
 
   try {
+    if (sub === "init" && args.positional.length === 1) {
+      stdout.write(JSON.stringify(initConfig({ root, force: args.force })) + "\n");
+      return 0;
+    }
+
+    if (sub === "hook") {
+      if (target === "stop") {
+        const stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        const r = runStopHook({ stdinText, checks: args.checks, strict: args.strict, cwd: root, loadConfig });
+        if (r.stdout) stdout.write(r.stdout);
+        if (r.stderr) stderr.write(r.stderr);
+        return 0;
+      }
+      if ((target === "install" || target === "uninstall") && args.positional[2] === "claude") {
+        const scope = args.scope ?? "project";
+        if (!["project", "local", "user"].includes(scope)) {
+          stderr.write(`invalid --scope: ${scope} (project, local or user)\n`);
+          return 2;
+        }
+        const res =
+          target === "install"
+            ? installClaudeHook({ scope, root, home: io.home, checks: args.checks, command: args.commandName, strict: args.strict, dryRun: args.dryRun })
+            : uninstallClaudeHook({ scope, root, home: io.home });
+        stdout.write(JSON.stringify(res) + "\n");
+        return 0;
+      }
+      stderr.write("usage: agent-verify hook install|uninstall claude | hook stop\n");
+      return 2;
+    }
+
+    const config = loadConfig(root);
+
+    if (args.markStale) {
+      stdout.write(JSON.stringify(markStale({ root, config })) + "\n");
+      return 0;
+    }
+
     if (args.statusTarget) {
       if (!args.statusTarget.length) {
         stderr.write("--status needs a check name or a command\n");
@@ -101,8 +151,9 @@ export async function main(argv, io = {}) {
       stdout.write(JSON.stringify(status) + "\n");
       return status.valid ? 0 : 1;
     }
+
     if (!args.positional.length) {
-      stderr.write("usage: agent-verify <check-name | \"shell command\"> [--force] [--timeout=ms] | --status <name>\n");
+      stderr.write('usage: agent-verify <check-name | "shell command"> [--force] [--timeout=ms] | --status <name> | init | hook ...\n');
       return 2;
     }
     const result = await runCheck({
@@ -112,7 +163,10 @@ export async function main(argv, io = {}) {
       force: args.force,
       timeoutMs: args.timeoutMs,
     });
-    stdout.write(JSON.stringify(result) + "\n");
+    // reportBytes: the size of this very line, to compare with logBytes (the raw output kept on disk)
+    const line = JSON.stringify(result);
+    const withSize = JSON.stringify({ ...result, reportBytes: Buffer.byteLength(line) });
+    stdout.write(withSize + "\n");
     // a failed verdict never exits 0, even when the child exited 0
     return result.ok ? 0 : result.exitCode || 1;
   } catch (e) {

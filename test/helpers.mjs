@@ -48,9 +48,13 @@ export function cleanup(dir) {
  * Runs the CLI as a real process.
  * @param {string} cwd
  * @param {string[]} args
+ * @param {string} [input]  text sent to stdin
  */
-export function runCli(cwd, args) {
-  const r = spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: "utf8", timeout: 60_000 });
+export function runCli(cwd, args, input = "") {
+  // inside `node --test` this variable makes a nested `node --test` behave as a child of the outer run
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const r = spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: "utf8", timeout: 60_000, input, env });
   const lines = (r.stdout || "").split(/\r?\n/).filter(Boolean);
   let json = null;
   try {

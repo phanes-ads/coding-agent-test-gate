@@ -29,6 +29,9 @@ AI coding agents verify their own work all day. Three things go wrong again and 
 - **Failure evidence is never truncated.** Every failing line carries the lines after it. A crash without failing lines carries the error lines and the tail.
 - **Timeouts kill the whole process tree**, so a hung child cannot keep the runner waiting.
 - **Works outside git too** (it hashes the file tree instead).
+- **Understands real test output.** `node:test`, TAP and Python `unittest` are parsed into exact counts and the failing tests with their messages. Every parser was written against captured real output. Any other tool works through its exit code and line patterns.
+- **A Stop gate for Claude Code:** the agent cannot end its turn while the code it changed has no valid verification. The proof is the runner's verdict for the current tree, not a sentence in the agent's last message.
+- **`init` writes the config for you** from what the project already declares (package.json scripts, pytest, Go, Cargo).
 
 ## Quick start
 
@@ -41,7 +44,9 @@ npm link            # puts `agent-verify` on your PATH (or call: node bin/agent-
 In your project:
 
 ```sh
-agent-verify "npm test"
+agent-verify init            # writes agent-verify.config.json from what the project declares
+agent-verify unit            # a named check ...
+agent-verify "npm test"      # ... or any raw command
 ```
 
 ```json
@@ -55,6 +60,44 @@ A failing run:
 ```json
 {"ok":false,"reason":"exit code 1","exitCode":1,"counts":{"ok":1,"fail":1},"failures":[{"line":"FAIL parses empty input","context":["  expected 1","  received 2"]}],"cached":false}
 ```
+
+## Stop gate for Claude Code: proof, not claims
+
+A common failure: the agent edits code, then ends its turn with "all tests pass" without running anything. Hooks that read the
+agent's message or a log can be satisfied by words. This gate cannot: it asks the runner whether a PASS exists **for the exact tree on disk**.
+
+```sh
+agent-verify hook install claude --check=unit,lint      # writes the Stop hook into .claude/settings.json
+agent-verify hook install claude --scope=local          # .claude/settings.local.json (not committed)
+agent-verify hook install claude --scope=user --dry-run # show what it would write into ~/.claude/settings.json
+agent-verify hook uninstall claude                      # removes only this hook
+```
+
+When the agent tries to stop, the hook checks each required check:
+
+| Situation | Result |
+|---|---|
+| A valid PASS for the current tree | the agent may stop |
+| Never run, and the tree is clean (or not a git repository) | nothing to verify yet, the agent may stop |
+| Never run, and the tree has uncommitted changes | blocked |
+| Edited after the last PASS | blocked |
+| The last run failed | blocked |
+
+A block is the documented Stop-hook answer, `{"decision":"block","reason":"..."}`, and the reason names the exact command to run.
+Claude Code sets `stop_hook_active` while it is already continuing because of a stop hook; by default the gate then lets the agent stop,
+so a condition that can never be met cannot loop (add `--strict` to keep blocking; Claude Code caps consecutive stop-hook continuations itself).
+Input the hook cannot read never blocks the agent. The installer keeps every other setting and hook and refuses to touch a settings file that is not valid JSON.
+
+## Recognised test output
+
+| Format | Detected from | You get |
+|---|---|---|
+| `node-test` (the default `node --test` reporter) | `ℹ tests N` / `ℹ fail N` lines | exact counts, each failing test with message and location |
+| `tap` (e.g. `node --test --test-reporter=tap`) | `TAP version` line | counts, each `not ok` with its YAML block |
+| `unittest` (Python) | `Ran N tests in ...` line | counts (errors count as failures, skipped are not passes), each `FAIL:` / `ERROR:` with its traceback |
+
+Detection is automatic (`"format": "auto"`). Set `"format": "lines"` to use only the line patterns, or name a format to force it.
+For other tools the exit code and the line patterns apply. New parsers are welcome, but only together with a real captured output sample.
 
 ## Configuration
 
@@ -80,6 +123,9 @@ Optional file `agent-verify.config.json` in the project root. Named checks let a
 | `tailLines` | `80` | Tail kept when a run fails without a failing line. |
 | `okLine` | `^(OK\|PASS)\b` | Regex for a passing line (counted in `counts.ok`). |
 | `failLine` | `^(FAIL\|FAILED)\b` | Regex for a failing line. Any match makes the run fail. |
+| `format` | `auto` | `auto`, `node-test`, `tap`, `unittest` or `lines` (line patterns only). Per check too. |
+| `stopGate.checks` | none | Checks the Stop hook requires (when `--check=` is not given). |
+| `stopGate.strict` | `false` | Keep blocking even while `stop_hook_active` is set. |
 | `hashFiles` | common lock files | Files folded into the tree hash when they exist. |
 | `checks.<name>.cmd` | required | The shell command. |
 | `checks.<name>.expectSummary` | none | Regex. The run fails when exit code is 0 but no line matches. |
@@ -95,6 +141,9 @@ If your test tool prints other markers, set `okLine` / `failLine`, or rely on th
 agent-verify <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
 agent-verify --status <check-name | "shell command">
 agent-verify --mark-stale
+agent-verify init [--force]
+agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--dry-run]
+agent-verify hook stop [--check=a,b] [--strict]        # the hook itself; reads Claude Code's JSON on stdin
 agent-verify --help | --version
 ```
 
@@ -139,8 +188,17 @@ And add three lines to `CLAUDE.md` / `AGENTS.md` so every agent in the project u
 - While iterating run only the check for what you changed. Before a push run the full set once, then gate the push with `agent-verify --status <check>`.
 ```
 
+## Next to output compressors
+
+Tools such as RTK or tokf shorten the output of many commands before an agent reads it. `agent-verify` answers a different question:
+did THIS exact code pass, and can the agent prove it? The two work well side by side. The JSON report carries `reportBytes` (its own size)
+next to `logBytes` (the raw output kept on disk), so you can see what the agent was spared.
+
 ## Honest limits
 
+- The Stop hook follows the schema in the official Claude Code hooks documentation and is covered by tests that feed it that schema. It has not been exercised inside a live Claude Code session yet; run `agent-verify hook install claude --dry-run` first and try it on a scratch project.
+- The "tree is clean" rule means work that was already committed in the same turn is not gated. The gate sees uncommitted changes and results that went stale, not history.
+- Parsers exist only for formats whose real output was captured (`node:test`, TAP, `unittest`). Jest, pytest, Go and Cargo work through exit code and line patterns until a sample is contributed.
 - A failed verdict is cached as well. After you fix the code the tree changes and the check reruns. Use `--force` for flaky tests or for a change outside the tree (a service, an environment variable).
 - Two runs of the same command at the same moment can overwrite each other's entry in `last.json`. Run checks one after another.
 - Logs contain the complete output of your command. Do not run checks that print secrets.
@@ -149,7 +207,7 @@ And add three lines to `CLAUDE.md` / `AGENTS.md` so every agent in the project u
 ## Development
 
 ```sh
-npm test      # 43 tests, node:test, no dependencies
+npm test      # 85 tests, node:test, no dependencies
 ```
 
 ## License

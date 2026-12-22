@@ -27,14 +27,19 @@ test, lint, build or smoke run, so that raw output never floods your context and
 9. **Do not weaken a check to make it pass** (loosening a pattern, removing a summary requirement, raising a timeout to hide a hang).
    If the check itself is wrong, say so and ask.
 
+10. **If a Stop gate is installed and it blocks you, do what its reason says:** run the named check and only stop when it returns
+    `"ok": true` for the current tree. Do not edit the hook, the config or the settings to get past it, and do not claim a check passed
+    without its verdict; the gate looks at the runner's stored result for the exact tree, not at your words.
+
 ## What the JSON tells you
 
 | Field | Meaning |
 |---|---|
 | `ok` | The verdict. `true` only if nothing contradicts a pass. |
 | `reason` | Why it failed (`exit code 1`, `timeout after N ms`, `missing summary line ...`, `N failing line(s) with exit code 0`). `null` on a pass. |
-| `counts` | `{ok, fail}` - number of passing and failing lines. |
-| `failures` | Every failing line with the lines that follow it. Never truncated. |
+| `format` | `node-test`, `tap` or `unittest` when the output was recognised, otherwise `null`. |
+| `counts` | `{ok, fail}` - passing and failing tests (or lines, when the format is not recognised). |
+| `failures` | Every failing test or line with the lines that follow it. Never truncated. |
 | `evidence` | Error lines plus the tail of the output, only when a run failed without a failing line (a crash, a build error). |
 | `cached` | `true` when this is a stored verdict for the identical tree. |
 | `logPath` | Full stdout + stderr of the run. |
@@ -42,7 +47,8 @@ test, lint, build or smoke run, so that raw output never floods your context and
 ## Set it up in a project
 
 1. Install: clone the repository and run `npm link` inside it (Node 18 or newer), or call `node bin/agent-verify.mjs` directly.
-2. Add `agent-verify.config.json` at the project root (optional - raw commands work without it):
+2. Run `agent-verify init` at the project root: it writes `agent-verify.config.json` from what the project declares (package.json scripts, pytest, Go, Cargo).
+   Or write it by hand (optional - raw commands work without it):
 
 ```json
 {
@@ -67,7 +73,9 @@ If your tool prints other pass/fail markers, set `okLine` / `failLine` (regexes,
 - While iterating run only the check for the module you changed. Before a push run the full set once, then gate the push with `agent-verify --status <check>`.
 ```
 
-4. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
+4. Optional, Claude Code only: `agent-verify hook install claude --check=unit` adds a Stop gate. The agent then cannot end a turn
+   while the code it changed has no valid PASS (use `--dry-run` first to see what is written).
+5. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
 
 ## Notes
 
