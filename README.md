@@ -1,5 +1,7 @@
 # agent-verify-runner
 
+> **Building Phanes, we do not only make commercial things - we also share what we learn.** Today we are publishing `agent-verify-runner`, because we believe it can help anyone who lets AI agents write and verify code. When you have a moment, take a look at [getphanes.com](https://getphanes.com). And if this repo is useful to you, please leave a star.
+
 **A deterministic verification runner for AI coding agents.** Run any test, lint, build or smoke command through it and get ONE JSON
 line with the verdict. The full log stays on disk, the same code is never verified twice, and a run that did not prove itself never counts as a pass.
 

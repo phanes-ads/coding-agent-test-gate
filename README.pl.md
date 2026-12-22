@@ -1,5 +1,7 @@
 # agent-verify-runner
 
+> **Tworząc Phanesa, nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, czego się uczymy.** Dziś publikujemy `agent-verify-runner`, bo wierzymy, że może pomóc każdemu, kto pozwala agentom AI pisać i weryfikować kod. Jak będziesz mieć chwilę, zajrzyj na [getphanes.com](https://getphanes.com). A jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
+
 **Deterministyczny runner weryfikacji dla agentów AI piszących kod.** Uruchom przez niego dowolny test, lint, build lub smoke i dostań
 JEDNĄ linię JSON z werdyktem. Pełny log zostaje na dysku, ten sam kod nie jest weryfikowany dwa razy, a przebieg, który nie udowodnił się sam, nigdy nie liczy się jako zaliczony.
 
