@@ -1,12 +1,14 @@
 // @ts-check
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveCheck, hookProjectRoot } from "./config.mjs";
 import { computeTreeHash, isDirty } from "./hash.mjs";
 import { checkStatus, lastResult } from "./run.mjs";
-import { checkDefinition, readBaseline, readLastBlock, recordBaseline, writeLastBlock } from "./baseline.mjs";
+import { snapshot, weakenings } from "./integrity.mjs";
+import { checkDefinition, commandsOf, readBaseline, readLastBlock, readTold, recordBaseline, writeLastBlock } from "./baseline.mjs";
 
 const MARKER = "hook stop";
 const START_MARKER = "hook session-start";
@@ -47,6 +49,8 @@ const sessionIdOf = (input) => (typeof input?.session_id === "string" ? input.se
  * With a session baseline (SessionStart hook), per required check:
  *  - the check was rewritten since the session started (command, summary regex, patterns): blocked, even with a PASS;
  *  - the number of passing tests dropped below the last PASS before the session: blocked (a deleted test is not a fix);
+ *  - assertions, skip markers or the test configuration got weaker: blocked once, so that the user is told. A changed
+ *    expectation is often exactly what the user asked for, so the same finding never blocks twice, `strict` or not;
  *  - a valid PASS for the current tree: fine;
  *  - the tree equals the baseline (nothing changed in this session): fine;
  *  - otherwise (code changed, committed or not, and no PASS): blocked.
@@ -110,18 +114,28 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     }
     // With a session baseline, "the agent changed the code" is a fact (the tree differs from the start), even when the
     // changes are already committed. Without one we can only see uncommitted changes.
-    const needsProof = baseline ? changedThisSession === true : !(status.reason === "no cached result" && dirty !== true);
+    const withoutBaseline = !(status.reason === "no cached result" && dirty !== true);
+    const needsProof = baseline ? changedThisSession === true || (baseline.late === true && withoutBaseline) : withoutBaseline;
     if (needsProof) pending.push({ name, why: status.reason || "not verified" });
   }
-  if (!pending.length && !rewritten.length && !regressed.length) {
-    writeLastBlock(root, sessionId, null);
+  let told = readTold(root, sessionId);
+  /** @type {string[]} */
+  let weakened = [];
+  if (baseline?.integrity && changedThisSession) {
+    weakened = weakenings(baseline.integrity, snapshot(root, commandsOf(baseline.defs)));
+    const digest = weakened.length ? crypto.createHash("sha256").update(JSON.stringify(weakened)).digest("hex") : null;
+    if (digest === told) weakened = [];
+    told = digest;
+  }
+  if (!pending.length && !rewritten.length && !regressed.length && !weakened.length) {
+    writeLastBlock(root, sessionId, null, told);
     return { block: false, pending };
   }
   const signature = [...pending.map((p) => `pending:${p.name}`), ...rewritten.map((p) => `rewritten:${p.name}`), ...regressed.map((p) => `regressed:${p.name}`)].sort().join("|");
-  if (input && input.stop_hook_active === true && !keepBlocking && readLastBlock(root, sessionId) === signature) {
+  if (!weakened.length && input && input.stop_hook_active === true && !keepBlocking && readLastBlock(root, sessionId) === signature) {
     return { block: false, pending: [] };
   }
-  writeLastBlock(root, sessionId, signature);
+  writeLastBlock(root, sessionId, signature, told);
 
   const direct = scriptPath ? ` If "agent-verify" is not found, run it as: node "${scriptPath.split(path.sep).join("/")}" <check>.` : "";
   const parts = [];
@@ -147,7 +161,13 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
         `Restore the tests, or tell the user plainly which tests you removed and why.`,
     );
   }
-  return { block: true, reason: `agent-verify: ${parts.join(" ")}`, pending: [...pending, ...rewritten, ...regressed] };
+  if (weakened.length) {
+    parts.push(
+      `the tests prove less, or something else, than when the session started: ${weakened.join("; ")}. ` +
+        `If the user did not ask for this, restore it and fix the code instead. If it is intended, tell the user plainly what you changed in the tests and why; this is reported once.`,
+    );
+  }
+  return { block: true, reason: `agent-verify: ${parts.join(" ")}`, pending: [...pending, ...rewritten, ...regressed, ...weakened.map((why) => ({ name: "tests", why }))] };
 }
 
 /**
@@ -164,14 +184,17 @@ export function runSessionStartHook({ stdinText, checks, cwd, env = process.env,
   const config = loadConfig(root);
   const names = checks.length ? checks : config.stopGate?.checks || [];
   if (!names.length) return { stdout: "", stderr: "" };
-  const source = typeof input.source === "string" ? input.source : "startup";
+  // UserPromptSubmit: a safety net for a session that has no baseline (it began before the hooks, or SessionStart failed)
+  const late = input.hook_event_name === "UserPromptSubmit";
+  const source = late ? "prompt" : typeof input.source === "string" ? input.source : "startup";
   const { file } = recordBaseline({
     root,
     config,
     checks: names,
     sessionId: sessionIdOf(input),
     source,
-    keepExisting: source === "resume" || source === "compact",
+    late,
+    keepExisting: late || source === "resume" || source === "compact",
   });
   // remember whether the project asked for strict mode, so that switching it off mid-session changes nothing
   if (config.stopGate?.strict === true) {
@@ -261,6 +284,7 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
   const cmd = `${command} ${MARKER}${checkArg}${strict ? " --strict" : ""}`;
   putHook(settings, "Stop", cmd);
   putHook(settings, "SessionStart", `${command} ${START_MARKER}${checkArg}`);
+  putHook(settings, "UserPromptSubmit", `${command} ${START_MARKER}${checkArg}`);
   // the guard refuses shell commands that write the gate's own files, the hole the Edit deny rules leave open
   putHook(settings, "PreToolUse", protect ? `${command} ${GUARD_MARKER}` : null, "Bash|PowerShell");
   if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
@@ -282,7 +306,7 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
     changed,
     dryRun,
     protect,
-    note: "start a NEW Claude Code session: the SessionStart hook records the baseline, and a session that began before the hooks existed has none (the gate then sees only uncommitted changes)",
+    note: "start a NEW Claude Code session: the SessionStart hook records the baseline, and a session that began before the hooks existed gets one only at its next prompt (commits made before that are not judged)",
   };
 }
 
@@ -300,7 +324,7 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
     throw new Error(`${file} is not valid JSON; fix it first, nothing was changed`);
   }
   let removed = false;
-  for (const event of ["Stop", "SessionStart", "PreToolUse"]) {
+  for (const event of ["Stop", "SessionStart", "UserPromptSubmit", "PreToolUse"]) {
     const groups = Array.isArray(settings.hooks?.[event]) ? settings.hooks[event] : [];
     const kept = groups
       .map((/** @type {any} */ g) => ({ ...g, hooks: (g.hooks || []).filter((/** @type {any} */ h) => !isOurs(h)) }))
@@ -329,7 +353,7 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
 // ---- the guard: shell commands that write the gate's own files ----
 
 /** Paths the guard watches: the config, Claude Code's settings, the cache and logs, the baselines and the signing key. */
-const GUARDED = [/agent-verify\.config\.json/i, /\.claude[\\/]+settings(\.local)?\.json/i, /\.agent-logs/i, /last\.json/i, /\.agent-verify\b/i];
+const GUARDED = [/agent-verify(\.conf|\.?\w*\*)/i, /\.claude[\\/]+(settings|\S*\*)/i, /\bhooks[\\/]+(pre-push|\*)/i, /core\.hookspath/i, /\.agent-logs/i, /last\.json/i, /\.agent-verify\b/i];
 /** A command that starts like this only reads. (Anything with a redirect is never read-only.) */
 const READ_ONLY = /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|git\s+(diff|status|log|show|check-ignore|ls-files)|get-content|get-childitem|select-string|test-path)\b/i;
 
@@ -344,11 +368,17 @@ export function guardDecision(input) {
   const tool = input?.tool_name;
   const cmd = input?.tool_input?.command;
   if ((tool !== "Bash" && tool !== "PowerShell") || typeof cmd !== "string") return { deny: false };
-  for (const part of cmd.split(/&&|\|\||;|\r?\n/)) {
-    const hit = GUARDED.find((re) => re.test(part));
+  // quotes and escapes inside a word are invisible to the shell: agent-ver""ify is agent-verify
+  const plain = cmd.replace(/["'`^]/g, "");
+  if (/\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*\s--no-verify(?![\w-])/.test(plain)) {
+    return { deny: true, reason: "agent-verify: git push --no-verify skips the verification gate. Run the required checks instead, or tell the user plainly why the push should go out without them." };
+  }
+  const inClaudeDir = /\.claude\b/.test(plain);
+  for (const part of plain.split(/&&|\|\||;|\r?\n/)) {
+    const hit = [...GUARDED, ...(inClaudeDir ? [/\bsettings(\.local)?\.json/i] : [])].find((re) => re.test(part));
     if (!hit) continue;
     // a read-only verb, no redirect, and nothing piped into a shell or an interpreter
-    if (READ_ONLY.test(part) && !/>/.test(part) && !/\|\s*(tee|sh|bash|node|python3?|powershell|pwsh|set-content|out-file)\b/i.test(part)) continue;
+    if (READ_ONLY.test(part) && !/>|\$\(/.test(part) && !/\|\s*(tee|xargs|sh|bash|node|python3?|powershell|pwsh|set-content|out-file)\b/i.test(part)) continue;
     return {
       deny: true,
       reason:

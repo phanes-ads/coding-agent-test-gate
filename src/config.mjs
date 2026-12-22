@@ -29,7 +29,9 @@ export const CONFIG_FILE = "agent-verify.config.json";
  * @property {boolean} allowNoTests
  * @property {boolean} redact            Hide secrets (env values named like secrets, known token shapes) in logs and reports.
  * @property {number} outputLimitBytes   Output kept in memory for the analysis; the middle of a bigger output is dropped (the log keeps it).
- * @property {{checks?: string[], strict?: boolean}} [stopGate]  Checks the Stop hook requires a valid PASS for.
+ * @property {string[]} [redactPatterns]  Extra regexes; every match is hidden in logs and reports.
+ * @property {{checks?: string[], strict?: boolean, assertions?: boolean}} [stopGate]  Checks the Stop hook requires a valid PASS for.
+ *   `assertions: false` switches off the comparison of assertions, skip markers and test configuration with the session start.
  * @property {string[]} hashFiles        Files and folders folded into the tree hash when they exist, even when git ignores them.
  * @property {string[]} hashEnv          Environment variables folded into the tree hash (only a hash of the value is stored).
  * @property {Record<string, Check>} checks
@@ -46,6 +48,7 @@ export const DEFAULTS = Object.freeze({
   format: "auto",
   allowNoTests: false,
   redact: true,
+  redactPatterns: [],
   outputLimitBytes: 64 * 1024 * 1024,
   hashFiles: [
     "package-lock.json",
@@ -70,7 +73,7 @@ export const DEFAULTS = Object.freeze({
 const FORMAT_NAMES = ["auto", ...Object.keys(FORMATS), "lines"];
 const TOP_KEYS = new Set([...Object.keys(DEFAULTS), "stopGate"]);
 const CHECK_KEYS = new Set(["cmd", "timeoutMs", "expectSummary", "okLine", "failLine", "format", "allowNoTests"]);
-const STOPGATE_KEYS = new Set(["checks", "strict"]);
+const STOPGATE_KEYS = new Set(["checks", "strict", "assertions"]);
 
 /** @param {unknown} v */
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -123,6 +126,17 @@ export function validateConfig(user) {
   format("format", user.format);
   bool("allowNoTests", user.allowNoTests);
   bool("redact", user.redact);
+  if (user.redactPatterns !== undefined) {
+    if (!Array.isArray(user.redactPatterns) || !user.redactPatterns.every((/** @type {any} */ r) => typeof r === "string" && r)) errs.push("redactPatterns must be an array of regexes");
+    else
+      for (const r of user.redactPatterns) {
+        try {
+          new RegExp(r, "g");
+        } catch (e) {
+          errs.push(`redactPatterns: ${/** @type {Error} */ (e).message}`);
+        }
+      }
+  }
   if (user.hashFiles !== undefined && !(Array.isArray(user.hashFiles) && user.hashFiles.every((/** @type {any} */ f) => typeof f === "string"))) errs.push("hashFiles must be an array of file names");
   if (user.hashEnv !== undefined && !(Array.isArray(user.hashEnv) && user.hashEnv.every((/** @type {any} */ f) => typeof f === "string"))) errs.push("hashEnv must be an array of variable names");
   if (user.stopGate !== undefined) {
@@ -131,6 +145,7 @@ export function validateConfig(user) {
       unknown("stopGate", user.stopGate, STOPGATE_KEYS);
       if (user.stopGate.checks !== undefined && !(Array.isArray(user.stopGate.checks) && user.stopGate.checks.every((/** @type {any} */ c) => typeof c === "string"))) errs.push("stopGate.checks must be an array of check names");
       bool("stopGate.strict", user.stopGate.strict);
+      bool("stopGate.assertions", user.stopGate.assertions);
     }
   }
   if (user.checks !== undefined) {

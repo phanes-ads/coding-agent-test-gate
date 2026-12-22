@@ -196,7 +196,7 @@ test("no earlier PASS means no count to compare with", () => {
 });
 
 test("a failed earlier run is not used as the count to beat", () => {
-  const d = project({ tests: 3 });
+  const d = project({ config: cfg({ stopGate: { assertions: false } }), tests: 3 });
   write(d, "suite.mjs", suite(3).replace('console.log("ALL TESTS OK");', 'console.log("FAIL broken");process.exit(1);'));
   const first = runCli(d, ["unit"]).json;
   assert.equal(first.ok, false);

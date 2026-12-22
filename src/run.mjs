@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { analyze } from "./analyze.mjs";
 import { computeTreeHash } from "./hash.mjs";
-import { Capture } from "./output.mjs";
+import { withLock } from "./lock.mjs";
+import { Capture, readEnvFiles } from "./output.mjs";
 import { sign, verify } from "./seal.mjs";
 
 // setTimeout stores its delay in 32 bits; a longer one fires at once, which would turn a generous limit into an instant timeout
@@ -29,55 +30,6 @@ function readLast(p) {
 /** A command such as "constructor" or "__proto__" must not read from Object.prototype. @param {any} last @param {string} cmd */
 function ownResult(last, cmd) {
   return last.results && Object.hasOwn(last.results, cmd) ? last.results[cmd] : undefined;
-}
-
-/** @param {number} ms */
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-/**
- * Runs `fn` while holding a lock file next to the cache, so that two runs that finish at the same moment do not
- * overwrite each other's entry. A lock older than 10 s is taken over (its owner died); after 5 s of waiting it
- * proceeds anyway, because a stuck lock must never block a verification.
- * @template T @param {string} lastPath @param {() => T} fn @returns {T}
- */
-function withLock(lastPath, fn) {
-  const lock = lastPath + ".lock";
-  const deadline = Date.now() + 5000;
-  /** @type {number|null} */
-  let fd = null;
-  for (;;) {
-    try {
-      fd = fs.openSync(lock, "wx");
-      break;
-    } catch (e) {
-      // Windows reports a lock file that another process is just deleting as EPERM/EBUSY/EACCES, not EEXIST
-      if (!["EEXIST", "EPERM", "EBUSY", "EACCES"].includes(/** @type {NodeJS.ErrnoException} */ (e).code ?? "")) break;
-      try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > 10_000) {
-          fs.rmSync(lock, { force: true });
-          continue;
-        }
-      } catch {
-        continue; // the lock vanished between the two calls: try again
-      }
-      if (Date.now() > deadline) break;
-      sleepSync(15);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-        fs.rmSync(lock, { force: true });
-      } catch {
-        // the lock is only a courtesy
-      }
-    }
-  }
 }
 
 /** Writes the cache atomically (a reader never sees half a file). @param {string} p @param {any} data */
@@ -130,7 +82,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
   // Windows forbids some characters in file names; a colon would even open an NTFS alternate data stream.
   const logFile = path.join(logsDir, `${ts}-${check.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")}.log`);
   const logStream = fs.createWriteStream(logFile);
-  const capture = new Capture(logStream, { limitBytes: config.outputLimitBytes, redact: config.redact });
+  const capture = new Capture(logStream, { limitBytes: config.outputLimitBytes, redact: config.redact, env: { ...readEnvFiles(root), ...process.env }, patterns: config.redactPatterns });
   const started = Date.now();
   const win = process.platform === "win32";
   const child = spawn(check.cmd, {
@@ -215,12 +167,13 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
         cached: false,
       };
       result.sig = sign(result);
-      withLock(lastPath, () => {
+      const stored = withLock(lastPath, () => {
         const fresh = readLast(lastPath);
         fresh.results = fresh.results || {};
         fresh.results[check.cmd] = result;
         writeLast(lastPath, fresh);
       });
+      if (!stored.locked) result.notStored = "another process held the lock of the cache; this result is not a stored proof, run the check again";
       resolve(result);
     }
   });
@@ -275,10 +228,12 @@ export function lastResult({ root, config, check }) {
 export function markStale({ root, config }) {
   const { logsDir, lastPath } = paths(config, root);
   fs.mkdirSync(logsDir, { recursive: true });
-  return withLock(lastPath, () => {
+  const r = withLock(lastPath, () => {
     const last = readLast(lastPath);
     last.staleSince = new Date().toISOString();
     writeLast(lastPath, last);
     return { staleSince: last.staleSince };
   });
+  if (!r.locked) throw new Error(`another process holds ${lastPath}.lock; nothing was marked stale, try again`);
+  return r.value;
 }
