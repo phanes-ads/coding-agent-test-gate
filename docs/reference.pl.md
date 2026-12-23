@@ -156,19 +156,28 @@ Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skr�
 
 ### Jako wtyczka Claude Code
 
-`/plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate` daje te same trzy hooki, strażnika, skill i polecenie `test-gate` w shellu agenta. Czym różni się od `hook install claude`:
+`/plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate` daje te same trzy hooki, strażnika, skill i polecenie `test-gate` w shellu agenta.
+Zapis w jednej linii wymaga Claude Code 2.1.275. Wcześniej: `/plugin marketplace add phanes-ads/coding-agent-test-gate`, a potem `/plugin install coding-agent-test-gate@phanes`. Czym różni się od `hook install claude`:
 
 - Hooki działają w **każdym projekcie, który otworzysz**, ale oceniany jest tylko projekt z plikiem `test-gate.config.json`. Wymagane checki i opcje pochodzą z tego pliku: `stopGate.checks` (gdy go nie ma, każdy check), `stopGate.run`, `stopGate.strict`.
 - Strażnik jest zawsze włączony i patrzy też na narzędzia edycji: wtyczka nie może przynieść reguł deny. Tam, gdzie nie ma konfiguracji, niczego nie odrzuca. Późniejsze zmiany konfiguracji robisz samodzielnie.
-- Gdzie `hook install claude` też zapisał hooki, w ustawieniach projektu albo Twoich własnych, wtyczka ustępuje, więc nic nie jest oceniane dwa razy.
-- Zespół może ją współdzielić: `claude plugin install coding-agent-test-gate@phanes --scope project` zapisuje ją w ustawieniach projektu (po `claude plugin marketplace add phanes-ads/coding-agent-test-gate`).
+- Gdzie w tej samej sesji działają hooki z `hook install claude`, wtyczka ustępuje, więc nic nie jest oceniane dwa razy. Sam wpis w pliku ustawień nie wystarczy: jeśli te hooki nie mogą tu ruszyć (brak `npm link` na tym komputerze, sesja otwarta w podfolderze), pracę wykonuje wtyczka.
+- Zespół może zaproponować ją każdemu, kto otworzy projekt. Wpisz to do `.claude/settings.json` projektu; każda osoba i tak instaluje ją raz u siebie:
+
+  ```json
+  {
+    "extraKnownMarketplaces": { "phanes": { "source": { "source": "github", "repo": "phanes-ads/coding-agent-test-gate" } } },
+    "enabledPlugins": { "coding-agent-test-gate@phanes": true }
+  }
+  ```
+- To wtyczka do Claude Code na Twoim komputerze. claude.ai i Cowork nie wczytują wtyczek, które mają folder `bin/`.
 
 ### `--protect`: reguły uprawnień dla własnych plików bramki
 
 `--protect` dodaje reguły `permissions.deny` dla konfiguracji, obu plików ustawień Claude Code i folderu logów:
 `Edit(**/test-gate.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
 Reguły deny nie widzą poleceń shella, dlatego `--protect` instaluje też **strażnika PreToolUse** dla Bash i PowerShell: polecenie, które wspomina konfigurację, ustawienia Claude, cache/logi lub folder stanu
-i nie jest wyraźnie tylko do odczytu (`cat`, `grep`, `find`, `git diff` ...), zostaje odrzucone. Każde polecenie w linii jest oceniane osobno, także w `$( )` i po `cd .agent-logs`; treść opisu commita nie jest poleceniem.
+i nie jest wyraźnie tylko do odczytu (`cat`, `grep`, `find`, `git diff` ...), zostaje odrzucone. Tak samo polecenia, które wyłączają bramkę albo zaczynają ją od nowa (`test-gate init --force`, `test-gate hook uninstall`, `claude plugin disable ...`). Każde polecenie w linii jest oceniane osobno, także w `$( )` i po `cd .agent-logs`; treść opisu commita nie jest poleceniem.
 Strażnik to **sprawdzenie tekstu**: widzi przez cudzysłowy i symbole wieloznaczne w ścieżce, odrzuca to, czego nie umie ocenić (skrypt albo heredoc, który wspomina te pliki), zatrzymuje uczciwy skrót, nie celowe obejście (ścieżka złożona w zmiennej, pośredni skrypt). Traktuj reguły deny, strażnika i punkt odniesienia jako warstwy; twardą gwarancję da dopiero piaskownica, która nie pozwala pisać tych plików.
 
 Hooki znajdują projekt z `CLAUDE_PROJECT_DIR`, a w razie braku z najbliższego folderu nadrzędnego z konfiguracją; nazwane checki działają też z podfolderu.
@@ -202,6 +211,15 @@ Decyzję podejmuje ten sam kod co w Claude Code; tłumaczone są tylko wejście 
 
 Włóż `test-gate.config.json` do folderu każdego projektu i tam uruchamiaj polecenia. Odcisk obejmuje tylko ten folder oraz bieżący commit: commit w dowolnym miejscu repozytorium sprawia, że check rusza od nowa.
 `test-gate hook install git` w takim folderze wpisuje do hooka `--cwd="packages/a"`, bo git uruchamia go na górze repozytorium. Repozytorium ma jeden hook pre-push: instalacja dla drugiego folderu jest odrzucana, chyba że dodasz `--force`.
+Otwieraj sesję agenta w folderze, który ma konfigurację, albo niżej. Sesja otwarta wyżej niczego nie ocenia; w Claude Code bramka mówi o tym na starcie sesji i wymienia te foldery.
+
+## Aktualizacje i usuwanie
+
+- **Aktualizacja wtyczki:** `claude plugin update coding-agent-test-gate@phanes`. Wtyczka nie ma własnego numeru wersji: wersją jest commit. **Aktualizacja klona:** `git pull`.
+- **Usunięcie wtyczki:** `/plugin uninstall coding-agent-test-gate`; `/plugin marketplace remove phanes` usuwa też jej źródło.
+- **Usunięcie hooków:** `test-gate hook uninstall claude` (albo `codex`, `gemini`, `cursor`, `git`), potem `npm unlink -g coding-agent-test-gate`.
+- **Co zostaje i można skasować:** `test-gate.config.json` i `.agent-logs/` w projektach, `~/.test-gate/` w katalogu domowym. Notatki o sesjach starszych niż 14 dni znikają same.
+- **`npm link` jest odrzucany** (Node należy do systemu)? Pomiń go i podaj skrypt: `node /ścieżka/coding-agent-test-gate/bin/test-gate.mjs hook install codex --command="node /ścieżka/coding-agent-test-gate/bin/test-gate.mjs"`.
 
 ## W CI: drugi sędzia
 
@@ -359,7 +377,7 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 - **Czyta testy jako tekst.** Zmienioną asercję znajdują wzorce dla JavaScriptu/TypeScriptu, Pythona, Go, Rusta i popularnych stylów assert/expect. Twoje własne funkcje sprawdzające liczą się jak asercje, gdy definiuje je plik testowy (`checkTotal(cart, 4)`) i zawierają asercję albo porównują coś ze swoim argumentem i rzucają błąd. Test zapisany w jednej linii to jedna instrukcja: dopisanie czegoś do niej jest zgłaszane jako zmieniona asercja. Funkcji o nietypowej nazwie z zewnętrznego pakietu ani danych testowych w nietypowym miejscu (wpisz je w `stopGate.watch`) bramka nie widzi. `test-gate ci` zamyka część tej luki, bo stare testy uruchamia, a nie czyta. Zmiana nazwy zmiennej w asercji jest zgłaszana celowo: w tekście wygląda tak samo jak podmiana prawdziwego wyniku na stałą. Bramka nie odróżni zmiany zamówionej od skrótu, więc raz każe agentowi powiedzieć o niej Tobie; agent może to zrobić niejasno.
 - **Check, który przepisuje śledzone pliki** (formatter, generowany raport), nigdy nie jest dowodem, dopóki te pliki nie są ignorowane albo check nie przestanie ich zmieniać.
 - **Pliki ignorowane** inne niż domyślne `.env` są niewidoczne, dopóki nie wpiszesz ich w `hashFiles`. Tak samo wszystko poza projektem: usługi, bazy, zainstalowane narzędzia, `node_modules`. Po takiej zmianie użyj `--force`.
-- **Brak punktu odniesienia** (hooki dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane.
+- **Brak punktu odniesienia** (hooki albo konfiguracja dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane. Worktree gita, do którego agent wszedł później, jest oceniany, także gdy praca w nim jest już w commicie.
 - **Bramka jest tak mocna, jak hooki agenta.** Copilot CLI, Devin i inne nie mają tu adaptera; zostaje im hook pre-push gita, który `git push --no-verify` pomija, i CI.
 - **CI ma własną dziurę:** decyduje ten, kto może edytować workflow, scalić bez checka, zmienić ustawienia albo zatwierdzić. Agent na koncie właściciela z pełnymi prawami może to wszystko.
 - **Stare testy w CI używają pakietów gałęzi.** Narzędzie testowe jest rozpoznawane po nazwie. Nowa wersja zwykłego pakietu, narzędzie o nietypowej nazwie, biblioteka, od której narzędzie zależy, plik, który wczytuje skrypt z hooka instalacji albo czyta narzędzie budujące (`rollup.config.js`), ani hook, który woła skrypty z innego folderu (`npm --prefix`), nie są zgłaszane. Porównanie czyta typowe zapisy każdego menedżera pakietów; nietypowy zapis tej samej zmiany może przejść.

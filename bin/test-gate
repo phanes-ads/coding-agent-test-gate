@@ -1,3 +1,8 @@
 #!/bin/sh
 # In the Claude Code plugin this folder is on the PATH of the agent's shell: `test-gate unit` works without npm link.
-exec node "$(dirname "$0")/test-gate.mjs" "$@"
+self=$0
+while [ -L "$self" ]; do
+  to=$(readlink "$self")
+  case $to in /*) self=$to ;; *) self=$(dirname "$self")/$to ;; esac
+done
+exec node "$(dirname "$self")/test-gate.mjs" "$@"

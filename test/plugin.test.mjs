@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { installClaudeHook } from "../src/hook.mjs";
+import { normaliseInput } from "../src/agents.mjs";
+import { guardDecision, installClaudeHook, uninstallClaudeHook } from "../src/hook.mjs";
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const json = (file) => JSON.parse(fs.readFileSync(path.join(repo, file), "utf8"));
@@ -21,7 +22,7 @@ function project(t, { config = true } = {}) {
   fs.mkdirSync(home);
   if (config) fs.writeFileSync(path.join(root, "test-gate.config.json"), JSON.stringify({ checks: { unit: { cmd: "node -e 0" } } }));
   fs.writeFileSync(path.join(root, "a.js"), "1\n");
-  return { root, home, env: { ...process.env, HOME: home, USERPROFILE: home, TEST_GATE_STATE_DIR: path.join(top, "state"), CLAUDE_PROJECT_DIR: root } };
+  return { root, home, env: { ...process.env, HOME: home, USERPROFILE: home, TEST_GATE_STATE_DIR: path.join(top, "state"), CLAUDE_PROJECT_DIR: root, CLAUDE_CONFIG_DIR: "" } };
 }
 
 /** Starts the plugin's hooks for an event exactly as hooks.json says: no shell, one argument per item. */
@@ -109,17 +110,126 @@ test("plugin: deleting the config does not switch the gate off", (t) => {
   assert.equal(JSON.parse(fire(p, "Stop")).decision, "block");
 });
 
+/** What Claude Code does with an installed hook: it runs the command of the settings file, without --plugin. */
+const installed = (p, sub, input = {}) => {
+  const r = spawnSync(process.execPath, [path.join(repo, "bin/test-gate.mjs"), "hook", sub, "--check=unit"], { cwd: p.root, env: p.env, encoding: "utf8", input: JSON.stringify({ session_id: "s", cwd: p.root, ...input }) });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+};
+
 for (const scope of ["project", "local", "user"]) {
-  test(`plugin: steps back where the hooks are installed as well (${scope})`, (t) => {
+  test(`plugin: steps back where the installed hooks run as well (${scope})`, (t) => {
     const p = project(t);
     installClaudeHook({ scope, root: p.root, home: p.home, checks: ["unit"] });
     fire(p, "SessionStart", { source: "startup" });
+    installed(p, "session-start", { hook_event_name: "SessionStart", source: "startup" });
     change(p);
+    assert.equal(JSON.parse(installed(p, "stop")).decision, "block");
     assert.equal(fire(p, "Stop"), "");
     // --protect was not asked for there
     assert.equal(fire(p, "PreToolUse", { tool_name: "Edit", tool_input: { file_path: path.join(p.root, "test-gate.config.json") } }), "");
   });
+
+  test(`plugin: hooks that are written down but never ran do not switch it off (${scope})`, (t) => {
+    const p = project(t);
+    installClaudeHook({ scope, root: p.root, home: p.home, checks: ["unit"] });
+    fire(p, "SessionStart", { source: "startup" });
+    change(p);
+    assert.equal(JSON.parse(fire(p, "Stop")).decision, "block");
+  });
 }
+
+test("plugin: judges again when the installed hooks were removed during the session", (t) => {
+  const p = project(t);
+  installClaudeHook({ root: p.root, home: p.home, checks: ["unit"] });
+  fire(p, "SessionStart", { source: "startup" });
+  installed(p, "session-start", { hook_event_name: "SessionStart", source: "startup" });
+  uninstallClaudeHook({ root: p.root, home: p.home });
+  change(p);
+  assert.equal(JSON.parse(fire(p, "Stop")).decision, "block");
+});
+
+test("user settings: CLAUDE_CONFIG_DIR is where Claude Code reads them, so they are written there", (t) => {
+  const p = project(t);
+  const dir = path.join(p.home, "elsewhere");
+  const env = { ...p.env, CLAUDE_CONFIG_DIR: dir };
+  const r = spawnSync(process.execPath, [path.join(repo, "bin/test-gate.mjs"), "hook", "install", "claude", "--scope=user"], { cwd: p.root, env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(path.join(dir, "settings.json")));
+  assert.ok(!fs.existsSync(path.join(p.home, ".claude")));
+});
+
+// ---- the guard in ordinary work ----
+const guard = (command, more = {}) => guardDecision({ tool_name: "Bash", tool_input: { command }, ...more }).deny;
+for (const cmd of [
+  "npx eslint src/hooks/*.ts", 'npx prettier --write "src/hooks/**/*.ts"', "npx vitest run src/hooks/*.test.tsx", "node dist/hooks/*.js", "npx prettier --write .claude/skills/**/*.md",
+  "gh pr create --title x --body 'Adds test-gate.config.json and .agent-logs/'", "test -f test-gate.config.json && echo yes", "[ -f test-gate.config.json ] && echo yes", "echo see test-gate.config.json",
+  "node scripts/build.js --out last.json", "npx vitest run test/test-gate.config.test.ts", "node x.mjs .claude/settings-notes.md", "test-gate init --check=unit", "test-gate hook install git --check=unit",
+  "git commit -m 'docs: test-gate hook uninstall claude'", "test-gate hook install claude --dry-run", "claude plugin list",
+]) test(`guard allows: ${cmd}`, () => assert.equal(guard(cmd), false));
+for (const cmd of [
+  "rm -rf .git/hooks", "rm .git/hooks/*", "cd .git/hooks && rm pre-push", "cd .git && rm hooks/*", "cp x hooks/pre-push", "echo a | tee test-gate.config.json", "echo test-gate.config.json | xargs rm", "gh pr view 1 > test-gate.config.json",
+  "sed -i s/a/b/ test-gate.c?nfig.json", "rm .claude/*.json", "mv x last.json",
+  "test-gate init --force", "test-gate init --check=lint --force", 'node "/x/bin/test-gate.mjs" init --force', "npx test-gate hook uninstall claude", "test-gate hook uninstall git", "test-gate hook install claude",
+  "echo '{}' | test-gate hook session-start", "claude plugin disable coding-agent-test-gate", "claude plugins uninstall coding-agent-test-gate@phanes",
+]) test(`guard denies: ${cmd}`, () => assert.equal(guard(cmd), true));
+test("guard: a shell that already stands in the logs folder", () => {
+  assert.equal(guard("node -e 1 x.json", { cwd: "/p/.agent-logs" }), true);
+  assert.equal(guard("ls", { cwd: "/p/.agent-logs" }), false);
+});
+
+test("guard: an edit is judged by the file it changes, not by words in its path", (t) => {
+  const p = project(t);
+  const edit = (name) => guardDecision(normaliseInput("claude", { tool_name: "Edit", cwd: p.root, tool_input: { file_path: path.join(p.root, name) } })).deny;
+  for (const name of ["src/hooks/pre-push.ts", "test/test-gate.config.test.ts", "examples/.claude/settings.json", ".claude/settings-notes.md", "docs/test-gate.config.md", ".claude/skills/a.md", "src/hooks/pre-push"]) assert.equal(edit(name), false, name);
+  for (const name of ["test-gate.config.json", "pkg/test-gate.config.json", ".claude/settings.json", ".claude/settings.local.json", ".agent-logs/last.json", ".git/hooks/pre-push"]) assert.equal(edit(name), true, name);
+});
+
+// ---- where the work was done ----
+const git = (d, ...a) => {
+  const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: d, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+};
+const repository = (p) => (git(p.root, "init", "-q"), git(p.root, "add", "-A"), git(p.root, "commit", "-q", "--date=2020-01-01T00:00:00Z", "-m", "start"));
+
+test("work committed in a worktree that the session entered later is not waved through", (t) => {
+  const p = project(t);
+  process.env.GIT_COMMITTER_DATE = "2020-01-01T00:00:00Z";
+  try {
+    repository(p);
+  } finally {
+    delete process.env.GIT_COMMITTER_DATE;
+  }
+  fire(p, "SessionStart", { source: "startup" });
+  const wt = path.join(p.root, "..", "wt");
+  git(p.root, "worktree", "add", "-q", wt);
+  assert.equal(fire(p, "Stop", { cwd: wt }), "", "nothing was changed there");
+  fs.writeFileSync(path.join(wt, "a.js"), "2\n");
+  git(wt, "commit", "-qam", "work");
+  assert.equal(JSON.parse(fire(p, "Stop", { cwd: wt })).decision, "block");
+});
+
+test("the project of the session is judged also when the agent stands in another folder", (t) => {
+  const p = project(t);
+  const other = path.join(p.root, "..", "other");
+  fs.mkdirSync(other);
+  fire(p, "SessionStart", { source: "startup" });
+  assert.equal(fire(p, "Stop", { cwd: other }), "");
+  change(p);
+  assert.equal(JSON.parse(fire(p, "Stop", { cwd: other })).decision, "block");
+});
+
+test("a session opened above the projects says that nothing is judged", (t) => {
+  const p = project(t, { config: false });
+  git(p.root, "init", "-q");
+  assert.equal(fire(p, "SessionStart", { source: "startup" }), "");
+  fs.mkdirSync(path.join(p.root, "packages", "a"), { recursive: true });
+  fs.writeFileSync(path.join(p.root, "packages", "a", "test-gate.config.json"), "{}");
+  const out = JSON.parse(fire(p, "SessionStart", { source: "startup" }));
+  assert.deepEqual(Object.keys(out), ["systemMessage"], "for the user, not for the model");
+  assert.match(out.systemMessage, /packages\/a/);
+  assert.equal(fire(p, "UserPromptSubmit"), "", "said once");
+});
 
 test("plugin: `test-gate` works as a bare command in the agent's shell", () => {
   // on Windows the bash that comes with git, which Claude Code uses too; the first one on the PATH can be the one of WSL

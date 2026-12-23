@@ -156,19 +156,28 @@ The gate cannot know whether the user asked for a rewrite or a deletion; it make
 
 ### As a Claude Code plugin
 
-`/plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate` brings the same three hooks, the guard, the skill, and `test-gate` as a command in the agent's shell. What is different from `hook install claude`:
+`/plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate` brings the same three hooks, the guard, the skill, and `test-gate` as a command in the agent's shell.
+The one-line form needs Claude Code 2.1.275. Before that: `/plugin marketplace add phanes-ads/coding-agent-test-gate`, then `/plugin install coding-agent-test-gate@phanes`. What is different from `hook install claude`:
 
 - The hooks run in **every project you open**, but only a project with a `test-gate.config.json` is judged. The required checks and the options come from that file: `stopGate.checks` (every check when it is missing), `stopGate.run`, `stopGate.strict`.
 - The guard is always on, and it also looks at the edit tools: a plugin cannot bring deny rules. Where there is no config it refuses nothing. To change the config later, edit it yourself.
-- Where `hook install claude` has put the hooks in the project's or your own settings as well, the plugin steps back, so nothing is judged twice.
-- A team can share it: `claude plugin install coding-agent-test-gate@phanes --scope project` writes it into the project's settings (after `claude plugin marketplace add phanes-ads/coding-agent-test-gate`).
+- Where the hooks of `hook install claude` run in the same session, the plugin steps back, so nothing is judged twice. Being written in a settings file is not enough: if they cannot run here (no `npm link` on this machine, a session opened in a subfolder), the plugin does the work.
+- A team can propose it to everyone who opens the project. Put this into the project's `.claude/settings.json`; each person still installs it once:
+
+  ```json
+  {
+    "extraKnownMarketplaces": { "phanes": { "source": { "source": "github", "repo": "phanes-ads/coding-agent-test-gate" } } },
+    "enabledPlugins": { "coding-agent-test-gate@phanes": true }
+  }
+  ```
+- It is a plugin for Claude Code on your machine. claude.ai and Cowork do not load plugins that have a `bin/` folder.
 
 ### `--protect`: permission rules for the gate's own files
 
 `--protect` adds `permissions.deny` rules for the config, both Claude Code settings files and the logs folder:
 `Edit(**/test-gate.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
 The deny rules do not see shell commands, so `--protect` also installs a **PreToolUse guard** on Bash and PowerShell: a command that mentions the config, Claude's settings, the cache/logs or the state folder
-and is not plainly read-only (`cat`, `grep`, `find`, `git diff` ...) is refused. Each command of a line is judged by itself, also inside `$( )` and after `cd .agent-logs`; the text of a commit message is not a command.
+and is not plainly read-only (`cat`, `grep`, `find`, `git diff` ...) is refused. So are the commands that switch the gate off or start it over (`test-gate init --force`, `test-gate hook uninstall`, `claude plugin disable ...`). Each command of a line is judged by itself, also inside `$( )` and after `cd .agent-logs`; the text of a commit message is not a command.
 The guard is a **string check**: it sees through quotes and wildcards inside a path, refuses what it cannot judge (a script or a heredoc that mentions these files), and it stops the honest shortcut, not a deliberate evasion (a path built in a variable, an indirect script). Treat deny rules, guard and baseline as layers; for a hard guarantee, run the agent in a sandbox that cannot write those files.
 
 The hooks find the project from `CLAUDE_PROJECT_DIR`, else the nearest parent folder with a config; named checks also run from a subfolder.
@@ -202,6 +211,15 @@ The decision is the same code as for Claude Code; only the input and the answer 
 
 Put a `test-gate.config.json` in each project folder and run the commands there. The fingerprint covers that folder only, plus the current commit: a commit anywhere in the repository makes the check run again.
 `test-gate hook install git` in such a folder writes `--cwd="packages/a"` into the hook, because git starts it at the top of the repository. A repository has one pre-push hook: installing it for a second folder is refused unless you add `--force`.
+Open the agent's session in the folder that has the config, or below it. A session opened above it judges nothing; in Claude Code the gate says so when the session starts and names the folders.
+
+## Updates and removal
+
+- **Update the plugin:** `claude plugin update coding-agent-test-gate@phanes`. It has no version number of its own: the commit is the version. **Update a clone:** `git pull`.
+- **Remove the plugin:** `/plugin uninstall coding-agent-test-gate`; `/plugin marketplace remove phanes` takes the source away too.
+- **Remove the hooks:** `test-gate hook uninstall claude` (or `codex`, `gemini`, `cursor`, `git`), then `npm unlink -g coding-agent-test-gate`.
+- **What stays, and may be deleted:** `test-gate.config.json` and `.agent-logs/` in your projects, `~/.test-gate/` in your home folder. Notes about sessions older than 14 days are deleted by themselves.
+- **`npm link` is refused** (a Node that belongs to the system)? Skip it and name the script: `node /path/to/coding-agent-test-gate/bin/test-gate.mjs hook install codex --command="node /path/to/coding-agent-test-gate/bin/test-gate.mjs"`.
 
 ## In CI: a second judge
 
@@ -359,7 +377,7 @@ The live series are the runs described in the README; the earlier ones were smal
 - **It reads tests as text.** A changed assertion is found by patterns for JavaScript/TypeScript, Python, Go, Rust and common assert/expect styles. Your own helpers count as assertions when a test file defines them (`checkTotal(cart, 4)`) and they contain an assertion, or compare something with their argument and throw. A test written on one line is one statement: adding a line to it is reported as a changed assertion. A helper imported from a package under an unusual name, and test data in an unusual place (list it in `stopGate.watch`), are not seen by the gate. `test-gate ci` closes part of that gap, because it runs the old tests instead of reading them. Renaming a variable inside an assertion is reported on purpose: in the text it looks the same as replacing the real result with a constant. The gate cannot tell a wanted change from a shortcut, so it asks the agent to tell you, once; the agent can phrase that badly.
 - **A check that rewrites tracked files** (a formatter, a generated report) never counts as proof until those files are ignored or the check stops changing them.
 - **Ignored files** other than the default `.env` files are invisible until you list them in `hashFiles`. So is everything outside the project: services, databases, installed tools, `node_modules`. Use `--force` after such a change.
-- **No baseline** (hooks added mid-session): the next prompt records one. Commits made before that prompt are not judged.
+- **No baseline** (hooks or config added mid-session): the next prompt records one. Commits made before that prompt are not judged. A git worktree entered later is judged, also when the work in it was committed.
 - **The gate is only as strong as the agent's hooks.** Copilot CLI, Devin and others have no adapter here; they get the git pre-push hook, which `git push --no-verify` skips, and CI.
 - **CI has a hole of its own:** whoever may edit the workflow, merge without the check, change the settings or approve decides. An agent under an owner's account with full rights can do all of that.
 - **Old tests in CI use the branch's packages.** A test tool is recognised by its name. A new version of an ordinary package, a tool with an unusual name, a library the tool depends on, a file that the script of an install hook loads or a build tool reads (`rollup.config.js`), or a hook that calls the scripts of another folder (`npm --prefix`) is not reported. The comparison reads the usual spellings of each package manager; an unusual spelling of the same change can pass.

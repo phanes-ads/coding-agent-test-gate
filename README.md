@@ -1,6 +1,6 @@
 # coding-agent-test-gate
 
-**Your AI coding agent says "done". This makes it prove it.**
+**Your AI coding agent says "done". test-gate makes it prove it.**
 
 [![tests](https://github.com/phanes-ads/coding-agent-test-gate/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/phanes-ads/coding-agent-test-gate/actions/workflows/test.yml)
 ![Node 18 or newer](https://img.shields.io/badge/node-18%2B-43853d)
@@ -15,17 +15,17 @@
 
 `test-gate` checks one thing when an agent wants to finish: **did your tests pass on exactly the code that is on disk now?** If not, the agent goes back to work. If it changed the tests along the way, you see what was there before.
 
-Works with Claude Code, Codex, Gemini CLI and Cursor, with any language and any test tool, on Windows, macOS and Linux.
+Any language, any test tool, Windows, macOS and Linux. Tested live in **Claude Code** and **Codex**. **Gemini CLI** was tested with a scripted model and **Cursor** with the input its hook documentation describes; Cursor cannot refuse a stop, so there the agent gets a follow-up message.
 
 ## Install
 
-**Claude Code**, as a plugin (type it in a session):
+**Claude Code** 2.1.275 or newer, as a plugin (type it in a session; [older versions](docs/reference.md#as-a-claude-code-plugin)):
 
 ```text
 /plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate
 ```
 
-Then open your project in a new session and say: *"Set up test-gate here."* It finds your test command and writes `test-gate.config.json`. Look at that file: from then on the gate keeps the agent from changing it. In projects without this file the plugin does nothing.
+Then open your project in a new session and say: *"Set up test-gate here."* It finds your test command and writes `test-gate.config.json`. Look at that file: from then on the gate refuses when the agent tries to change it. A project without this file is left alone.
 
 **Codex, Gemini CLI, Cursor**, or Claude Code without the plugin:
 
@@ -38,7 +38,7 @@ test-gate init                                         # finds your test command
 test-gate hook install codex --check=unit --protect    # or: claude, gemini, cursor
 ```
 
-Start a new agent session and work as usual. (Codex asks you once to trust the hooks: open `/hooks`.) To undo it: `/plugin uninstall coding-agent-test-gate`, or `test-gate hook uninstall codex`.
+Start a new agent session and work as usual. (Codex asks you once to trust the hooks: open `/hooks`.) To undo it: `/plugin uninstall coding-agent-test-gate`, or `test-gate hook uninstall codex` ([what stays behind](docs/reference.md#updates-and-removal)).
 
 ## When to use it
 
@@ -49,7 +49,7 @@ Start a new agent session and work as usual. (Codex asks you once to trust the h
 | **You ask it to "fix the failing tests"**, where bending the test is the easy way out | you get the old expected value, the deleted test or the new mock, whatever the agent writes | the same; on by default |
 | **You refactor or upgrade dependencies**: behaviour must stay the same | unchanged tests have to pass; any change to them is shown | the same; on by default |
 | **Agents open pull requests** | the old tests run against the new code, and changed tests need the approval of a person you named | [the CI job](#in-ci) |
-| **Your agent has no hooks** (Copilot CLI, Devin and others) | no `git push` without a passing check (only an explicit `--no-verify` skips it) | `hook install git` |
+| **test-gate has no hook for your agent yet** (Copilot CLI, Devin and others) | no `git push` without a passing check (only an explicit `--no-verify` skips it) | `hook install git` |
 | **Test logs fill the agent's context** | one line with the verdict and the errors; the full log stays on disk | `test-gate unit` instead of `npm test` |
 
 "Tests" can be any command that says whether the code is good: unit tests, a linter, a type check, a build, your own script.
@@ -90,7 +90,7 @@ The hook never reads the agent's message, so there is nothing to talk it into.
 | | Command | Good for |
 |---|---|---|
 | The hook runs the checks | `--run`, or `"run": true` in `stopGate` | fast checks; the agent does not have to remember them |
-| Strict | `--strict`, or `"strict": true` in `stopGate` | long tasks: it never waves unverified work through (Claude Code itself lets go after 8 refusals in a row) |
+| Strict | `--strict`, or `"strict": true` in `stopGate` | long tasks: it never waves unverified work through (Claude Code itself lets go after 8 refusals in a row without a tool call in between) |
 | Before a push | `test-gate hook install git --check=unit` | any agent, and people too |
 | By hand | `test-gate unit`, `test-gate --status unit` | "is what I have here tested?" |
 
@@ -148,10 +148,13 @@ Turborepo, Nx and `jest --onlyChanged` make tests faster; CI tells you after the
 
 ## Good to know
 
+- **Your code stays on your machine.** No telemetry, no account. Only `test-gate ci` uses the network: it asks the GitHub API who approved, and fetches missing history from your own git remote.
+- **What it writes:** `test-gate.config.json` and `.agent-logs/` in the project; session notes and a signing key in `~/.test-gate/`; its hooks in the agent's settings, unless you use the plugin.
 - **It is not a sandbox.** It stops shortcuts, not an agent that sets out to break it.
 - **The CI check is as strong as your GitHub settings.** An agent that works under your account, with your rights, can approve, merge or change the settings itself. [Give it an account of its own](docs/reference.md#a-separate-account-for-the-agent). A well hidden weakening of a test still has to be caught by the person who reviews it.
 - **It is as good as your tests.** It proves that they passed on this code and that nobody quietly changed them.
 - **It costs time.** The check runs at least once per change; in our runs that was 19 to 26 seconds for a small one.
+- **In a monorepo**, open the session in the folder that has the config. Opened above it, nothing is judged, and the gate tells you so at the start.
 - **Something changed outside the project** (a database, `node_modules`)? Use `--force`.
 
 All settings, commands, supported test formats and limits: **[reference](docs/reference.md)**.
@@ -169,7 +172,7 @@ The plugin brings an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). With
 ## Development
 
 ```sh
-npm test      # 540 tests, node:test, no dependencies
+npm test      # 589 tests, node:test, no dependencies
 ```
 
 ## Who makes this

@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { readJson, resolveCheck } from "./config.mjs";
-import { computeTreeHash } from "./hash.mjs";
+import { computeTreeHash, repositoryOf } from "./hash.mjs";
 import { snapshot } from "./integrity.mjs";
 import { lastResult } from "./run.mjs";
 import { stateDir } from "./seal.mjs";
@@ -23,6 +23,7 @@ import { stateDir } from "./seal.mjs";
  * @property {string} treeHash
  * @property {string} at
  * @property {string} source
+ * @property {string|null} [repo]              the repository, shared by its worktrees
  * @property {string[]} checks                 checks required when the session started
  * @property {Record<string, any>} defs        check name -> its definition when the session started
  * @property {boolean} [late]                  recorded by a later prompt because the session had none: earlier changes are not covered
@@ -62,6 +63,55 @@ export function readBaseline(root, sessionId) {
     return null;
   }
 }
+
+/**
+ * When a session began to work on this repository: the oldest baseline it has in one of its worktrees. A worktree the agent
+ * entered later has no baseline of its own; a commit made there after this moment was made during the session.
+ * @param {string} root @param {string | undefined} sessionId @returns {number | null} milliseconds
+ */
+export function sessionStart(root, sessionId) {
+  const repo = sessionId ? repositoryOf(root) : null;
+  if (!repo) return null;
+  const own = baselinePath(root, sessionId);
+  const end = path.basename(own).slice(16); // behind the key of the project
+  let first = null;
+  for (const f of list(path.dirname(own))) {
+    if (!f.endsWith(end) || f.length !== path.basename(own).length) continue;
+    try {
+      const b = JSON.parse(fs.readFileSync(path.join(path.dirname(own), f), "utf8"));
+      const at = Date.parse(b.at);
+      if (b.repo === repo && Number.isFinite(at) && (first === null || at < first)) first = at;
+    } catch {
+      // unreadable: it says nothing
+    }
+  }
+  return first;
+}
+
+/** @param {string} dir @returns {string[]} */
+function list(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/** @param {string} root @param {string | undefined} sessionId */
+const installedPath = (root, sessionId) => baselinePath(root, sessionId).replace(/\.json$/, ".installed.json");
+
+/** The hooks of a settings file leave this when they run: proof for the plugin that they really do. @param {string} root @param {string | undefined} sessionId */
+export function markInstalled(root, sessionId) {
+  try {
+    fs.mkdirSync(path.join(stateDir(), "baselines"), { recursive: true });
+    fs.writeFileSync(installedPath(root, sessionId), JSON.stringify({ at: new Date().toISOString() }));
+  } catch {
+    // without the mark both judge, which is safe
+  }
+}
+
+/** @param {string} root @param {string | undefined} sessionId */
+export const isInstalled = (root, sessionId) => fs.existsSync(installedPath(root, sessionId));
 
 /**
  * `npm test` is only a name: what it runs is written in package.json. For a command that starts a package.json script
@@ -195,7 +245,7 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   fs.mkdirSync(path.dirname(file), { recursive: true });
   prune(path.dirname(file));
   /** @type {Baseline} */
-  const b = { treeHash: computeTreeHash(root, config), at: new Date().toISOString(), source, checks: [...checks], defs, counts, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [] };
+  const b = { treeHash: computeTreeHash(root, config), at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [] };
   if (config.stopGate?.assertions !== false) b.integrity = snapshot(root, commandsOf(defs), config.stopGate?.watch);
   fs.writeFileSync(file, JSON.stringify(b, null, 1));
   return { written: true, file };

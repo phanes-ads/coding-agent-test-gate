@@ -8,7 +8,7 @@ import { initConfig } from "./init.mjs";
 import { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
 import { fitReport } from "./report.mjs";
 import { explain, runCi } from "./ci.mjs";
-import { runStopHook, runSessionStartHook, runGuardHook, pluginStepsBack, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
+import { runStopHook, runSessionStartHook, runGuardHook, pluginStepsBack, asPlugin, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
 const HELP = `test-gate - no "done" from an AI coding agent without passing tests
 
@@ -156,31 +156,33 @@ export async function main(argv, io = {}) {
 
     if (sub === "hook") {
       if (target === "stop") {
-        const stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        let stdinText = io.stdinText ?? (await readStdin(process.stdin));
         if (args.plugin && pluginStepsBack({ stdinText, cwd: root, home: io.home })) return 0;
+        if (args.plugin) stdinText = asPlugin(stdinText);
         const r = await runStopHook({ stdinText, checks: args.checks, run: args.run, strict: args.strict, cwd: root, agent: args.agent, loadConfig });
         if (r.stdout) stdout.write(r.stdout);
         if (r.stderr) stderr.write(r.stderr);
         return 0;
       }
       if (target === "session-start") {
-        const stdinText = io.stdinText ?? (await readStdin(process.stdin));
-        if (args.plugin && pluginStepsBack({ stdinText, cwd: root, home: io.home })) return 0;
+        let stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        if (args.plugin) stdinText = asPlugin(stdinText);
         let r;
         try {
-          r = runSessionStartHook({ stdinText, checks: args.checks, cwd: root, agent: args.agent, loadConfig });
+          r = runSessionStartHook({ stdinText, checks: args.checks, cwd: root, agent: args.agent, plugin: args.plugin, loadConfig });
         } catch (e) {
           // exit 2 would refuse the user's prompt, also the one that asks to repair the config
           stderr.write(`test-gate: ${/** @type {Error} */ (e).message}\n`);
           return 1;
         }
+        if (r.stdout) stdout.write(r.stdout);
         if (r.stderr) stderr.write(r.stderr);
         return 0;
       }
       if (target === "guard") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
         if (args.plugin && pluginStepsBack({ stdinText, cwd: root, home: io.home, needsConfig: true })) return 0;
-        const r = runGuardHook({ stdinText, agent: args.agent });
+        const r = runGuardHook({ stdinText, agent: args.agent, home: io.home });
         if (r.stdout) stdout.write(r.stdout);
         if (r.stderr) stderr.write(r.stderr);
         return 0;

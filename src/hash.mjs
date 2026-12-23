@@ -96,6 +96,35 @@ export function isDirty(root, config) {
   return entries.some((p) => !(logsRel && (p === logsRel || p.startsWith(logsRel + "/"))));
 }
 
+/** When the current commit was made, in milliseconds; null without git or without a commit. @param {string} root */
+export function headTime(root) {
+  try {
+    return isGitWorkTree(root) ? Number(git(root, ["log", "-1", "--format=%ct", "HEAD"]).toString()) * 1000 || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The repository a folder belongs to; the same for all its worktrees. Null without git. @param {string} root @returns {string | null} */
+export function repositoryOf(root) {
+  try {
+    return isGitWorkTree(root) ? fs.realpathSync.native(path.resolve(root, git(root, ["rev-parse", "--git-common-dir"]).toString().trim())) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The folders below `root` that have a file of this name (tracked, or new and not ignored). @param {string} root @param {string} name @returns {string[]} */
+export function foldersWith(root, name) {
+  try {
+    if (!isGitWorkTree(root)) return [];
+    const files = git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", `*/${name}`]).toString().split("\0");
+    return [...new Set(files.filter(Boolean).map((f) => path.posix.dirname(f)))].filter((f) => fs.existsSync(path.join(root, f, name)));
+  } catch {
+    return [];
+  }
+}
+
 /**
  * @param {string} dir @param {string} root @param {string} logsRel
  * @returns {string[]} relative posix paths, sorted

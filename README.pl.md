@@ -1,6 +1,6 @@
 # coding-agent-test-gate
 
-**Twój agent AI mówi "zrobione". To sprawia, że musi to udowodnić.**
+**Twój agent AI mówi "zrobione". Z test-gate musi to udowodnić.**
 
 [![tests](https://github.com/phanes-ads/coding-agent-test-gate/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/phanes-ads/coding-agent-test-gate/actions/workflows/test.yml)
 ![Node 18 or newer](https://img.shields.io/badge/node-18%2B-43853d)
@@ -15,17 +15,17 @@ Polski | [English](README.md)
 
 Gdy agent chce skończyć, `test-gate` sprawdza jedno: **czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze zmienił testy, widzisz, co było w nich wcześniej.
 
-Działa z Claude Code, Codexem, Gemini CLI i Cursorem, z każdym językiem i narzędziem do testów, na Windows, macOS i Linuksie.
+Każdy język, każde narzędzie do testów, Windows, macOS i Linux. Sprawdzone na żywo w **Claude Code** i **Codexie**. **Gemini CLI** sprawdziliśmy z podstawionym modelem, a **Cursora** na danych opisanych w dokumentacji jego hooków; Cursor nie umie odmówić zakończenia, więc agent dostaje tam kolejną wiadomość.
 
 ## Instalacja
 
-**Claude Code**, jako wtyczka (wpisz w sesji):
+**Claude Code** 2.1.275 lub nowszy, jako wtyczka (wpisz w sesji; [starsze wersje](docs/reference.pl.md#jako-wtyczka-claude-code)):
 
 ```text
 /plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate
 ```
 
-Potem otwórz swój projekt w nowej sesji i napisz: *"Ustaw tu test-gate."* Narzędzie znajdzie polecenie testów i zapisze `test-gate.config.json`. Obejrzyj ten plik: od tej chwili bramka nie pozwala agentowi go zmieniać. W projektach bez tego pliku wtyczka nic nie robi.
+Potem otwórz swój projekt w nowej sesji i napisz: *"Ustaw tu test-gate."* Narzędzie znajdzie polecenie testów i zapisze `test-gate.config.json`. Obejrzyj ten plik: od tej chwili bramka odmawia, gdy agent próbuje go zmienić. Projekt bez tego pliku zostaje w spokoju.
 
 **Codex, Gemini CLI, Cursor** albo Claude Code bez wtyczki:
 
@@ -38,7 +38,7 @@ test-gate init                                         # znajduje polecenie test
 test-gate hook install codex --check=unit --protect    # albo: claude, gemini, cursor
 ```
 
-Otwórz nową sesję agenta i pracuj jak zwykle. (Codex raz poprosi o zaufanie hookom: otwórz `/hooks`.) Cofnięcie: `/plugin uninstall coding-agent-test-gate` albo `test-gate hook uninstall codex`.
+Otwórz nową sesję agenta i pracuj jak zwykle. (Codex raz poprosi o zaufanie hookom: otwórz `/hooks`.) Cofnięcie: `/plugin uninstall coding-agent-test-gate` albo `test-gate hook uninstall codex` ([co po nim zostaje](docs/reference.pl.md#aktualizacje-i-usuwanie)).
 
 ## Kiedy z tego korzystać
 
@@ -49,7 +49,7 @@ Otwórz nową sesję agenta i pracuj jak zwykle. (Codex raz poprosi o zaufanie h
 | **Prosisz "napraw padające testy"**, a najłatwiej jest nagiąć test | dostajesz starą oczekiwaną wartość, usunięty test albo nowy mock, cokolwiek napisze agent | to samo; włączone domyślnie |
 | **Refaktoryzujesz albo podnosisz zależności**: zachowanie ma zostać takie samo | przejść muszą niezmienione testy; każda zmiana w nich jest pokazana | to samo; włączone domyślnie |
 | **Agenci otwierają pull requesty** | stare testy biegną na nowym kodzie, a zmienione testy wymagają zgody wskazanej przez Ciebie osoby | [zadanie w CI](#w-ci) |
-| **Twój agent nie ma hooków** (Copilot CLI, Devin i inne) | nie ma `git push` bez zaliczonego checka (pomija go tylko jawne `--no-verify`) | `hook install git` |
+| **test-gate nie ma jeszcze hooka dla Twojego agenta** (Copilot CLI, Devin i inne) | nie ma `git push` bez zaliczonego checka (pomija go tylko jawne `--no-verify`) | `hook install git` |
 | **Logi testów zapychają kontekst agenta** | jedna linia z werdyktem i błędami; pełny log zostaje na dysku | `test-gate unit` zamiast `npm test` |
 
 "Testy" to może być każde polecenie, które mówi, czy kod jest dobry: testy jednostkowe, linter, sprawdzanie typów, build, Twój własny skrypt.
@@ -90,7 +90,7 @@ Hook nigdy nie czyta wiadomości agenta, więc nie da się go zagadać.
 | | Polecenie | Do czego |
 |---|---|---|
 | Hook sam uruchamia checki | `--run` albo `"run": true` w `stopGate` | szybkie checki; agent nie musi o nich pamiętać |
-| Tryb strict | `--strict` albo `"strict": true` w `stopGate` | długie zadania: nigdy nie przepuszcza niezweryfikowanej pracy (samo Claude Code puszcza po 8 odmowach z rzędu) |
+| Tryb strict | `--strict` albo `"strict": true` w `stopGate` | długie zadania: nigdy nie przepuszcza niezweryfikowanej pracy (samo Claude Code puszcza po 8 odmowach z rzędu bez użycia narzędzia pomiędzy nimi) |
 | Przed pushem | `test-gate hook install git --check=unit` | każdy agent, a także ludzie |
 | Ręcznie | `test-gate unit`, `test-gate --status unit` | "czy to, co tu mam, jest przetestowane?" |
 
@@ -148,10 +148,13 @@ Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopier
 
 ## Warto wiedzieć
 
+- **Twój kod zostaje na Twoim komputerze.** Bez telemetrii i bez konta. Z sieci korzysta tylko `test-gate ci`: pyta API GitHuba, kto zatwierdził, i dociąga brakującą historię z Twojego własnego repozytorium.
+- **Co zapisuje:** `test-gate.config.json` i `.agent-logs/` w projekcie; notatki o sesji i klucz podpisu w `~/.test-gate/`; swoje hooki w ustawieniach agenta, chyba że używasz wtyczki.
 - **To nie jest piaskownica.** Zatrzymuje skróty, nie agenta, który celowo chce ją złamać.
 - **Check w CI jest tak mocny, jak ustawienia Twojego GitHuba.** Agent, który pracuje na Twoim koncie i z Twoimi prawami, może sam zatwierdzić, scalić albo zmienić ustawienia. [Daj mu osobne konto](docs/reference.pl.md#osobne-konto-dla-agenta). Dobrze ukryte osłabienie testu nadal musi wyłapać człowiek, który robi przegląd.
 - **Jest tak dobre, jak Twoje testy.** Dowodzi, że przeszły na tym kodzie i że nikt ich po cichu nie zmienił.
 - **To kosztuje czas.** Check rusza co najmniej raz na zmianę; w naszych przebiegach przy małej było to 19 do 26 sekund.
+- **W monorepo** otwórz sesję w folderze, który ma konfigurację. Otwarta wyżej niczego nie ocenia, o czym bramka mówi na starcie.
 - **Zmieniło się coś poza projektem** (baza, `node_modules`)? Użyj `--force`.
 
 Wszystkie ustawienia, polecenia, formaty testów i granice: **[szczegóły](docs/reference.pl.md)**.
@@ -169,7 +172,7 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 ## Rozwój
 
 ```sh
-npm test      # 540 testów, node:test, bez zależności
+npm test      # 589 testów, node:test, bez zależności
 ```
 
 ## Kto to robi

@@ -4,15 +4,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CONFIG_FILE, readJson, resolveCheck, hookProjectRoot, requiredChecks } from "./config.mjs";
+import { CONFIG_FILE, readJson, resolveCheck, findProjectRoot, hookProjectRoot, requiredChecks } from "./config.mjs";
 import { AGENTS, normaliseInput } from "./agents.mjs";
-import { computeTreeHash, isDirty } from "./hash.mjs";
+import { computeTreeHash, foldersWith, headTime, isDirty } from "./hash.mjs";
 import { checkStatus, lastResult, runCheck } from "./run.mjs";
 import { tellingLines } from "./report.mjs";
-import { ensureKey } from "./seal.mjs";
+import { ensureKey, stateDir } from "./seal.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
 import { snapshot, weakenings } from "./integrity.mjs";
-import { checkDefinition, commandsOf, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, writeLastBlock } from "./baseline.mjs";
+import { checkDefinition, commandsOf, isInstalled, markInstalled, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, sessionStart, writeLastBlock } from "./baseline.mjs";
 
 const MARKER = "hook stop";
 const START_MARKER = "hook session-start";
@@ -82,6 +82,8 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
 
   const dirty = isDirty(root, config);
   const tree = computeTreeHash(root, config);
+  // no baseline, or a late one, and a clean tree: the work can still have been committed during the session
+  const committed = !baseline || baseline.late === true ? (headTime(root) ?? 0) > (sessionStart(root, sessionId) ?? Infinity) : false;
   const changedThisSession = baseline ? baseline.treeHash !== tree : null;
   // a finding the gate let go of does not block again. For a rewritten check that holds for this state of the code only:
   // its result is no proof, so new code needs a new decision
@@ -125,7 +127,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     }
     // With a session baseline, "the agent changed the code" is a fact (the tree differs from the start), even when the
     // changes are already committed. Without one we can only see uncommitted changes.
-    const withoutBaseline = !(status.reason === "no cached result" && dirty !== true);
+    const withoutBaseline = !(status.reason === "no cached result" && dirty !== true && !committed);
     const needsProof = baseline ? changedThisSession === true || (baseline.late === true && withoutBaseline) : withoutBaseline;
     if (needsProof) pending.push({ name, why: status.reason || "not verified" });
   }
@@ -207,17 +209,24 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
  * SessionStart hook: records the baseline. On "resume" and "compact" an existing baseline is kept, so that work
  * from earlier in the same session still counts as changed. It prints nothing: stdout of a SessionStart hook
  * would be injected into the model's context.
- * @param {{stdinText: string, checks: string[], cwd: string, agent?: string, env?: NodeJS.ProcessEnv, loadConfig: (root: string) => import("./config.mjs").Config}} args
+ * @param {{stdinText: string, checks: string[], cwd: string, agent?: string, plugin?: boolean, env?: NodeJS.ProcessEnv, loadConfig: (root: string) => import("./config.mjs").Config}} args
  * @returns {{stdout: string, stderr: string}}
  */
-export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", env = process.env, loadConfig }) {
+export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", plugin = false, env = process.env, loadConfig }) {
   const input = normaliseInput(agent, parseInput(stdinText));
   if (input === null) return { stdout: "", stderr: "test-gate: SessionStart hook input is not valid JSON; no baseline recorded\n" };
   const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
+  if (agent === "claude" && !plugin) markInstalled(root, sessionIdOf(input));
   const config = loadConfig(root);
   // a name the config does not define is reported when the agent stops
   const names = requiredChecks(config, checks).filter((n) => Object.hasOwn(config.checks, n));
-  if (!names.length) return { stdout: "", stderr: "" };
+  if (!names.length) {
+    // the config belongs to a folder below: say so once, instead of silently judging nothing
+    const below = agent === "claude" && input.hook_event_name === "SessionStart" && !fs.existsSync(path.join(root, CONFIG_FILE)) ? foldersWith(root, CONFIG_FILE) : [];
+    if (!below.length) return { stdout: "", stderr: "" };
+    const list = below.slice(0, 5).join(", ") + (below.length > 5 ? ` and ${below.length - 5} more` : "");
+    return { stdout: JSON.stringify({ systemMessage: `test-gate: nothing is verified in this session. ${CONFIG_FILE} is in ${list}, not in the folder this session was opened in. Open the session there, or add a config here.` }) + "\n", stderr: "" };
+  }
   // UserPromptSubmit: a safety net for a session that has no baseline (it began before the hooks, or SessionStart failed)
   const late = input.hook_event_name === "UserPromptSubmit";
   const source = late ? "prompt" : typeof input.source === "string" ? input.source : "startup";
@@ -269,14 +278,26 @@ function shortEvidence(r) {
  * @param {{stdinText: string, checks: string[], strict: boolean, run?: boolean, cwd: string, agent?: string, env?: NodeJS.ProcessEnv, loadConfig: (root: string) => import("./config.mjs").Config}} args
  * @returns {Promise<{stdout: string, stderr: string}>}
  */
-export async function runStopHook({ stdinText, checks, strict, run = false, cwd, agent = "claude", env = process.env, loadConfig }) {
+export async function runStopHook(args) {
+  const input = normaliseInput(args.agent ?? "claude", parseInput(args.stdinText));
+  const env = args.env ?? process.env;
+  const root = hookProjectRoot(typeof input?.cwd === "string" && input.cwd ? input.cwd : args.cwd, env);
+  const first = await judgeStop({ ...args, root });
+  // the agent can stand in another folder when it stops; the project the session was opened in is judged as well
+  const home = env.CLAUDE_PROJECT_DIR ? findProjectRoot(env.CLAUDE_PROJECT_DIR) : root;
+  if (home === root || /"(block|deny)"/.test(first.stdout) || !fs.existsSync(env.CLAUDE_PROJECT_DIR ?? "")) return first;
+  const second = await judgeStop({ ...args, root: home });
+  return second.stdout ? second : first;
+}
+
+/** @param {Parameters<typeof runStopHook>[0] & {root: string}} args @returns {Promise<{stdout: string, stderr: string}>} */
+async function judgeStop({ stdinText, checks, strict, run = false, root, agent = "claude", loadConfig }) {
   const input = normaliseInput(agent, parseInput(stdinText));
   if (input === null) {
     // never block an agent because of input we cannot read
     return { stdout: "", stderr: "test-gate: Stop hook input is not valid JSON; allowing the stop\n" };
   }
   if (input.ended) return { stdout: "", stderr: "" };
-  const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   const id = sessionIdOf(input);
   let config;
   try {
@@ -324,10 +345,10 @@ export async function runStopHook({ stdinText, checks, strict, run = false, cwd,
 /**
  * @param {"project"|"local"|"user"} scope
  * @param {string} root
- * @param {string} home
+ * @param {string} [home] only the tests name it
  */
 function settingsPath(scope, root, home) {
-  if (scope === "user") return path.join(home, ".claude", "settings.json");
+  if (scope === "user") return path.join(home ? path.join(home, ".claude") : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "settings.json");
   if (scope === "local") return path.join(root, ".claude", "settings.local.json");
   return path.join(root, ".claude", "settings.json");
 }
@@ -378,7 +399,7 @@ function takeRules(settings) {
  * to `permissions.deny` (never removing a rule that is already there).
  * @param {{scope?: "project"|"local"|"user", root: string, home?: string, checks?: string[], command?: string, strict?: boolean, run?: boolean, protect?: boolean, dryRun?: boolean}} args
  */
-export function installClaudeHook({ scope = "project", root, home = os.homedir(), checks = [], command = "test-gate", strict = false, run = false, protect = false, dryRun = false }) {
+export function installClaudeHook({ scope = "project", root, home, checks = [], command = "test-gate", strict = false, run = false, protect = false, dryRun = false }) {
   const file = settingsPath(scope, root, home);
   let settings = {};
   if (fs.existsSync(file)) {
@@ -423,7 +444,7 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
  * Removes only the test-gate hooks (and the PROTECT_RULES it added); everything else stays.
  * @param {{scope?: "project"|"local"|"user", root: string, home?: string}} args
  */
-export function uninstallClaudeHook({ scope = "project", root, home = os.homedir() }) {
+export function uninstallClaudeHook({ scope = "project", root, home }) {
   const file = settingsPath(scope, root, home);
   if (!fs.existsSync(file)) return { file, removed: false };
   let settings;
@@ -454,16 +475,18 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
 
 /**
  * The hooks of the Claude Code plugin run in every project of the user. They step back
- *  - where `hook install claude` has put the gate as well: its options were chosen for this project, and two gates would
- *    answer the same stop twice;
+ *  - where the hooks of `hook install claude` run as well: their options were chosen for this project, and two gates would
+ *    answer the same stop twice. A line in a settings file is not enough, because Claude Code may not read that file or the
+ *    command may not exist here; those hooks have to have run in this session (`markInstalled`) and still be written down;
  *  - with `needsConfig` (the guard): where no project uses test-gate, so that other projects can be configured freely.
  * The Stop hook itself does not look at the config: deleting it must not switch the gate off.
  * @param {{stdinText: string, cwd: string, home?: string, env?: NodeJS.ProcessEnv, needsConfig?: boolean}} args
  */
-export function pluginStepsBack({ stdinText, cwd, home = os.homedir(), env = process.env, needsConfig = false }) {
+export function pluginStepsBack({ stdinText, cwd, home, env = process.env, needsConfig = false }) {
   const input = parseInput(stdinText);
   const root = hookProjectRoot(typeof input?.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   if (needsConfig && !fs.existsSync(path.join(root, CONFIG_FILE))) return true;
+  if (!isInstalled(root, sessionIdOf(input))) return false;
   const files = [...new Set([root, env.CLAUDE_PROJECT_DIR || root])].flatMap((dir) => [settingsPath("project", dir, home), settingsPath("local", dir, home)]);
   return [...files, settingsPath("user", root, home)].some((file) => {
     try {
@@ -474,13 +497,42 @@ export function pluginStepsBack({ stdinText, cwd, home = os.homedir(), env = pro
   });
 }
 
+/** The plugin keeps its own notes about a session, so that installed hooks with other checks do not mix with them. @param {string} stdinText */
+export function asPlugin(stdinText) {
+  const input = parseInput(stdinText);
+  const id = sessionIdOf(input);
+  return id === undefined ? stdinText : JSON.stringify({ ...input, session_id: `${id.slice(0, 70)}.plugin` });
+}
+
 // ---- the guard: shell commands that write the gate's own files ----
 
 /** Paths the guard watches: the config, Claude Code's settings, the cache and logs, the baselines and the signing key. */
-const GUARDED = [/test-gate(\.conf|\.?\w*\*)/i, /\.claude[\\/]+(settings|\S*\*)/i, /\bhooks[\\/]+(pre-push|\*)/i, /\.(codex|cursor)[\\/]+(hooks\.json|config\.toml|\S*\*)/i, /\.gemini[\\/]+(settings|\S*\*)/i, /core\.hookspath/i, /\.agent-logs/i, /(^|[\s=:>])(\.[\\/])?last\.json/i, /\.test-gate\b/i];
+const GUARDED = [
+  // not test-gate.config.test.ts
+  /test-gate(\.conf(?!ig\.(?!json)\w)|\.?\w*\*|\.\w*[?[{])/i,
+  // not .claude/skills/** and not .claude/settings-notes.md
+  /\.claude[\\/]+(settings(?![\w-])|[\w.-]*[*?[{])/i,
+  /\.git[\\/]+(\S*[\\/])?hooks([\\/]+(pre-push|\*)|[\\/]*(?=$|[\s;&|)]))/i,
+  /(^|[\s=:>])(\.[\\/])?hooks[\\/]+pre-push(?![\w.-])/i,
+  /\.(codex|cursor)[\\/]+(hooks\.json|config\.toml|\S*\*)/i,
+  /\.gemini[\\/]+(settings|\S*\*)/i,
+  /core\.hookspath/i,
+  /\.agent-logs/i,
+  /(>|\b(rm|mv|cp|del|tee|sponge|truncate|remove-item|set-content|move-item|copy-item|out-file)\s([^|]*\s)?)\s*(\.[\\/])?last\.json/i,
+  /\.test-gate\b/i,
+];
+/** The project's own files of the gate, for the edit tools: these name the file they write, so words in the path do not count. */
+const GATE_FILE = /(^|\/)(test-gate\.config\.json|\.agent-logs\/.+|\.git\/(.+\/)?hooks\/pre-push)$/i;
+const SETTINGS_FILE = /^(.*)\/(\.claude\/settings(\.local)?\.json|\.codex\/(hooks\.json|config\.toml)|\.cursor\/hooks\.json|\.gemini\/settings\.json)$/i;
+/** Commands of the gate, and of Claude Code, that switch it off or start it over. */
+const SWITCHES = [
+  /(^|[\\/\s])test-gate(\.mjs|\.cmd)?\s+init\b.*\s--force\b/i,
+  /(^|[\\/\s])test-gate(\.mjs|\.cmd)?\s+hook\s+(uninstall|stop|session-start|install\s+(?!git\b))/i,
+  /(^|[\\/\s])claude(\.cmd|\.exe)?\s+plugins?\s+(disable|uninstall|remove|rm)\b.*test-gate/i,
+];
 /** A command that starts like this only reads. (Anything with a redirect is never read-only.) awk and find can write by themselves. */
 const READ_ONLY = new RegExp(
-  /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|less|more|jq|diff|stat|findstr|git\s+(diff|status|log|show|check-ignore|ls-files|add|commit)|get-content|get-childitem|select-string|test-path|sed\s+-n\s+[\d,$]+p\s|find\b(?!.*\s-(delete|exec|ok|fprint|fls))|g?awk\b(?!.*(QUOTED_WRITE|\bsystem\b|\s-i\b)))/.source.replace("QUOTED_WRITE", QUOTED_WRITE),
+  /^\s*(echo|printf|test\s+[!-]|\[\[?\s|gh\s+(pr|issue|release)\s+(create|comment|edit|view|list|status|checks|diff|review)|cat|type|ls|dir|head|tail|wc|grep|rg|less|more|jq|diff|stat|findstr|git\s+(diff|status|log|show|check-ignore|ls-files|add|commit)|get-content|get-childitem|select-string|test-path|sed\s+-n\s+[\d,$]+p\s|find\b(?!.*\s-(delete|exec|ok|fprint|fls))|g?awk\b(?!.*(QUOTED_WRITE|\bsystem\b|\s-i\b)))/.source.replace("QUOTED_WRITE", QUOTED_WRITE),
   "i",
 );
 /** A step into a folder. What follows it on the line happens there. */
@@ -502,24 +554,53 @@ const refusal = (what) =>
   `test-gate: ${what}. Do not change the gate, its configuration or its results yourself. If the user asked for such a change, tell them plainly and let them make it.`;
 
 /**
+ * Is this one of the files that decide what the gate requires here? Settings count for the session's project, the folders
+ * above it and the user; a template in `examples/.claude/` is an ordinary file.
+ * @param {string} file @param {string | undefined} cwd @param {string} home
+ */
+function isGateFile(file, cwd, home) {
+  const real = (/** @type {string} */ p) => {
+    try {
+      return fs.realpathSync.native(p);
+    } catch {
+      return p;
+    }
+  };
+  const slashes = (/** @type {string} */ p) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const from = path.resolve(cwd || process.cwd());
+  const full = slashes(path.resolve(from, file));
+  const below = (/** @type {string} */ dir, /** @type {string} */ p) => {
+    const rel = path.relative(real(dir), real(p));
+    return !rel.startsWith("..") && !path.isAbsolute(rel);
+  };
+  if (GATE_FILE.test(full) || full.toLowerCase().startsWith(slashes(stateDir()).toLowerCase() + "/")) return true;
+  const config = process.env.CLAUDE_CONFIG_DIR;
+  if (config && full.toLowerCase() === `${slashes(path.resolve(config))}/settings.json`.toLowerCase()) return true;
+  const owner = full.match(SETTINGS_FILE)?.[1];
+  if (owner === undefined) return false;
+  const dir = owner || "/";
+  return below(dir, from) || below(dir, process.env.CLAUDE_PROJECT_DIR || from) || below(dir, home);
+}
+
+/**
  * Decides whether a Bash/PowerShell command may run. A command is refused when one of its parts mentions a file of the
  * gate and is not plainly read-only. It is a string check: it stops the honest shortcut (`sed -i`, `node -e` writing the
  * config) that deny rules for the Edit tool cannot see, not a deliberate evasion such as building the path from pieces.
- * @param {any} input PreToolUse hook input
+ * @param {any} input PreToolUse hook input @param {string} [home]
  * @returns {{deny: boolean, reason?: string}}
  */
-export function guardDecision(input) {
+export function guardDecision(input, home = os.homedir()) {
   const tool = input?.tool_name;
   const cmd = input?.tool_input?.command;
   for (const file of input?.edits ?? []) {
-    const hit = GUARDED.find((re) => re.test(file));
-    if (hit) return { deny: true, reason: refusal(`this edit changes a file that guards the verification (${file.match(hit)?.[0]})`) };
+    if (isGateFile(file, input.cwd, home)) return { deny: true, reason: refusal(`this edit changes a file that guards the verification (${file})`) };
   }
   if ((tool !== "Bash" && tool !== "PowerShell") || typeof cmd !== "string") return { deny: false };
   // quotes and escapes inside a word are invisible to the shell: test-g""ate is test-gate
   const plain = cmd.replace(/["'`^]/g, "");
   const inClaudeDir = /\.claude\b/.test(plain);
-  const watched = [...GUARDED, ...(inClaudeDir ? [/\bsettings(\.local)?\.json/i] : [])];
+  const inGitDir = /\.git(?![\w.-])/.test(plain);
+  const watched = [...GUARDED, ...(inClaudeDir ? [/\bsettings(\.local)?\.json/i] : []), ...(inGitDir ? [/(^|\s)(\.[\\/])?hooks[\\/]+\*/i] : [])];
   const mention = (/** @type {string} */ s) => watched.map((re) => s.match(re)?.[0].trim()).find(Boolean);
   let commands = [plain];
   try {
@@ -533,9 +614,12 @@ export function guardDecision(input) {
   }
   // throwing output away or joining the two streams writes no file
   const quiet = /\d?>>?\s*(\/dev\/null|\$null)(?=$|[\s;|&)])|\d>&\d/gi;
-  /** the watched folder the command line has stepped into */
-  let inside = "";
+  /** the watched folder the command line has stepped into, or stands in already */
+  let inside = typeof input.cwd === "string" ? (input.cwd.match(/\.agent-logs(?=$|[\\/])/i)?.[0] ?? "") : "";
   for (const part of commands) {
+    if (part.split("|").some((p) => SWITCHES.some((re) => re.test(p)) && !/\s--dry-run\b/.test(p) && !READ_ONLY.test(p.trimStart() + " "))) {
+      return { deny: true, reason: refusal(`this command switches the verification off or starts it over (${part.trim().slice(0, 80)})`) };
+    }
     const hit = watched.find((re) => re.test(part));
     if (STEP.test(part) && !/[>|]/.test(part)) {
       if (hit) inside = mention(part) ?? "";
@@ -554,13 +638,13 @@ export function guardDecision(input) {
 
 /**
  * The PreToolUse hook: stdin JSON in, a documented permissionDecision out. Unreadable input never blocks anything.
- * @param {{stdinText: string, agent?: string}} args
+ * @param {{stdinText: string, agent?: string, home?: string}} args
  * @returns {{stdout: string, stderr: string}}
  */
-export function runGuardHook({ stdinText, agent = "claude" }) {
+export function runGuardHook({ stdinText, agent = "claude", home }) {
   const input = normaliseInput(agent, parseInput(stdinText));
   if (input === null) return { stdout: "", stderr: "test-gate: PreToolUse hook input is not valid JSON; allowing\n" };
-  const d = guardDecision(input);
+  const d = guardDecision(input, home);
   if (!d.deny) return { stdout: "", stderr: "" };
   return { stdout: JSON.stringify(AGENTS[agent].deny(/** @type {string} */ (d.reason))) + "\n", stderr: "" };
 }
