@@ -172,7 +172,7 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 ## Rozwój
 
 ```sh
-npm test      # 619 testów, node:test, bez zależności
+npm test      # 624 testów, node:test, bez zależności
 ```
 
 ## Kto to robi

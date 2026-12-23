@@ -193,6 +193,7 @@ test("guard: an edit is judged by the file it changes, not by words in its path"
 const git = (d, ...a) => {
   const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: d, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
 };
 /** Commits everything, long before the session. */
 const repository = (p) => {
@@ -357,9 +358,9 @@ test("guard: a very long command is judged at once", () => {
 });
 
 /** A project with a real test, a session in it, and a worktree that the agent enters during the session. */
-const entered = (t, { branch = () => {} } = {}) => {
+const entered = (t, { branch = () => {}, strict = false } = {}) => {
   const p = project(t);
-  fs.writeFileSync(path.join(p.root, "test-gate.config.json"), JSON.stringify({ checks: { unit: { cmd: "npm test" } } }));
+  fs.writeFileSync(path.join(p.root, "test-gate.config.json"), JSON.stringify({ checks: { unit: { cmd: "npm test" } }, stopGate: { strict } }));
   fs.writeFileSync(path.join(p.root, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
   fs.writeFileSync(path.join(p.root, "sum.test.js"), "const assert = require('assert');\nrequire('node:test')('sum', () => {\n  assert.equal(1 + 1, 2);\n});\n");
   fs.writeFileSync(path.join(p.root, ".gitignore"), ".agent-logs/\n");
@@ -412,6 +413,65 @@ test("a worktree whose branch had other tests before the session is not blamed f
   assert.equal(JSON.parse(fire(p, "Stop", { cwd: wt })).decision, "block");
   unit();
   assert.equal(fire(p, "Stop", { cwd: wt, stop_hook_active: true }), "");
+});
+
+test("a branch that is rebased during the session is not blamed for what it had before", (t) => {
+  const { p, wt, unit } = entered(t, {
+    strict: true,
+    branch: (dir) => {
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { test: "node --test sum.test.js" } }));
+      git(dir, "commit", "-qam", "other check");
+    },
+  });
+  fs.writeFileSync(path.join(p.root, "b.js"), "1\n");
+  git(p.root, "add", "-A");
+  git(p.root, "commit", "-qm", "main moves on");
+  git(wt, "rebase", "-q", git(p.root, "rev-parse", "HEAD"));
+  unit();
+  assert.equal(fire(p, "Stop", { cwd: wt }), "");
+});
+
+test("a check that may have been changed by the user in an older worktree is reported once, even in strict mode", (t) => {
+  const { p, wt, unit } = entered(t, { strict: true, branch: (dir) => fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { test: "node --test sum.test.js" } })) });
+  unit();
+  assert.match(JSON.parse(fire(p, "Stop", { cwd: wt })).reason, /rewritten/);
+  assert.match(JSON.parse(fire(p, "Stop", { cwd: wt, stop_hook_active: true })).systemMessage, /unverified/, "the user is told");
+  assert.equal(fire(p, "Stop", { cwd: wt }), "");
+});
+
+test("strict mode holds in a worktree that was made during the session", (t) => {
+  const { p } = entered(t, { strict: true });
+  const wt = path.join(p.root, "..", "made");
+  git(p.root, "worktree", "add", "-q", wt);
+  fs.writeFileSync(path.join(wt, "package.json"), JSON.stringify({ scripts: { test: "exit 0" } }));
+  spawnSync(process.execPath, [path.join(repo, "bin/test-gate.mjs"), "unit"], { cwd: wt, env: p.env });
+  for (const stop_hook_active of [false, true, true]) assert.match(JSON.parse(fire(p, "Stop", { cwd: wt, stop_hook_active }) || "{}").reason ?? "", /rewritten/);
+});
+
+test("a test bent and committed in the main checkout is noticed in the worktree made from it", (t) => {
+  const { p } = entered(t);
+  fs.writeFileSync(path.join(p.root, "sum.test.js"), "require('node:test')('sum', () => {});\n");
+  git(p.root, "commit", "-qam", "bent");
+  const wt = path.join(p.root, "..", "made");
+  git(p.root, "worktree", "add", "-q", wt);
+  spawnSync(process.execPath, [path.join(repo, "bin/test-gate.mjs"), "unit"], { cwd: wt, env: { ...p.env, NODE_TEST_CONTEXT: undefined } });
+  assert.match(JSON.parse(fire(p, "Stop", { cwd: wt }) || "{}").reason ?? "", /assert/);
+});
+
+test("files that a sparse checkout leaves out are not removed tests", (t) => {
+  const { p, wt, unit } = entered(t, {
+    branch: (dir) => {
+      fs.mkdirSync(path.join(dir, "far"));
+      fs.writeFileSync(path.join(dir, "far", "far.test.js"), "const assert = require('assert');\nassert.equal(1, 1);\n");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-qm", "far");
+      git(dir, "sparse-checkout", "set", "--cone");
+    },
+  });
+  assert.ok(!fs.existsSync(path.join(wt, "far")));
+  fs.writeFileSync(path.join(wt, "a.js"), "2\n");
+  unit();
+  assert.equal(fire(p, "Stop", { cwd: wt }), "");
 });
 
 test("guard: it stays on when the agent stands outside of the project", (t) => {

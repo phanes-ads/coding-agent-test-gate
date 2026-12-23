@@ -34,6 +34,9 @@ import { stateDir } from "./seal.mjs";
  * @property {Record<string, number>} counts   check name -> passing tests of its last PASS before the session
  */
 
+/** The source of a baseline for a worktree that is older than the session: it can hold changes of the user that no commit shows. */
+export const OLDER_WORKTREE = "older worktree";
+
 const MAX_AGE_MS = 14 * 24 * 3600 * 1000;
 
 export { stateDir };
@@ -246,7 +249,7 @@ export function adoptBaseline(root, sessionId, checks) {
     if (!fs.existsSync(path.join(old, CONFIG_FILE))) return;
     const config = loadConfig(old);
     const names = requiredChecks(config, checks).filter((n) => Object.hasOwn(config.checks, n));
-    if (names.length) recordBaseline({ root, config, checks: names, sessionId, source: "worktree", from: old, treeHash: before.untouched ? undefined : `after ${before.commit}` });
+    if (names.length) recordBaseline({ root, config, checks: names, sessionId, source: before.older ? OLDER_WORKTREE : "worktree", from: old, treeHash: before.untouched ? undefined : `after ${before.commit}` });
   } catch {
     // no usable history
   } finally {

@@ -12,7 +12,7 @@ import { tellingLines } from "./report.mjs";
 import { ensureKey, stateDir } from "./seal.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
 import { snapshot, weakenings } from "./integrity.mjs";
-import { adoptBaseline, checkDefinition, commandsOf, isInstalled, markInstalled, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, sessionStart, writeLastBlock } from "./baseline.mjs";
+import { OLDER_WORKTREE, adoptBaseline, checkDefinition, commandsOf, isInstalled, markInstalled, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, sessionStart, writeLastBlock } from "./baseline.mjs";
 
 const MARKER = "hook stop";
 const START_MARKER = "hook session-start";
@@ -134,7 +134,9 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const needsProof = baseline ? changedThisSession === true || (baseline.late === true && withoutBaseline) : withoutBaseline;
     if (needsProof) pending.push({ name, why: status.reason || "not verified" });
   }
-  if (!keepBlocking) {
+  // nobody can tell whether the user or the agent changed a check there, so it is reported once, also in strict mode
+  const unsure = baseline?.source === OLDER_WORKTREE && !pending.length && !regressed.length;
+  if (!keepBlocking || unsure) {
     rewritten = rewritten.filter((p) => !seen.includes(`rewritten:${p.name}:${p.why}:${tree}`));
     regressed = regressed.filter((p) => !seen.includes(`regressed:${p.name}:${p.why}`));
   }
@@ -159,7 +161,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     return { block: false, notice: `test-gate: ${list.join(". ")}. The tests are flaky or depend on something outside the code.`, pending };
   }
   const signature = [...pending.map((p) => `pending:${p.name}`), ...rewritten.map((p) => `rewritten:${p.name}`), ...regressed.map((p) => `regressed:${p.name}`)].sort().join("|");
-  if (!weakened.length && input && input.stop_hook_active === true && !keepBlocking && readLastBlock(root, sessionId) === signature) {
+  if (!weakened.length && input && input.stop_hook_active === true && (!keepBlocking || unsure) && readLastBlock(root, sessionId) === signature) {
     // the gate lets go, but the user must not take that for a proof
     writeLastBlock(root, sessionId, signature, told, [...seen, ...keysOf()]);
     const open = [...pending, ...rewritten, ...regressed].map((p) => `${p.name} (${p.why})`).join("; ");

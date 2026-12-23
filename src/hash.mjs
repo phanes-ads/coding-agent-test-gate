@@ -129,13 +129,23 @@ export function otherWorktree(home, dir) {
   return { same: path.join(path.resolve(top), ask(home, "--show-prefix")), homeIsMain: fs.realpathSync.native(path.resolve(home, ask(home, "--git-dir"))) === repo };
 }
 
-/** The commit this branch was at before a moment, and whether it still is there with nothing changed. @param {string} root @param {number} ms @param {import("./config.mjs").Config} config @returns {{commit: string, untouched: boolean} | null} */
+/**
+ * Where a worktree stood before a moment. Its reflog knows exactly, also after a rebase gave the commits new dates. A
+ * worktree made after that moment (`older` is false) stood at the last commit of its first state that is older.
+ * `untouched`: it still is there with nothing changed.
+ * @param {string} root @param {number} ms @param {import("./config.mjs").Config} config
+ * @returns {{commit: string, older: boolean, untouched: boolean} | null}
+ */
 export function branchBefore(root, ms, config) {
+  const ask = (/** @type {string[]} */ ...args) => git(root, args).toString().trim();
   try {
-    // whole seconds: a commit of that very second belongs to the time after it
-    const commit = git(root, ["rev-list", "-1", "--first-parent", `--before=${Math.floor(ms / 1000) - 1}`, "HEAD"]).toString().trim();
+    // whole seconds: what happened in that very second belongs to the time after it
+    const second = Math.floor(ms / 1000);
+    const states = ask("log", "-g", "--date=unix", "--format=%H %gd", "HEAD").split("\n").map((l) => l.match(/^(\w+) .*@\{(\d+)\}$/)).filter((m) => m !== null);
+    const then = states.find((m) => Number(m[2]) < second);
+    const commit = then?.[1] ?? ask("rev-list", "-1", "--first-parent", `--before=${second - 1}`, states.at(-1)?.[1] ?? "HEAD");
     if (!commit) return null;
-    return { commit, untouched: git(root, ["rev-parse", "HEAD"]).toString().trim() === commit && isDirty(root, config) === false };
+    return { commit, older: then !== undefined, untouched: ask("rev-parse", "HEAD") === commit && isDirty(root, config) === false };
   } catch {
     return null;
   }
@@ -147,8 +157,11 @@ export function exportFolder(root, commit, to, scratch) {
   const prefix = git(root, ["rev-parse", "--show-prefix"]).toString().trim();
   const index = { GIT_INDEX_FILE: path.join(scratch, "index") };
   git(top, ["read-tree", commit], undefined, index);
-  const files = git(top, ["--literal-pathspecs", "ls-files", "-z", ...(prefix ? ["--", prefix] : [])], undefined, index).toString();
-  git(top, ["checkout-index", "-f", "-z", "--stdin", `--prefix=${posix(to)}/`], files, index);
+  const list = (/** @type {string} */ how, /** @type {Record<string, string>} */ env) => git(top, ["--literal-pathspecs", "ls-files", how, "-z", ...(prefix ? ["--", prefix] : [])], undefined, env).toString().split("\0").filter(Boolean);
+  // what a sparse checkout leaves out is not there now either
+  const leftOut = new Set(list("-t", {}).filter((l) => l.startsWith("S ")).map((l) => l.slice(2)));
+  const files = list("-c", index).filter((f) => !leftOut.has(f));
+  git(top, ["checkout-index", "-f", "-z", "--stdin", `--prefix=${posix(to)}/`], files.map((f) => `${f}\0`).join(""), index);
   return path.join(to, prefix);
 }
 
