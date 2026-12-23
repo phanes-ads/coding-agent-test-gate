@@ -121,15 +121,16 @@ for (const scope of ["project", "local", "user"]) {
   });
 }
 
-test("plugin: `test-gate` works as a bare command in the agent's shell", (t) => {
-  const sh = spawnSync("bash", ["-c", "echo ok"], { encoding: "utf8" });
-  if (sh.status !== 0 || sh.stdout.trim() !== "ok") return t.skip("no bash here");
+test("plugin: `test-gate` works as a bare command in the agent's shell", () => {
+  // on Windows the bash that comes with git, which Claude Code uses too; the first one on the PATH can be the one of WSL
+  const git = spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim();
+  const bash = process.platform === "win32" ? path.join(git, "../../../bin/bash.exe") : "bash";
   const text = fs.readFileSync(path.join(repo, "bin/test-gate"), "utf8");
   assert.match(text, /^#!\/bin\/sh\n/);
   assert.ok(!text.includes("\r"));
   const r = spawnSync("git", ["ls-files", "-s", "bin/test-gate"], { cwd: repo, encoding: "utf8" });
   if (r.status === 0 && r.stdout) assert.match(r.stdout, /^100755 /);
   const env = { ...process.env, PLUGIN_BIN: path.join(repo, "bin") };
-  const run = spawnSync("bash", ["-c", 'cd "$PLUGIN_BIN" && PATH="$PWD:$PATH" && cd / && test-gate --version'], { env, encoding: "utf8" });
+  const run = spawnSync(bash, ["-c", 'cd "$PLUGIN_BIN" && PATH="$PWD:$PATH" && cd / && test-gate --version'], { env, encoding: "utf8" });
   assert.equal(run.stdout.trim(), json("package.json").version, run.stderr);
 });
