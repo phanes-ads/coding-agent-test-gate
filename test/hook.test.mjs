@@ -41,7 +41,7 @@ test("the reason also names the exact script, for agents that have no agent-veri
   const d = withConfig();
   edit(d);
   const out = JSON.parse(stop(d).stdout);
-  assert.match(out.reason, /Run: (agent-verify|node ".*agent-verify\.mjs") unit/);
+  assert.match(out.reason, /Run: `(agent-verify|node "[^`]*agent-verify\.mjs") unit`\. /);
   assert.doesNotMatch(out.reason, /not found/, "a second way to run it was used as `a || b`");
   assert.ok(!out.reason.includes("\\"), "forward slashes, safe to paste into any shell");
 });

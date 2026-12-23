@@ -156,12 +156,12 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   const parts = [];
   if (pending.length) {
     const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
-    const cmds = pending.map((p) => `${call} ${p.name}`).join(" ; ");
+    const cmds = pending.map((p) => `\`${call} ${p.name}\``).join(" and ");
     parts.push(
       `the code changed in this session has no valid verification: ${list}. ` +
         (runs
           ? "This hook ran it itself and runs it again each time you finish: fix what is listed below, you do not need to run it."
-          : `Run: ${cmds} . Do not stop until each of them returns "ok": true for the current tree.`),
+          : `Run: ${cmds}. Do not stop until each of them returns "ok": true for the current tree.`),
     );
   }
   if (rewritten.length) {
