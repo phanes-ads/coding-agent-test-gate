@@ -79,6 +79,25 @@ function bodyOf(code, at) {
 }
 
 /**
+ * Does this function compare something with one of its arguments and throw? `if (sum(a, b) !== want) throw ...` is an
+ * assertion written by hand; `if (res.status !== 200) throw ...` or a check of the argument itself is preparation.
+ * @param {string} code @param {number} at @param {string} body
+ */
+function throwsOnMismatch(code, at, body) {
+  if (!/\b(throw|raise)\b/.test(body)) return false;
+  const open = code.indexOf("(", at);
+  const end = open < 0 ? -1 : closing(code, open);
+  if (end < 0) return false;
+  const names = code.slice(open + 1, end).split(",").map((p) => /^\s*(?:\.\.\.)?([\w$]+)/.exec(p)?.[1]).filter((n) => n && n !== "self");
+  if (!names.length) return false;
+  const arg = `(?:${names.map((n) => /** @type {string} */ (n).replace(/\$/g, "\\$")).join("|")})(?![\\w$])`;
+  const operator = "(?:[!=]==?|\\bis not\\b)";
+  const fixed = "(?:null|undefined|None|true|false|[\"'`\\d])";
+  const compares = [`[\\w$)\\]]\\s*${operator}\\s*${arg}`, `(?<!typeof\\s)(?<![\\w$.])${arg}\\s*${operator}(?![=\\s]*${fixed})`, `(?:isDeepStrictEqual|isEqual|deepEqual|equals?)\\([^\\n]*(?<![\\w$.])${arg}`];
+  return new RegExp(`\\bif\\b[^\\n]*(?:${compares.join("|")})[^]{0,200}?\\b(?:throw|raise)\\b`).test(body);
+}
+
+/**
  * The functions one source file defines, and which of them assert something.
  * @param {string} code source without comments @param {RegExp} assertion
  * @returns {{defined: Set<string>, asserting: Set<string>}}
@@ -91,7 +110,8 @@ export function functionsOf(code, assertion) {
     const name = /^\s*class\b/.test(line) ? "" : FUNCTION.exec(line)?.slice(1).find(Boolean);
     if (name) {
       defined.add(name);
-      if (!/^(test|Test)/.test(name) && assertion.test(bodyOf(code, at))) asserting.add(name);
+      const body = /^(test|Test)/.test(name) ? "" : bodyOf(code, at);
+      if (assertion.test(body) || throwsOnMismatch(code, at, body)) asserting.add(name);
     }
     at += line.length + 1;
   }

@@ -2,6 +2,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { analyze } from "./analyze.mjs";
 import { computeTreeHash } from "./hash.mjs";
 import { withLock } from "./lock.mjs";
@@ -32,6 +33,26 @@ function ownResult(last, cmd) {
   return last.results && Object.hasOwn(last.results, cmd) ? last.results[cmd] : undefined;
 }
 
+/**
+ * What a pass of this check means, when its own settings differ from those of a plain command: a run without
+ * `expectSummary` proves less than one with it, although the command is the same.
+ * @param {any} check @returns {string | undefined}
+ */
+function ruleOf(check) {
+  const own = ["expectSummary", "okLine", "failLine", "format", "allowNoTests"].filter((k) => check[k] !== undefined).map((k) => [k, check[k]]);
+  return own.length ? crypto.createHash("sha256").update(JSON.stringify(own)).digest("hex").slice(0, 12) : undefined;
+}
+
+/** The name under which a check's result is stored. @param {any} check */
+const keyOf = (check) => (ruleOf(check) ? `${check.cmd} [${ruleOf(check)}]` : check.cmd);
+
+/** Which files differ between two looks at the tree. @param {Map<string, string>} a @param {Map<string, string>} b */
+const changedFiles = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter((f) => a.get(f) !== b.get(f));
+
+/** @param {string[] | undefined} files */
+const written = (files) => (files?.length ? `${files.slice(0, 5).join(", ")}${files.length > 5 ? ` and ${files.length - 5} more` : ""} changed while the check was running` : "the tree changed while the check was running");
+const ADVICE = "if the check writes such files itself, add them to .gitignore; then run it again";
+
 /** Writes the cache atomically (a reader never sees half a file). @param {string} p @param {any} data */
 function writeLast(p, data) {
   const tmp = `${p}.${process.pid}.tmp`;
@@ -45,9 +66,9 @@ function writeLast(p, data) {
   }
 }
 
-/** @param {any} entry @param {string} treeHash @param {any} last @param {boolean} [allowUnsigned] */
-function cacheIsValid(entry, treeHash, last, allowUnsigned = false) {
-  if (!entry || entry.treeHash !== treeHash || entry.completed !== true || entry.treeChanged) return false;
+/** @param {any} entry @param {any} check @param {string} treeHash @param {any} last @param {boolean} [allowUnsigned] */
+function cacheIsValid(entry, check, treeHash, last, allowUnsigned = false) {
+  if (!entry || entry.rule !== ruleOf(check) || entry.treeHash !== treeHash || entry.completed !== true || entry.treeChanged) return false;
   // a "stale" mark newer than the run means something changed the tree outside the hash's sight
   if (last.staleSince && entry.finishedAt && last.staleSince > entry.finishedAt) return false;
   // a result that test-gate did not write (typed by hand, copied from elsewhere) is not proof
@@ -73,11 +94,13 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
   const { logsDir, lastPath } = paths(config, root);
   fs.mkdirSync(logsDir, { recursive: true });
   const limit = timeoutMs ?? check.timeoutMs ?? config.timeoutMs;
-  const treeHash = computeTreeHash(root, config);
+  /** @type {Map<string, string>} */
+  const filesBefore = new Map();
+  const treeHash = computeTreeHash(root, config, filesBefore);
   const last = readLast(lastPath);
-  const cached = ownResult(last, check.cmd);
+  const cached = ownResult(last, keyOf(check));
   // only a PASS is served from the cache: a failure (a flaky test, a service that was down) gets a fresh run
-  if (!force && cached?.ok === true && cacheIsValid(cached, treeHash, last)) return { ...cached, cached: true };
+  if (!force && cached?.ok === true && cacheIsValid(cached, check, treeHash, last)) return { ...cached, cached: true };
 
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   // Windows forbids some characters in file names; a colon would even open an NTFS alternate data stream.
@@ -94,11 +117,14 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
     windowsHide: true,
   });
 
+  /** @returns {string[] | null} null: nothing changed; the list is empty when git cannot name the files */
   const changedMeanwhile = () => {
+    /** @type {Map<string, string>} */
+    const now = new Map();
     try {
-      return computeTreeHash(root, config) !== treeHash;
+      return computeTreeHash(root, config, now) === treeHash ? null : changedFiles(filesBefore, now);
     } catch {
-      return true;
+      return [];
     }
   };
 
@@ -152,6 +178,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
       logStream.end();
       const text = capture.text();
       const verdict = analyze({ text, code, signal, timedOut, timeoutMs: limit, check, options: config, omittedBytes: capture.omittedBytes });
+      const touched = changedMeanwhile();
       const result = {
         command: check.cmd,
         name: check.name,
@@ -164,7 +191,8 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         finishedAt: new Date().toISOString(),
         completed: !timedOut && !signal,
         // an edit made while the check ran: nobody can say which version was tested
-        ...(changedMeanwhile() ? { treeChanged: true } : {}),
+        ...(touched ? { treeChanged: true, changedFiles: touched.slice(0, 20), notProof: `${written(touched)}, so this result does not count as proof: ${ADVICE}` } : {}),
+        ...(ruleOf(check) ? { rule: ruleOf(check) } : {}),
         ...(by ? { by } : {}),
         cached: false,
       };
@@ -180,7 +208,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
       const stored = withLock(lastPath, () => {
         const fresh = readLast(lastPath);
         fresh.results = fresh.results || {};
-        fresh.results[check.cmd] = result;
+        fresh.results[keyOf(check)] = result;
         writeLast(lastPath, fresh);
       });
       if (!stored.locked) result.notStored = "another process held the lock of the cache; this result is not a stored proof, run the check again";
@@ -197,16 +225,16 @@ export function checkStatus({ root, config, check, allowUnsigned = false }) {
   const { lastPath } = paths(config, root);
   const current = computeTreeHash(root, config);
   const last = readLast(lastPath);
-  const e = ownResult(last, check.cmd);
-  const valid = !!(e && cacheIsValid(e, current, last, allowUnsigned) && e.ok === true);
+  const e = ownResult(last, keyOf(check));
+  const valid = !!(e && cacheIsValid(e, check, current, last, allowUnsigned) && e.ok === true);
   let reason = null;
   if (!e) reason = "no cached result";
+  else if (e.treeChanged && e.ok) reason = `${written(e.changedFiles)}, so its result is no proof: ${ADVICE}`;
   else if (e.treeHash !== current) reason = "tree changed since the run";
   else if (e.unsigned === true && e.sig === undefined && !allowUnsigned) reason = "the run could not sign its result (it ran in a sandbox that hides the key); run the check again outside it";
-  else if (!verify(e, allowUnsigned)) reason = "the stored result has no valid signature (it was not written by test-gate on this machine); run the check again";
-  else if (e.treeChanged) reason = "the tree changed while the check was running; run it again";
+  else if (e.rule !== ruleOf(check) || !verify(e, allowUnsigned)) reason = "the stored result has no valid signature (it was not written by test-gate on this machine); run the check again";
   else if (!e.ok) reason = `last run failed: ${e.reason}`;
-  else if (!cacheIsValid(e, current, last, allowUnsigned)) reason = "marked stale after the run";
+  else if (!cacheIsValid(e, check, current, last, allowUnsigned)) reason = "marked stale after the run";
   return {
     name: check.name,
     command: check.cmd,
@@ -228,7 +256,7 @@ export function checkStatus({ root, config, check, allowUnsigned = false }) {
  */
 export function lastResult({ root, config, check }) {
   const { lastPath } = paths(config, root);
-  return ownResult(readLast(lastPath), check.cmd) ?? null;
+  return ownResult(readLast(lastPath), keyOf(check)) ?? null;
 }
 
 /**

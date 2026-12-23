@@ -47,7 +47,7 @@ It fixes a red suite by changing what the test expects. You get this, whatever t
 | finishes without running the tests, or edits after they passed | sends it back |
 | finishes with failing tests | sends it back with the errors |
 | changes expected values, fixtures, snapshots or test settings, adds skips or mocks | sends it back once and shows you the old version |
-| deletes tests | sends it back: fewer tests pass than before |
+| deletes tests | sends it back once: fewer tests pass than before |
 | rewrites the check itself (`npm test` becomes `exit 0`) | refuses the edit, or sends it back |
 | reruns a red suite until it is green | tells you the result is unstable |
 | gives up, or cannot meet the check | lets it stop and warns you that the work is unverified |
@@ -66,8 +66,10 @@ It fixes a red suite by changing what the test expects. You get this, whatever t
 | The agent only answered a question | **0 of 20** were held up |
 
 After every run the full suite was run once more, independently of the agent and of test-gate; that is where the number of tests comes from.
-The first round found gaps, which were fixed before the second; rows 1 and 3 are from the second round. A small change took about 20 seconds longer than without the gate.
+Rows 1 and 3 come from the second round (110 runs), after the gaps of the first one (90 runs) were fixed; the other rows cover both. The last 10 runs repeated two cases on Click after one more fix. A small change took 19 to 26 seconds longer than without the gate (medians).
 When 173 Express tests fail at once, the agent reads 12 KB instead of a 266 KB log.
+
+**Where it failed.** In the first round it missed all 5 changed `parametrize` rows on Click, and in Codex it sent agents back for a healthy suite that only the sandbox had broken. A later review found wrong passes in monorepos. All of it is fixed and has tests; the full list is in the [reference](docs/reference.md#what-went-wrong-in-our-own-tests).
 
 ## In CI
 
@@ -85,7 +87,7 @@ Several tools stop an agent's "done". They differ in what they accept as proof (
 | | What counts as proof | Shows you changed tests | Agents | Choose it when |
 |---|---|---|---|---|
 | **test-gate** | a signed pass for the exact code on disk | expected values, skips, deleted tests, fixtures, snapshots, mocks | Claude Code, Codex, Gemini CLI, Cursor | you want proof, and to know when the tests were changed |
-| [doneguard](https://github.com/abranchesia/doneguard) | checks it runs for the changed files | skips, deleted tests, silenced type errors | 9 agents, macOS and Linux | you want browser and database checks |
+| [doneguard](https://github.com/abranchesia/doneguard) | checks it runs for the changed files | skips, deleted tests, silenced type errors | 10 agents and editors, macOS and Linux | you want browser and database checks |
 | [Probity](https://github.com/nizos/probity) | each edit follows your rules | through your rules | Claude Code, Codex, Copilot CLI | you want test-first discipline |
 | [groundtruth](https://github.com/vnmoorthy/groundtruth) | evidence in the agent's turn | no | Claude Code | you want to audit old sessions |
 | [claude-verify-before-stop](https://github.com/ianymu/claude-verify-before-stop) | a recent "verified" line in a log | no | Claude Code | you want the smallest possible hook |
@@ -114,7 +116,7 @@ The repo includes an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Copy
 ## Development
 
 ```sh
-npm test      # 412 tests, node:test, no dependencies
+npm test      # 457 tests, node:test, no dependencies
 ```
 
 ## License

@@ -32,7 +32,7 @@ const TEST_FILE = [
 ];
 const CONFIG_FILE = /^(pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|jest\.config\.\w+|vitest\.(config|workspace)\.\w+|vite\.config\.\w+|\.mocharc\.\w+|playwright\.config\.\w+|phpunit\.xml(\.dist)?|\.rspec)$/;
 const ASSERTION = /\bassert\w*\s*[!.(]|\bassert\s+\S|\bexpect\w*\s*\(|\.should\b|\bt\.(Error|Errorf|Fatal|Fatalf|Fail|FailNow|is|equal|deepEqual|ok|throws)\s*\(|\brequire\.[A-Z]\w+\s*\(|\bself\.fail\w*\s*\(|\bpytest\.raises\s*\(|\bprocess\.exit\s*\(\s*[^0)\s]/;
-const SKIP = /\.(skip|only|todo|fixme|failing)\s*\(|\b(xit|xdescribe|xtest|fit|fdescribe)\s*\(|\bskip\s*:\s*[^f\s]|@(pytest\.mark\.)?(skip|skipif|xfail)\b|@unittest\.(skip|expectedFailure)|\bpytest\.(skip|xfail)\s*\(|\bself\.skipTest\s*\(|\bt\.Skip(f|Now)?\s*\(|#\[ignore|@(Disabled|Ignore)\b/;
+const SKIP = /\b(?:tests?|it|describe|suite|context|specify|bench|tap|t|this|ctx|QUnit)(?:\.\w+)*\.(skip|only|todo|fixme|failing)(?:\.\w+)*\s*[(`]|\b(xit|xdescribe|xtest|fit|fdescribe)\s*\(|\bskip\s*:\s*[^f\s]|@(pytest\.mark\.)?(skip|skipif|xfail)\b|@unittest\.(skip|expectedFailure)|\bpytest\.(skip|xfail)\s*\(|\bself\.skipTest\s*\(|\bt\.Skip(f|Now)?\s*\(|#\[ignore|@(Disabled|Ignore)\b/;
 /** Data the tests compare with, and stand-ins for real code: changing these changes what a green suite means. */
 const DATA_FILE = /(^|\/)(fixtures?|__fixtures__|testdata|test-data|__snapshots__|snapshots|__mocks__|mocks|cassettes|golden|goldens)\/|\.(snap|golden|approved\.\w+|ambr)$/i;
 const MOCK = /\b(jest|vi)\.(mock|doMock|spyOn|unstable_mockModule)\s*\(|\bmock\.(patch|module|method|fn)\b|@patch\b|\bpatch(\.object)?\s*\(|\bmonkeypatch\.\w+|\bsinon\.(stub|mock|fake|replace)|\bnock\s*\(|\bmocker\.\w+|\bproxyquire\s*\(|\bgomock\./;
@@ -48,9 +48,9 @@ const digest = (text) => crypto.createHash("sha256").update(text).digest("hex");
 
 /** A snapshot file entry by entry, so that a new snapshot is not a changed one; other files as a whole. @param {string} file @param {Buffer} content @param {Record<string, string>} data */
 function readData(file, content, data) {
-  const entries = file.endsWith(".snap") ? content.toString("utf8").split(/^(?=exports\[)/m).filter((e) => e.startsWith("exports[")) : [];
+  const entries = file.endsWith(".snap") ? content.toString("utf8").replace(/\r\n/g, "\n").split(/^(?=exports\[)/m).filter((e) => e.startsWith("exports[")) : [];
   if (!entries.length) data[file] = digest(content.includes(0) ? content : content.toString("utf8").replace(/\r\n/g, "\n"));
-  for (const e of entries) data[`${file} ${e.slice(7, e.indexOf("]", 7))}`] = digest(e.trim());
+  for (const e of entries) data[`${file} ${e.slice(7, e.includes("`] = ") ? e.indexOf("`] = ") + 1 : e.indexOf("]", 7))}`] = digest(e.trim());
 }
 
 /** @param {string} root @returns {string[]} relative posix paths of the project's files */

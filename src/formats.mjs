@@ -121,13 +121,15 @@ const unittest = {
     const ran = sumNumber(lines, /^Ran (\d+) tests? in/) ?? 0;
     // the verdict line is "OK", "OK (skipped=N)" or "FAILED (failures=F, errors=E, skipped=S)"
     const statuses = lines.filter((l) => /^(OK|FAILED)( \(.*\))?$/.test(l));
-    const num = (/** @type {string} */ k) => sumNumber(statuses, new RegExp(`[( ]${k}=(\\d+)`)) ?? 0;
+    const num = (/** @type {string} */ k) => sumNumber(statuses, new RegExp(`(?:\\(|, )${k}=(\\d+)`)) ?? 0;
     const fail = Math.max(num("failures") + num("errors") + num("unexpected successes"), statuses.some((l) => l.startsWith("FAILED")) ? 1 : 0);
-    const skipped = num("skipped");
+    // an expected failure is neither a pass nor a failure
+    const skipped = num("skipped") + num("expected failures");
     /** @type {Parsed["failures"]} */
     const failures = [];
     lines.forEach((l, i) => {
-      if (/^(FAIL|ERROR): /.test(l)) {
+      // the header of a failure stands under a rule; anything else was printed by the code under test
+      if (/^(FAIL|ERROR): /.test(l) && /^={20,}$/.test(lines[i - 1] ?? "")) {
         failures.push({ line: l, context: take(lines, i + 1, contextLines, (x) => /^={20,}$/.test(x) || /^Ran \d+ tests?/.test(x)) });
       }
     });
@@ -141,7 +143,7 @@ const unittest = {
  * block with the test's name is the context. skipped, xfailed and deselected are neither passes nor failures.
  * @type {{name: string, detect: (lines: string[]) => boolean, parse: (lines: string[], contextLines: number) => Parsed}}
  */
-const PYTEST_SUMMARY = /^(?:=+ )?((?:\d+ \w+(?: \w+)?(?:, )?)+|no tests ran)(?: in [\d.]+s)(?: \([^)]*\))?(?: =+)?$/;
+const PYTEST_SUMMARY = /^(?:=+ )?((?:\d+ [a-z]+(?: [a-z]+)?(?:, )?)+|no tests ran)(?: in [\d.]+s)(?: \([^)]*\))?(?: =+)?$/;
 /** "____ test_name ____"; a long name leaves a single underscore on each side. "_ _ _ _" only separates traceback entries. @param {string} l */
 const pytestTitle = (l) => (/^(_ )+_?$/.test(l) ? null : (l.match(/^_+ (.+) _+$/) ?? [null, null])[1]);
 const pytest = {
@@ -156,8 +158,12 @@ const pytest = {
     const total = passed + failed + n(/(\d+) skipped/) + n(/(\d+) xfailed/) + n(/(\d+) xpassed/);
     /** @type {Parsed["failures"]} */
     const failures = [];
+    // only the short summary names failing tests; before it, "FAILED ..." was printed by the code under test
+    let named = false;
     lines.forEach((l) => {
-      const m = l.match(/^(FAILED|ERROR) (\S+)/);
+      if (/^=+ short test summary info =+$/.test(l)) named = true;
+      else if (PYTEST_SUMMARY.test(l)) named = false;
+      const m = named && l.match(/^(FAILED|ERROR) (\S+)/);
       if (!m) return;
       const name = m[2].split("::").pop() || m[2];
       // the block of this test: "____ name ____" up to the next block header or "====" line

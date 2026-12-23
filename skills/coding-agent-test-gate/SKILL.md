@@ -45,7 +45,7 @@ test, lint, build or smoke run, so that raw output never floods your context and
 | `failures` | Failing tests or lines with the lines that explain them. When many fail, `shortened` counts what was left out; `counts` stays exact and the log has everything. |
 | `evidence` | Error lines plus the tail of the output, only when a run failed without a failing line (a crash, a build error), or a test file did not load. |
 | `cached` | `true` when this is a stored verdict for the identical tree. |
-| `treeChanged` | `true` when files changed while the check ran: this PASS is not proof, run it again. |
+| `treeChanged`, `notProof` | Files changed while the check ran, so this PASS is not proof. `notProof` names them: when the check writes them itself, they belong in `.gitignore`; then run it again. |
 | `unsigned` | The run could not reach the signing key (a sandbox): the result counts for the Codex gate only. For `--status` or a push run the check outside the sandbox. |
 | `notStored` | The verdict could not be saved (another run held the lock): run the check again before you rely on `--status`. |
 | `logPath` | Full stdout + stderr of the run, secrets redacted. |

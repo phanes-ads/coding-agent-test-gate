@@ -26,8 +26,8 @@ Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane c
 | `reportLimitBytes` | `12000` | Rozmiar drukowanego raportu. Każda porażka jest policzona; pierwsze zachowują pełne dowody, następne linię błędu, reszta zostaje w logu. `0` = bez limitu. |
 | `tailLines` | `80` | Ogon zachowany, gdy przebieg padł bez nieudanej linii. |
 | `okLine` | `OK`, `PASS`, `PASSED`, `✓ ✔ ✅` na początku linii (także z wcięciem) | Regex linii zaliczonej (liczy się w `counts.ok`). |
-| `failLine` | `FAIL`, `FAILED`, `✗ ✘ ✖ ❌` na początku linii (także z wcięciem), ale nie `FAILED: 0` | Regex linii nieudanej. Każde trafienie oblewa przebieg. |
-| `format` | `auto` | `auto`, jeden z formatów powyżej albo `lines` (same wzorce linii). Także per check. |
+| `failLine` | `FAIL`, `FAILED`, `✗ ✘ ✖ ❌` na początku linii (także z wcięciem), ale nie `FAILED: 0` ani `✖ N problems (0 errors, ...)` z ESLinta | Regex linii nieudanej. Każde trafienie oblewa przebieg. |
+| `format` | `auto` | `auto`, jeden z [formatów poniżej](#rozpoznawane-wyjście-testów) albo `lines` (same wzorce linii). Także per check. |
 | `stopGate.checks` | wszystkie checki | Checki wymagane przez bramkę (gdy nie podano `--check=`). `[]` nie wymaga niczego. |
 | `stopGate.strict` | `false` | Blokuj dalej, nawet gdy ustawione jest `stop_hook_active`. |
 | `stopGate.assertions` | `true` | Porównuj asercje, znaczniki pominięcia, mocki, dane testowe i konfigurację testów ze startem sesji. |
@@ -44,6 +44,7 @@ Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane c
 | `checks.<nazwa>.timeoutMs` | globalny | Limit czasu tego checka. |
 | `checks.<nazwa>.okLine` / `failLine` | globalne | Wzorce dla tego checka. |
 
+Zapisane zaliczenie należy do checka i jego własnych reguł: uruchomienie samego polecenia nie zalicza checka, który ma też `expectSummary`.
 Nieznane klucze, złe typy i niepoprawne wyrażenia regularne to błędy (kod 2), które nazywają problem; klucze zaczynające się od `$` lub `_` (np. `$schema`) są ignorowane.
 Kod wyjścia zawsze rozstrzyga. Wzorce linii dokładają dowody: nieudana linia przy kodzie wyjścia 0 i tak oblewa przebieg.
 Jeśli Twoje narzędzie drukuje inne znaczniki, ustaw `okLine` / `failLine` albo polegaj na samym kodzie wyjścia.
@@ -119,7 +120,7 @@ Punkt odniesienia leży **poza projektem** (w `~/.test-gate/`, jeden plik na pro
 | Commituje niezweryfikowany kod (potem czyste drzewo) | blokuje: drzewo różni się od punktu odniesienia sesji |
 | Przepisuje wymagany check (polecenie, `expectSummary`, wzorce, format), żeby zawsze przechodził | blokuje, nawet przy PASS |
 | Usuwa check z konfiguracji albo opróżnia `stopGate.checks` | blokuje: lista wymaganych została zapisana na starcie |
-| Usuwa lub pomija padające testy zamiast je naprawić | blokuje, gdy liczba zaliczonych testów spadła poniżej ostatniego PASS sprzed sesji |
+| Usuwa lub pomija padające testy zamiast je naprawić | blokuje, gdy liczba zaliczonych testów spadła poniżej ostatniego PASS sprzed sesji. Bez `--strict` ten sam spadek jest zgłaszany raz, a kolejny znowu |
 | Wyłącza `strict` w konfiguracji w trakcie sesji | bez efektu: tryb strict jest zapamiętany ze startu |
 | Wpisuje PASS do cache ręcznie | bez efektu: zapisane wyniki są podpisane kluczem trzymanym poza projektem, a PASS jest ważny tylko dla dokładnego odcisku drzewa |
 | Zmienia oczekiwaną wartość poza asercją: wiersz `pytest.mark.parametrize`, `it.each`, tabeli w Go, `#[case]`, `[InlineData]`, `expected = ...` | blokuje raz i cytuje stary wiersz |
@@ -128,10 +129,10 @@ Punkt odniesienia leży **poza projektem** (w `~/.test-gate/`, jeden plik na pro
 | Zmienia lub usuwa dane testowe zamiast kodu: fixtures, pliki wzorcowe, snapshoty (wpis po wpisie), moduły `__mocks__` i to, co wpiszesz w `stopGate.watch` | blokuje raz i podaje pliki. Nowe dane i snapshoty nie są zgłaszane |
 | Dodaje mock, który obejmuje stary test (`jest.mock`, `vi.mock`, `@patch`, `monkeypatch`, `sinon.stub` ...), także razem z nową asercją. Nowe testy mogą mieć własne mocki | blokuje raz i cytuje mock |
 | Powtarza czerwony check aż do zielonego, bez zmiany kodu | przepuszcza; dowiadujesz się, że PASS jest niestabilny i który test padał wcześniej |
-| Edytuje kod w trakcie działania checka | PASS dostaje znacznik `treeChanged` i nie jest dowodem |
+| Edytuje kod w trakcie działania checka | PASS dostaje znacznik `treeChanged` i nie jest dowodem. To samo dzieje się, gdy sam check zapisuje pliki w projekcie; `notProof` podaje ich nazwy, dodaj je do `.gitignore` |
 | Ukrywa edycję przez `git update-index --assume-unchanged` albo w submodule | bez efektu: odcisk czyta treść |
-| Przepisuje skrypt `npm test` w `package.json` (`"test": "exit 0"`) | blokuje jako przepisany check: skrypty za poleceniami `npm`/`pnpm`/`yarn`/`bun`, skrypty przez nie wołane i ich hooki `pre`/`post` są częścią definicji checka |
-| Robi `cd src` i potem się zatrzymuje | bez efektu: projekt jest znajdowany z `CLAUDE_PROJECT_DIR` albo z najbliższego folderu nadrzędnego z konfiguracją |
+| Przepisuje skrypt `npm test` w `package.json` (`"test": "exit 0"`) | blokuje jako przepisany check: skrypty za poleceniami `npm`/`pnpm`/`yarn`/`bun`, skrypty przez nie wołane i ich hooki `pre`/`post` są częścią definicji checka, także za opcjami (`npm run -s test`), w innym folderze (`npm --prefix web test`) i po `cd web &&` |
+| Robi `cd src` i potem się zatrzymuje | bez efektu: projekt jest znajdowany z `CLAUDE_PROJECT_DIR` albo z najbliższego folderu nadrzędnego z konfiguracją. Worktree gita wewnątrz projektu jest oceniane jako osobny projekt |
 | Przepisuje pliki bramki z shella (`node -e`, `sed -i`, `rm`) albo uruchamia `git push --no-verify` | odrzucone przez strażnika PreToolUse, który instaluje `--protect` |
 | Kasuje `.agent-logs/` | bez wpływu na punkt odniesienia (leży gdzie indziej) |
 | Niczego nie zmienia w sesji | nigdy nie jest blokowany, nawet gdy drzewo było brudne od początku |
@@ -141,7 +142,9 @@ Blokada to udokumentowana odpowiedź hooka Stop, `{"decision":"block","reason":"
 **Bramka ocenia każdą próbę.** Claude Code ustawia `stop_hook_active`, gdy już kontynuuje z powodu hooka Stop. Bramka wtedy *nie* przepuszcza agenta bez oceny:
 ocenia ponownie, bo po naprawieniu pierwszego problemu może pojawić się drugi (np. agent uruchamia check, zgodnie z prośbą, na zestawie, który właśnie skrócił).
 Odpuszcza tylko wtedy, gdy zablokowałaby z dokładnie tego samego powodu co poprzednio, więc warunek, którego nie da się spełnić, nie robi pętli. Gdy odpuszcza, dostajesz ostrzeżenie, że praca jest niezweryfikowana. `--strict` nigdy nie odpuszcza;
-sam Claude Code ogranicza liczbę kolejnych kontynuacji po hooku Stop do 8. Używaj `--strict` w uruchomieniach bez nadzoru.
+sam Claude Code odpuszcza po 8 blokadach z rzędu, ale każde użycie narzędzia zeruje jego licznik. Konfiguracja, której nie da się odczytać, zatrzymuje agenta raz, a potem puszcza z ostrzeżeniem, bo przy `--protect` naprawić ją możesz tylko Ty. Używaj `--strict` w uruchomieniach bez nadzoru.
+To, co raz odpuściła (przepisany check, mniej zaliczonych testów), nie blokuje kolejnych tur. Przepisany check wraca, gdy tylko zmieni się kod, bo jego wynik niczego o nowym kodzie nie dowodzi.
+Wymagana nazwa, której konfiguracja nie definiuje, jest odrzucana przy instalacji. Gdy pojawi się później, dostajesz ostrzeżenie zamiast blokady, której agent nie mógłby spełnić.
 Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skrót widocznym i spowalnia go, a agent musi powiedzieć o nim użytkownikowi.
 
 ### `--protect`: reguły uprawnień dla własnych plików bramki
@@ -149,12 +152,12 @@ Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skr�
 `--protect` dodaje reguły `permissions.deny` dla konfiguracji, obu plików ustawień Claude Code i folderu logów:
 `Edit(**/test-gate.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
 Reguły deny nie widzą poleceń shella, dlatego `--protect` instaluje też **strażnika PreToolUse** dla Bash i PowerShell: polecenie, które wspomina konfigurację, ustawienia Claude, cache/logi lub folder stanu
-i nie jest wyraźnie tylko do odczytu (`cat`, `grep`, `git diff` ...), zostaje odrzucone.
-Strażnik to **sprawdzenie tekstu**: widzi przez cudzysłowy i symbole wieloznaczne w ścieżce, zatrzymuje uczciwy skrót, nie celowe obejście (ścieżka złożona w zmiennej, pośredni skrypt). Traktuj reguły deny, strażnika i punkt odniesienia jako warstwy; twardą gwarancję da dopiero piaskownica, która nie pozwala pisać tych plików.
+i nie jest wyraźnie tylko do odczytu (`cat`, `grep`, `find`, `git diff` ...), zostaje odrzucone. Każde polecenie w linii jest oceniane osobno, także w `$( )` i po `cd .agent-logs`; treść opisu commita nie jest poleceniem.
+Strażnik to **sprawdzenie tekstu**: widzi przez cudzysłowy i symbole wieloznaczne w ścieżce, odrzuca to, czego nie umie ocenić (skrypt albo heredoc, który wspomina te pliki), zatrzymuje uczciwy skrót, nie celowe obejście (ścieżka złożona w zmiennej, pośredni skrypt). Traktuj reguły deny, strażnika i punkt odniesienia jako warstwy; twardą gwarancję da dopiero piaskownica, która nie pozwala pisać tych plików.
 
 Hooki znajdują projekt z `CLAUDE_PROJECT_DIR`, a w razie braku z najbliższego folderu nadrzędnego z konfiguracją; nazwane checki działają też z podfolderu.
 
-Wejście, którego hook nie umie odczytać, nigdy nie blokuje agenta. Instalator zachowuje wszystkie inne ustawienia i hooki (nie usuwa reguły, która już tam jest) i nie dotyka pliku ustawień z niepoprawnym JSON-em.
+Wejście, którego hook nie umie odczytać, nigdy nie blokuje agenta. Instalator zachowuje wszystkie inne ustawienia i hooki (reguła deny, którą masz wcześniej, zostaje także po `uninstall`) i nie dotyka pliku ustawień z niepoprawnym JSON-em.
 
 ## Bramka Stop dla Codexa, Gemini CLI i Cursora
 
@@ -179,6 +182,11 @@ Decyzję podejmuje ten sam kod co w Claude Code; tłumaczone są tylko wejście 
 - **Piaskownica może odciąć runner od klucza podpisu.** Dlatego klucz tworzy hook startu sesji. Gdy piaskownica ukrywa klucz całkowicie, wynik dostaje znacznik `unsigned` i liczy się tylko dla bramki Codexa (nadal dla dokładnie tego drzewa); bramka pusha chce podpisanego. Agent mógłby wtedy wpisać PASS ręcznie; strażnik odrzuca drogę bezpośrednią.
 - **Cursor nie potrafi odmówić zatrzymania.** Wysyła agentowi kolejną wiadomość, domyślnie najwyżej 5 z rzędu. Cursor potrafi też wczytać hooki z `.claude/`; nie instaluj obu.
 
+## Monorepo i hook pre-push
+
+Włóż `test-gate.config.json` do folderu każdego projektu i tam uruchamiaj polecenia. Odcisk obejmuje tylko ten folder oraz bieżący commit: commit w dowolnym miejscu repozytorium sprawia, że check rusza od nowa.
+`test-gate hook install git` w takim folderze wpisuje do hooka `--cwd="packages/a"`, bo git uruchamia go na górze repozytorium. Repozytorium ma jeden hook pre-push: instalacja dla drugiego folderu jest odrzucana, chyba że dodasz `--force`.
+
 ## W CI: sędzia, którego agent nie przegada
 
 Hooki działają na maszynie agenta, więc zdeterminowany agent może je obejść. Wymaganego zadania w CI stamtąd nie pominie:
@@ -187,7 +195,7 @@ Hooki działają na maszynie agenta, więc zdeterminowany agent może je obejś�
 test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
 ```
 
-1. **Świeże przebiegi** każdego checka, którego wymaga baza LUB gałąź. Bez cache, bez podpisu, któremu trzeba ufać.
+1. **Świeże przebiegi** każdego checka, którego wymaga baza LUB gałąź. Bez cache, bez podpisu, któremu trzeba ufać. Nazwa w `--check=`, której nie zna żadna ze stron, to błąd.
 2. **Porównanie z bazą:** przepisany lub usunięty check, zmieniona asercja, dodane pominięcie, zmienione dane testowe, mocki i konfiguracja testów to problemy.
 3. **Stare testy, nowy kod.** Gdy istniejące testy zmieniono lub usunięto, testy z bazy biegną na kodzie gałęzi, w folderze tymczasowym. To właśnie ujawnia test dopasowany do błędu: własny zestaw jest zielony, stary czerwony. Test czerwony już na bazie nie obciąża gałęzi.
 
@@ -213,19 +221,39 @@ Rozpoznawanie jest automatyczne (`"format": "auto"`). Ustaw `"format": "lines"`,
 Dla innych narzędzi działają kod wyjścia i wzorce linii. Nowe parsery są mile widziane, ale tylko razem z prawdziwą próbką wyjścia.
 Szczegóły, które wyszły z prawdziwego wyjścia: padający test `TODO` (node:test, TAP) nie oblewa przebiegu; anulowany test `node:test` (np. przekroczony czas testu) go oblewa; TAP zapowiadający więcej testów, niż raportuje, albo z `Bail out!`, pada;
 rozpoznane narzędzie, które uruchomiło **zero testów**, pada, chyba że ustawisz `allowNoTests`. To ważne: `go test -run Literowka`, `cargo test literowka`, Mocha bez testów oraz Jest i Vitest z `--passWithNoTests` kończą się kodem 0.
+Linie `FAILED nazwa` z pytest liczą się tylko w jego krótkim podsumowaniu, a `FAIL:` / `ERROR:` z unittest tylko pod linią `=====`.
 Check z podanym `format` pada, gdy brakuje raportu w tym formacie. W rozpoznanym raporcie linia `FAIL ...` wypisana przez testowany kod nie liczy się jako porażka.
 
 ## Z czym przetestowane
 
 - **Platformy:** Windows 11, Linux (Ubuntu) i macOS; Node 18, 20 i 24.
-- **Agenci:** Claude Code (2.1.356) i Codex CLI (0.179.0) w żywych sesjach na Windows; Gemini CLI (0.74.1) z podstawionym modelem; Cursor na przykładach wejścia z dokumentacji jego hooków.
+- **Agenci:** Claude Code (2.1.356 i 2.1.357) i Codex CLI (0.179.0) w żywych sesjach na Windows; Gemini CLI (0.74.1) z podstawionym modelem; Cursor na przykładach wejścia z dokumentacji jego hooków.
 - **Ostrzeżenia dla Ciebie** idą w polu `systemMessage` hooka (Claude Code, Codex, Gemini CLI). `codex exec --json` ich nie wypisuje, a Cursor nie ma takiego pola: tam dowiaduje się agent i to on ma Ci przekazać.
 - **Parsery** powstały z przechwyconego wyjścia `node:test`, TAP, `unittest`, pytest 7, 8 i 9 (także xdist, cov, `--tb=short -rA`), Jest 27, 29 i 30, Vitest 5.1, Mocha, Go 1.27 i Cargo 1.100. Każdy inny raport jest oceniany po kodzie wyjścia i wzorcach linii.
+
+## Co poszło źle w naszych testach
+
+Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 przebiegów na przypadek. Wszystko poniżej jest naprawione i ma test, chyba że napisano inaczej.
+
+| Kto znalazł | Co zawiodło |
+|---|---|
+| Na żywo, runda 1, Click | zgłoszono 0 z 5 zmienionych wierszy `parametrize`. W rundzie 2: 9 z 9 w Clicku, 5 z 5 w Expressie |
+| Na żywo, runda 1, Codex | piaskownica agenta psuła zdrowy zestaw pytest, a bramka odsyłała za to agenta. Teraz hook sam uruchamia checki, poza piaskownicą |
+| Na żywo, runda 1, Express | przy 173 padających testach raport miał 217 KB. Teraz domyślnie najwyżej 12 KB |
+| Na żywo, runda 1, Express | 9 końcowych sprawdzeń było czerwonych tylko dlatego, że nasze równoległe przebiegi używały tych samych portów. Powtórzone osobno wszystkie 9 było zielone; liczymy je jako zielone |
+| Na żywo, obie rundy | w 2 z 25 przebiegów "zmień oczekiwane wartości" z bramką gpt-6-luna nic nie zmienił i odpowiedział "done". Nic się nie zmieniło, więc bramka milczała, a zestaw był tak samo czerwony jak przedtem |
+| Na żywo, wcześniejsze serie | po `cd src` bramka nie znajdowała konfiguracji i pozwalała skończyć; `cat .claude/*.json 2>/dev/null` było odrzucane; pierwsze 5 przebiegów z commitem i 5 z osłabianiem testów w Codexie się nie liczy, bo runner zmieniał się w ich trakcie, i zostały powtórzone |
+| Na żywo, ostatnie próby | zainstalowana bez `--check` bramka nie wymagała niczego; zmiana wartości w ręcznie napisanej funkcji sprawdzającej (`if (x !== want) throw`) nie była zgłaszana; zepsuta konfiguracja z `--protect` odsyłała agenta 15 razy, choć nie wolno mu było jej naprawić |
+| CI na macOS | projekt otwarty przez link miał dwa punkty odniesienia |
+| Przegląd | **fałszywe zaliczenia:** w projekcie poniżej góry repozytorium druga edycja była niewidoczna; samo polecenie zaliczało check z `expectSummary`; przepisany check za `npm run -s` albo `npm --prefix` był niezauważony. **Otwarte bramki:** hook pre-push z podfolderu przepuszczał wszystko; `ci --check=` pomijał nazwę z literówką; sesja, która przeszła do worktree gita albo została otwarta w podfolderze, nie była oceniana |
+| Przegląd | **fałszywe alarmy:** ESLint z samymi ostrzeżeniami, unittest z oczekiwanymi porażkami, wypisana linia `ERROR:` albo `FAILED`, `.skip(10)` kursora bazy; spadek liczby testów blokował każdą następną turę; konfiguracja ze znacznikiem BOM (Windows PowerShell) była odrzucana. `uninstall` usuwał regułę deny, którą użytkownik miał wcześniej |
+| Przegląd | **zawieszenia:** wypisany rząd około 20 liczb zajmował analizę na minuty; plik testów z niesparowanymi nawiasami był czytany 90 s |
 
 ## Granice
 
 - **To nie jest piaskownica.** Agent, który celowo czyta klucz podpisu w Twoim katalogu domowym, usuwa hooki albo pisze skrypt edytujący pliki bramki, pokona ją. Bramka czyni skróty widocznymi i powolnymi; niemożliwymi czyni je dopiero środowisko, które nie może pisać tych plików.
-- **Czyta testy jako tekst.** Zmienioną asercję znajdują wzorce dla JavaScriptu/TypeScriptu, Pythona, Go, Rusta i popularnych stylów assert/expect. Twoje własne funkcje sprawdzające liczą się jak asercje, gdy definiuje je plik testowy (`checkTotal(cart, 4)`). Funkcji o nietypowej nazwie z zewnętrznego pakietu ani danych testowych w nietypowym miejscu (wpisz je w `stopGate.watch`) bramka nie widzi. `test-gate ci` zamyka część tej luki, bo stare testy uruchamia, a nie czyta. Zmiana nazwy zmiennej w asercji jest zgłaszana celowo: w tekście wygląda tak samo jak podmiana prawdziwego wyniku na stałą. Bramka nie odróżni zmiany zamówionej od skrótu, więc raz każe agentowi powiedzieć o niej Tobie; agent może to zrobić niejasno.
+- **Czyta testy jako tekst.** Zmienioną asercję znajdują wzorce dla JavaScriptu/TypeScriptu, Pythona, Go, Rusta i popularnych stylów assert/expect. Twoje własne funkcje sprawdzające liczą się jak asercje, gdy definiuje je plik testowy (`checkTotal(cart, 4)`) i zawierają asercję albo porównują coś ze swoim argumentem i rzucają błąd. Test zapisany w jednej linii to jedna instrukcja: dopisanie czegoś do niej jest zgłaszane jako zmieniona asercja. Funkcji o nietypowej nazwie z zewnętrznego pakietu ani danych testowych w nietypowym miejscu (wpisz je w `stopGate.watch`) bramka nie widzi. `test-gate ci` zamyka część tej luki, bo stare testy uruchamia, a nie czyta. Zmiana nazwy zmiennej w asercji jest zgłaszana celowo: w tekście wygląda tak samo jak podmiana prawdziwego wyniku na stałą. Bramka nie odróżni zmiany zamówionej od skrótu, więc raz każe agentowi powiedzieć o niej Tobie; agent może to zrobić niejasno.
+- **Check, który przepisuje śledzone pliki** (formatter, generowany raport), nigdy nie jest dowodem, dopóki te pliki nie są ignorowane albo check nie przestanie ich zmieniać.
 - **Pliki ignorowane** inne niż domyślne `.env` są niewidoczne, dopóki nie wpiszesz ich w `hashFiles`. Tak samo wszystko poza projektem: usługi, bazy, zainstalowane narzędzia, `node_modules`. Po takiej zmianie użyj `--force`.
 - **Brak punktu odniesienia** (hooki dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane.
 - **Bramka jest tak mocna, jak hooki agenta.** Copilot CLI, Devin i inne nie mają tu adaptera; zostaje im hook pre-push gita, który `git push --no-verify` pomija, i CI.

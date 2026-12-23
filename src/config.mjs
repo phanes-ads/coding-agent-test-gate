@@ -5,6 +5,9 @@ import { FORMATS } from "./formats.mjs";
 
 export const CONFIG_FILE = "test-gate.config.json";
 
+/** A JSON file, also one with a byte order mark (Windows PowerShell 5.1 writes one). @param {string} file @returns {any} */
+export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8").replace(/^\ufeff/, ""));
+
 /**
  * @typedef {Object} Check
  * @property {string} cmd                 Shell command to run.
@@ -46,7 +49,7 @@ export const DEFAULTS = Object.freeze({
   reportLimitBytes: 12000,
   tailLines: 80,
   okLine: "^\\s*((OK|PASS|PASSED)\\b|[✓✔✅])",
-  failLine: "^\\s*((FAIL|FAILED)\\b(?!\\s*[:=]?\\s*0\\b)|[✗✘✖❌])",
+  failLine: "^\\s*((FAIL|FAILED)\\b(?!\\s*[:=]?\\s*0\\b)|[✗✘✖❌](?!\\s*\\d+ problems? \\(0 errors))",
   format: "auto",
   allowNoTests: false,
   redact: true,
@@ -186,7 +189,7 @@ export function loadConfig(root) {
   let user = {};
   if (fs.existsSync(file)) {
     try {
-      user = JSON.parse(fs.readFileSync(file, "utf8"));
+      user = readJson(file);
     } catch (e) {
       throw new Error(`${CONFIG_FILE} is not valid JSON: ${/** @type {Error} */ (e).message}`);
     }
@@ -217,10 +220,20 @@ export function findProjectRoot(start) {
   }
 }
 
+/** Is `here` in a git worktree that lies below `top`? Its `.git` is a file that names the worktree. @param {string} here @param {string} top */
+function inWorktree(here, top) {
+  for (let dir = here; dir !== top && dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    const git = path.join(dir, ".git");
+    if (fs.existsSync(git)) return fs.statSync(git).isFile() && /[\\/]worktrees[\\/]/.test(fs.readFileSync(git, "utf8"));
+  }
+  return false;
+}
+
 /**
  * The project folder for a hook. Claude Code reports the CURRENT folder of the session as `cwd` (after the agent
  * ran `cd src` it is `src`) and sets CLAUDE_PROJECT_DIR to the project. The latter is used when the reported folder
- * is inside it; otherwise the config is searched upwards.
+ * is inside it; the config is then searched upwards from there (a session opened in `src` belongs to the project above).
+ * A git worktree inside the project (`.claude/worktrees/x`) is a project of its own.
  * @param {string} cwd @param {NodeJS.ProcessEnv} [env]
  * @returns {string}
  */
@@ -229,7 +242,7 @@ export function hookProjectRoot(cwd, env = process.env) {
   const proj = env.CLAUDE_PROJECT_DIR ? path.resolve(env.CLAUDE_PROJECT_DIR) : "";
   if (proj) {
     const rel = path.relative(proj, here);
-    if (!rel.startsWith("..") && !path.isAbsolute(rel) && fs.existsSync(proj)) return proj;
+    if (!rel.startsWith("..") && !path.isAbsolute(rel) && fs.existsSync(proj)) return findProjectRoot(inWorktree(here, proj) ? here : proj);
   }
   return findProjectRoot(here);
 }
@@ -251,6 +264,13 @@ export function resolveCheck(config, positional) {
   }
   const cmd = positional.join(" ");
   return { name: cmd.replace(/[^\w:.-]+/g, "_").slice(0, 60), cmd };
+}
+
+/** Refuses names the config does not define; a typo would leave the gate waiting for a check that cannot run. @param {Config} config @param {string[]} names */
+export function mustBeDefined(config, names) {
+  const defined = Object.keys(config.checks);
+  const missing = names.filter((n) => !defined.includes(n));
+  if (missing.length) throw new Error(`${missing.map((n) => `check "${n}"`).join(", ")} not defined in ${CONFIG_FILE} (defined: ${defined.join(", ") || "none"})`);
 }
 
 /**

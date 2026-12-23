@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig, resolveCheck, findProjectRoot, CONFIG_FILE } from "./config.mjs";
+import { loadConfig, mustBeDefined, resolveCheck, findProjectRoot, requiredChecks, CONFIG_FILE } from "./config.mjs";
 import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
 import { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
@@ -85,6 +85,8 @@ export function parseArgs(argv) {
       out.agent = a.slice("--agent=".length);
       if (!Object.hasOwn(AGENTS, out.agent)) return { ...out, error: `unknown agent: ${out.agent} (${Object.keys(AGENTS).join(", ")})` };
     } else if (a.startsWith("--scope=")) out.scope = a.slice("--scope=".length);
+    // which deny rules the user had before --protect, for the uninstallation; the guard itself ignores it
+    else if (a.startsWith("--had=")) continue;
     else if (a.startsWith("--command=")) out.commandName = a.slice("--command=".length);
     else if (a.startsWith("--")) return { ...out, error: `unknown option: ${a}` };
     else out.positional.push(a);
@@ -180,6 +182,11 @@ export async function main(argv, io = {}) {
         const r = runPrePush({ root: findProjectRoot(root), config: loadConfig(findProjectRoot(root)), checks: args.checks });
         if (r.stderr) stderr.write(r.stderr);
         return r.ok ? 0 : 1;
+      }
+      if (target === "install" && args.scope !== "user") {
+        const config = loadConfig(root);
+        // without a config yet there is nothing to compare the names with
+        if (Object.keys(config.checks).length) mustBeDefined(config, requiredChecks(config, args.checks));
       }
       // the config can ask the hook to run the checks; the installed hook then needs the longer time limit
       if (target === "install" && args.run === undefined && loadConfig(root).stopGate?.run === true) args.run = true;

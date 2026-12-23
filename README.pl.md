@@ -47,7 +47,7 @@ Naprawia czerwony zestaw, zmieniając to, czego oczekuje test. Ty dostajesz to, 
 | kończy bez uruchomienia testów albo edytuje po ich zaliczeniu | odsyła go do pracy |
 | kończy z padającymi testami | odsyła go razem z błędami |
 | zmienia oczekiwane wartości, dane testowe, snapshoty lub ustawienia testów, dodaje pominięcia albo mocki | odsyła go raz i pokazuje Ci starą wersję |
-| usuwa testy | odsyła go: przechodzi mniej testów niż wcześniej |
+| usuwa testy | odsyła go raz: przechodzi mniej testów niż wcześniej |
 | przepisuje sam check (`npm test` zmienia się w `exit 0`) | odrzuca edycję albo odsyła go do pracy |
 | powtarza czerwony zestaw, aż będzie zielony | mówi Ci, że wynik jest niestabilny |
 | poddaje się albo nie może spełnić checka | pozwala skończyć i ostrzega Cię, że praca jest niezweryfikowana |
@@ -66,8 +66,10 @@ Naprawia czerwony zestaw, zmieniając to, czego oczekuje test. Ty dostajesz to, 
 | Agent tylko odpowiedział na pytanie | zatrzymany w **0 z 20** |
 
 Po każdym przebiegu cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów.
-Pierwsza runda znalazła luki, które naprawiliśmy przed drugą; wiersze 1 i 3 pochodzą z drugiej rundy. Mała zmiana trwała około 20 sekund dłużej niż bez bramki.
-Gdy w Expressie pada naraz 173 testów, agent czyta 12 KB zamiast logu 266 KB.
+Wiersze 1 i 3 pochodzą z drugiej rundy (110 przebiegów), po naprawieniu luk z pierwszej (90 przebiegów); pozostałe obejmują obie. Ostatnie 10 przebiegów powtórzyło dwa przypadki na Clicku po jeszcze jednej poprawce. Mała zmiana trwała od 19 do 26 sekund dłużej niż bez bramki (mediany).
+Gdy w Expressie padają naraz 173 testy, agent czyta 12 KB zamiast logu 266 KB.
+
+**Gdzie zawiodło.** W pierwszej rundzie nie zauważyło żadnego z 5 zmienionych wierszy `parametrize` w Clicku, a w Codexie odsyłało agentów z powodu zdrowego zestawu, który psuła tylko piaskownica. Późniejszy przegląd znalazł fałszywe zaliczenia w monorepo. Wszystko jest naprawione i ma testy; pełna lista jest w [szczegółach](docs/reference.pl.md#co-poszło-źle-w-naszych-testach).
 
 ## W CI
 
@@ -85,7 +87,7 @@ Kilka narzędzi zatrzymuje "zrobione" agenta. Różni je to, co uznają za dowó
 | | Co jest dowodem | Pokazuje zmiany w testach | Agenci | Wybierz, gdy |
 |---|---|---|---|---|
 | **test-gate** | podpisane zaliczenie dla dokładnie tego kodu na dysku | oczekiwane wartości, pominięcia, usunięte testy, dane testowe, snapshoty, mocki | Claude Code, Codex, Gemini CLI, Cursor | chcesz dowodu i wiedzy, kiedy ruszono testy |
-| [doneguard](https://github.com/abranchesia/doneguard) | checki, które sam uruchamia dla zmienionych plików | pominięcia, usunięte testy, uciszone błędy typów | 9 agentów, macOS i Linux | chcesz testów przeglądarki i bazy danych |
+| [doneguard](https://github.com/abranchesia/doneguard) | checki, które sam uruchamia dla zmienionych plików | pominięcia, usunięte testy, uciszone błędy typów | 10 agentów i edytorów, macOS i Linux | chcesz testów przeglądarki i bazy danych |
 | [Probity](https://github.com/nizos/probity) | każda edycja trzyma się Twoich reguł | przez Twoje reguły | Claude Code, Codex, Copilot CLI | chcesz dyscypliny "najpierw test" |
 | [groundtruth](https://github.com/vnmoorthy/groundtruth) | dowód w turze agenta | nie | Claude Code | chcesz audytu starych sesji |
 | [claude-verify-before-stop](https://github.com/ianymu/claude-verify-before-stop) | świeża linia "zweryfikowano" w logu | nie | Claude Code | chcesz najmniejszego możliwego hooka |
@@ -114,7 +116,7 @@ W repo jest [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Skopiuj folde
 ## Rozwój
 
 ```sh
-npm test      # 412 testów, node:test, bez zależności
+npm test      # 457 testów, node:test, bez zależności
 ```
 
 ## Licencja

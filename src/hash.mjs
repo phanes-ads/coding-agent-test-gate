@@ -85,11 +85,14 @@ const posix = (p) => p.split(path.sep).join("/");
 export function isDirty(root, config) {
   if (!isGitWorkTree(root) || rootIsIgnored(root)) return null;
   const logsRel = posix(path.relative(root, path.resolve(root, config.logsDir)));
+  // unlike ls-files, `git status --porcelain` names every file from the top of the repository
+  const prefix = git(root, ["rev-parse", "--show-prefix"]).toString().trim();
   const entries = git(root, ["status", "--porcelain", "-z", "--untracked-files=all", "--", "."])
     .toString()
     .split("\0")
     .filter(Boolean)
-    .map((e) => e.slice(3));
+    .map((e) => e.slice(3))
+    .map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f));
   return entries.some((p) => !(logsRel && (p === logsRel || p.startsWith(logsRel + "/"))));
 }
 
@@ -125,13 +128,12 @@ function digestEntry(abs) {
  * staging or committing the same content gives the same result. It also looks where `git diff` does not:
  * submodules, untracked nested repositories, and files flagged assume-unchanged or skip-worktree.
  * @param {string} root @param {string} logsRel
+ * @param {Map<string, string>} [files] collects "path -> mode + content id"
  * @returns {string}
  */
-function gitContent(root, logsRel) {
+function gitContent(root, logsRel, files = new Map()) {
   const list = (/** @type {string[]} */ args) => git(root, args).toString().split("\0").filter(Boolean);
   const inLogs = (/** @type {string} */ f) => !!logsRel && (f === logsRel || f.startsWith(logsRel + "/"));
-  /** @type {Map<string, string>} */
-  const files = new Map();
   /** @type {Map<string, string>} path -> mode, for files whose content must be read from disk */
   const read = new Map();
 
@@ -145,7 +147,7 @@ function gitContent(root, logsRel) {
     } else if (tag === "S" || tag !== tag.toUpperCase()) read.set(file, mode); // git was told not to look at it
     else files.set(file, `${mode} ${id}`);
   }
-  const raw = list(["diff-files", "--raw", "-z", "--no-renames", "--ignore-submodules=all"]);
+  const raw = list(["diff-files", "--raw", "-z", "--no-renames", "--ignore-submodules=all", "--relative"]);
   for (let i = 0; i + 1 < raw.length; i += 2) {
     const file = raw[i + 1];
     if (inLogs(file)) continue;
@@ -187,7 +189,9 @@ function gitContent(root, logsRel) {
     /** @type {string[]} */
     let ids = [];
     try {
-      ids = git(root, ["hash-object", "--stdin-paths"], regular.join("\n") + "\n").toString().trim().split("\n");
+      // hash-object reads its list from the top of the repository, wherever it is started
+      const [top, prefix = ""] = git(root, ["rev-parse", "--show-toplevel", "--show-prefix"]).toString().split(/\r?\n/);
+      ids = git(top, ["hash-object", "--stdin-paths"], regular.map((f) => prefix + f).join("\n") + "\n").toString().trim().split("\n");
     } catch {
       // a file that git cannot read: fall through to our own digest
     }
@@ -206,14 +210,15 @@ function gitContent(root, logsRel) {
  * The logs directory is excluded, otherwise every run would invalidate its own cache.
  * @param {string} root
  * @param {{logsDir: string, hashFiles: string[], hashEnv?: string[]}} config
+ * @param {Map<string, string>} [files] collects what every file contributed, to name the ones that changed (git only)
  * @returns {string} hex sha256
  */
-export function computeTreeHash(root, config) {
+export function computeTreeHash(root, config, files) {
   const h = crypto.createHash("sha256");
   const logsRel = posix(path.relative(root, path.resolve(root, config.logsDir)));
 
   if (isGitWorkTree(root) && !rootIsIgnored(root)) {
-    h.update("MODE=git\n" + gitContent(root, logsRel));
+    h.update("MODE=git\n" + gitContent(root, logsRel, files));
     // A project in a subfolder of a repository can depend on its neighbours: a new commit there counts too.
     if (git(root, ["rev-parse", "--show-prefix"]).toString().trim()) {
       try {

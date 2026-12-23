@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readJson } from "./config.mjs";
 
 /**
  * Everything that differs between the agents: where their hooks are configured, what the events are called, what comes in
@@ -109,7 +110,7 @@ const fileOf = (agent, scope, root, home) => path.join(scope === "user" ? home :
 function readSettings(file) {
   if (!fs.existsSync(file)) return {};
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return readJson(file);
   } catch {
     throw new Error(`${file} is not valid JSON; fix it first, nothing was changed`);
   }

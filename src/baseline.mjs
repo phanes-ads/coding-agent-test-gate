@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { resolveCheck } from "./config.mjs";
+import { readJson, resolveCheck } from "./config.mjs";
 import { computeTreeHash } from "./hash.mjs";
 import { snapshot } from "./integrity.mjs";
 import { lastResult } from "./run.mjs";
@@ -72,24 +72,69 @@ export function readBaseline(root, sessionId) {
  * @returns {Record<string, string>|null}
  */
 export function packageScripts(root, cmd) {
-  const called = (/** @type {string} */ c) => [...c.matchAll(/(?:^|[\s;&|(])(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?([\w:.-]+)/g)].map((m) => m[1]);
-  const queue = called(cmd);
-  if (!queue.length) return null;
-  try {
-    const scripts = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).scripts || {};
-    /** @type {Record<string, string>} */
-    const out = {};
-    for (let name = queue.shift(); name !== undefined; name = queue.shift()) {
-      for (const k of [`pre${name}`, name, `post${name}`]) {
-        if (typeof scripts[k] !== "string" || !Object.hasOwn(scripts, k) || Object.hasOwn(out, k)) continue;
-        out[k] = scripts[k];
-        queue.push(...called(scripts[k]));
+  /** @type {Map<string, Record<string, any>>} */
+  const files = new Map();
+  /** @param {string} dir */
+  const scriptsOf = (dir) => {
+    if (!files.has(dir)) {
+      try {
+        files.set(dir, readJson(path.join(root, dir, "package.json")).scripts || {});
+      } catch {
+        return null;
       }
     }
-    return out;
-  } catch {
-    return null;
+    return files.get(dir);
+  };
+  const queue = scriptCalls(cmd, "");
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (let call = queue.shift(); call; call = queue.shift()) {
+    const { dir, name } = call;
+    const scripts = scriptsOf(dir);
+    if (!scripts) continue;
+    for (const k of [`pre${name}`, name, `post${name}`]) {
+      const key = dir ? `${dir}/package.json ${k}` : k;
+      if (typeof scripts[k] !== "string" || !Object.hasOwn(scripts, k) || Object.hasOwn(out, key)) continue;
+      out[key] = scripts[k];
+      queue.push(...scriptCalls(scripts[k], dir));
+    }
   }
+  return files.size ? out : null;
+}
+
+/** Options of npm, pnpm, yarn and bun that take the next word: the first group names the folder of the package.json. */
+const FOLDER_OPTION = /^(--prefix|-C|--cwd|--dir)(?:=(.*))?$/;
+const VALUE_OPTION = /^(--workspace|--filter|-F|--loglevel)$/;
+
+/**
+ * The package.json scripts a command starts, and the folder each belongs to: `npm run -s test`, `npm --prefix web test`,
+ * `cd web && npm test`.
+ * @param {string} cmd @param {string} from folder the command starts in, relative to the project
+ * @returns {{dir: string, name: string}[]}
+ */
+function scriptCalls(cmd, from) {
+  const calls = [];
+  let here = from;
+  const join = (/** @type {string} */ dir, /** @type {string} */ to) => path.posix.join(dir, to.replace(/\\/g, "/")).replace(/^\.$|\/$/, "");
+  for (const part of cmd.split(/&&|[;|&()\n]/)) {
+    const words = part.replace(/["']/g, " ").split(/\s+/).filter(Boolean);
+    if (words[0] === "cd" && words.length > 1) here = join(here, words[words[1] === "/d" ? 2 : 1] ?? "");
+    for (let i = 0; i < words.length; i++) {
+      if (!/^(npm|pnpm|yarn|bun)$/.test(words[i])) continue;
+      const npm = words[i] === "npm";
+      let dir = here;
+      for (i++; i < words.length; i++) {
+        const folder = words[i].match(FOLDER_OPTION);
+        if (folder) dir = join(here, folder[2] ?? words[++i] ?? "");
+        else if (VALUE_OPTION.test(words[i]) || (npm && words[i] === "-w")) i++;
+        else if (!words[i].startsWith("-") && !/^run(-script)?$/.test(words[i])) {
+          calls.push({ dir, name: npm && /^(t|tst)$/.test(words[i]) ? "test" : words[i] });
+          break;
+        }
+      }
+    }
+  }
+  return calls;
 }
 
 /**
@@ -107,6 +152,7 @@ export function checkDefinition(config, name, root) {
     okLine: c.okLine ?? config.okLine ?? null,
     failLine: c.failLine ?? config.failLine ?? null,
     format: c.format ?? config.format ?? null,
+    allowNoTests: c.allowNoTests ?? config.allowNoTests ?? null,
   };
 }
 
@@ -189,18 +235,33 @@ export function readTold(root, sessionId) {
 }
 
 /**
+ * Findings the gate already let go of in this session: it does not block for exactly the same one again.
+ * @param {string} root @param {string | undefined} sessionId
+ * @returns {string[]}
+ */
+export function readSeen(root, sessionId) {
+  try {
+    const { seen } = JSON.parse(fs.readFileSync(blockPath(root, sessionId), "utf8"));
+    return Array.isArray(seen) ? seen : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * @param {string} root @param {string | undefined} sessionId @param {string | null} signature  null clears it
  * @param {string | null} [told]  digest of the weakened tests the agent was told about; it outlives the signature
+ * @param {string[]} [seen]  findings the gate let go of
  */
-export function writeLastBlock(root, sessionId, signature, told = null) {
+export function writeLastBlock(root, sessionId, signature, told = null, seen = []) {
   const file = blockPath(root, sessionId);
   try {
-    if (signature === null && told === null) {
+    if (signature === null && told === null && !seen.length) {
       fs.rmSync(file, { force: true });
       return;
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ signature, told, at: new Date().toISOString() }));
+    fs.writeFileSync(file, JSON.stringify({ signature, told, seen: seen.slice(-50), at: new Date().toISOString() }));
   } catch {
     // never fail the hook because of bookkeeping
   }

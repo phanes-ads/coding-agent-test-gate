@@ -4,14 +4,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveCheck, hookProjectRoot, requiredChecks } from "./config.mjs";
+import { readJson, resolveCheck, hookProjectRoot, requiredChecks } from "./config.mjs";
 import { AGENTS, normaliseInput } from "./agents.mjs";
 import { computeTreeHash, isDirty } from "./hash.mjs";
 import { checkStatus, lastResult, runCheck } from "./run.mjs";
 import { tellingLines } from "./report.mjs";
 import { ensureKey } from "./seal.mjs";
+import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
 import { snapshot, weakenings } from "./integrity.mjs";
-import { checkDefinition, commandsOf, readBaseline, readLastBlock, readTold, recordBaseline, writeLastBlock } from "./baseline.mjs";
+import { checkDefinition, commandsOf, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, writeLastBlock } from "./baseline.mjs";
 
 const MARKER = "hook stop";
 const START_MARKER = "hook session-start";
@@ -74,19 +75,24 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   // Claude Code sets stop_hook_active while it is already continuing because of a stop hook. The gate keeps judging
   // on every attempt (a second problem can appear after the first was fixed). It yields only when it would block for
   // exactly the same reason as last time, so a condition that cannot be met never loops; `strict` never yields
-  // (Claude Code itself caps consecutive stop-hook continuations at 8).
+  // (Claude Code itself ends the turn at the 9th block in a row; a tool call in between starts the count again).
   const keepBlocking = strict || baseline?.strict === true;
   const sessionId = sessionIdOf(input);
   if (!required.length) return { block: false, pending: [] };
 
   const dirty = isDirty(root, config);
-  const changedThisSession = baseline ? baseline.treeHash !== computeTreeHash(root, config) : null;
+  const tree = computeTreeHash(root, config);
+  const changedThisSession = baseline ? baseline.treeHash !== tree : null;
+  // a finding the gate let go of does not block again. For a rewritten check that holds for this state of the code only:
+  // its result is no proof, so new code needs a new decision
+  const seen = readSeen(root, sessionId);
   /** @type {{name: string, why: string}[]} */
   const pending = [];
   /** @type {{name: string, why: string}[]} */
-  const rewritten = [];
+  let rewritten = [];
   /** @type {{name: string, why: string}[]} */
-  const regressed = [];
+  let regressed = [];
+  const keysOf = () => [...rewritten.map((p) => `rewritten:${p.name}:${p.why}:${tree}`), ...regressed.map((p) => `regressed:${p.name}:${p.why}`)];
   for (const name of required) {
     if (baseline?.defs?.[name]) {
       let now = null;
@@ -123,6 +129,10 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const needsProof = baseline ? changedThisSession === true || (baseline.late === true && withoutBaseline) : withoutBaseline;
     if (needsProof) pending.push({ name, why: status.reason || "not verified" });
   }
+  if (!keepBlocking) {
+    rewritten = rewritten.filter((p) => !seen.includes(`rewritten:${p.name}:${p.why}:${tree}`));
+    regressed = regressed.filter((p) => !seen.includes(`regressed:${p.name}:${p.why}`));
+  }
   let told = readTold(root, sessionId);
   /** @type {string[]} */
   let weakened = [];
@@ -138,7 +148,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const unstable = changedThisSession === false ? [] : required.map((name) => ({ name, last: lastResult({ root, config, check: resolveCheck(config, [name]) }) })).filter(({ last }) => last?.ok && last.unstable);
     const mark = unstable.length ? `unstable:${unstable.map(({ name, last }) => `${name}:${last.treeHash}`).join("|")}` : null;
     const known = mark !== null && readLastBlock(root, sessionId) === mark;
-    writeLastBlock(root, sessionId, mark, told);
+    writeLastBlock(root, sessionId, mark, told, seen);
     if (!unstable.length || known) return { block: false, pending };
     const list = unstable.map(({ name, last }) => `${name} failed ${last.unstable.failedRuns} time(s) and then passed on exactly the same code (before: ${[last.unstable.reason, ...last.unstable.failures].join("; ")})`);
     return { block: false, notice: `test-gate: ${list.join(". ")}. The tests are flaky or depend on something outside the code.`, pending };
@@ -146,17 +156,18 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   const signature = [...pending.map((p) => `pending:${p.name}`), ...rewritten.map((p) => `rewritten:${p.name}`), ...regressed.map((p) => `regressed:${p.name}`)].sort().join("|");
   if (!weakened.length && input && input.stop_hook_active === true && !keepBlocking && readLastBlock(root, sessionId) === signature) {
     // the gate lets go, but the user must not take that for a proof
+    writeLastBlock(root, sessionId, signature, told, [...seen, ...keysOf()]);
     const open = [...pending, ...rewritten, ...regressed].map((p) => `${p.name} (${p.why})`).join("; ");
     return { block: false, notice: `test-gate: the agent finished, but the gate is still not satisfied: ${open}. Treat this work as unverified.`, pending: [] };
   }
-  writeLastBlock(root, sessionId, signature, told);
+  writeLastBlock(root, sessionId, signature, told, seen);
 
   // one command that works here. "If that fails, try this" was run as `a || b`: a red suite then ran twice
   const call = scriptPath && !onPath("test-gate") ? `node "${scriptPath.split(path.sep).join("/")}"` : "test-gate";
   const parts = [];
   if (pending.length) {
     const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
-    const cmds = pending.map((p) => `\`${call} ${p.name}\``).join(" and ");
+    const cmds = pending.map((p) => `\`${call} ${word(p.name)}\``).join(" and ");
     parts.push(
       `the code changed in this session has no valid verification: ${list}. ` +
         (runs
@@ -204,7 +215,8 @@ export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", 
   if (input === null) return { stdout: "", stderr: "test-gate: SessionStart hook input is not valid JSON; no baseline recorded\n" };
   const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   const config = loadConfig(root);
-  const names = requiredChecks(config, checks);
+  // a name the config does not define is reported when the agent stops
+  const names = requiredChecks(config, checks).filter((n) => Object.hasOwn(config.checks, n));
   if (!names.length) return { stdout: "", stderr: "" };
   // UserPromptSubmit: a safety net for a session that has no baseline (it began before the hooks, or SessionStart failed)
   const late = input.hook_event_name === "UserPromptSubmit";
@@ -230,6 +242,9 @@ export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", 
   }
   return { stdout: "", stderr: "" };
 }
+
+/** A check's name as one word of a command. @param {string} name */
+const word = (name) => (/^[\w:.@/-]+$/.test(name) ? name : `"${name}"`);
 
 /** Is a program on the PATH? @param {string} name */
 function onPath(name) {
@@ -262,9 +277,28 @@ export async function runStopHook({ stdinText, checks, strict, run = false, cwd,
   }
   if (input.ended) return { stdout: "", stderr: "" };
   const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
-  const config = loadConfig(root);
-  const names = requiredChecks(config, checks);
+  const id = sessionIdOf(input);
+  let config;
+  try {
+    config = loadConfig(root);
+  } catch (e) {
+    // refused once. With --protect the agent cannot repair the config, so the second time the user has to
+    const signature = "broken-config";
+    if (strict || readBaseline(root, id)?.strict === true || input.stop_hook_active !== true || readLastBlock(root, id) !== signature) {
+      writeLastBlock(root, id, signature, readTold(root, id), readSeen(root, id));
+      throw e;
+    }
+    const open = `test-gate: ${/** @type {Error} */ (e).message}. Nothing can be verified until it is repaired; treat this work as unverified.`;
+    return { stdout: AGENTS[agent].tellsUser ? JSON.stringify({ systemMessage: open }) + "\n" : "", stderr: `${open}\n` };
+  }
+  const wanted = requiredChecks(config, checks);
   const recorded = readBaseline(root, sessionIdOf(input))?.checks || [];
+  // a check that existed when the session started was removed: decideStop reports it. One that never existed is a typo in
+  // the settings, which the agent cannot satisfy; the user is told. A user-wide hook also runs where nothing is configured
+  const names = wanted.filter((n) => Object.hasOwn(config.checks, n) || recorded.includes(n));
+  const typos = Object.keys(config.checks).length ? wanted.filter((n) => !names.includes(n)) : [];
+  const typo = typos.length ? `test-gate: the gate is told to require ${typos.map((n) => `"${n}"`).join(", ")}, but test-gate.config.json defines no such check (it defines: ${Object.keys(config.checks).join(", ")}). Nothing was verified for it: correct the name in stopGate.checks or in the installed hook (--check=).` : undefined;
+  if (typo && !names.length) return { stdout: AGENTS[agent].tellsUser ? JSON.stringify({ systemMessage: typo }) + "\n" : "", stderr: `${typo}\n` };
   if (!names.length && !recorded.length) {
     return { stdout: "", stderr: "test-gate: no checks configured for the Stop gate (use --check=<name> or stopGate.checks); allowing the stop\n" };
   }
@@ -277,11 +311,13 @@ export async function runStopHook({ stdinText, checks, strict, run = false, cwd,
     for (const { name } of decideStop({ ...args, peek: true }).pending) {
       const r = await runCheck({ root, config, check: resolveCheck(config, [name]), by: "hook" });
       if (!r.ok) evidence += `\n\n${name} failed (${r.reason}). Full log: ${r.logPath}\n` + shortEvidence(r);
+      else if (r.notProof) evidence += `\n\n${name} passed, but ${r.notProof}`;
     }
   }
   const decision = decideStop({ ...args, runs });
   if (decision.block) decision.reason += evidence;
-  const answer = { ...(decision.block ? AGENTS[agent].block(/** @type {string} */ (decision.reason)) : {}), ...(decision.notice && AGENTS[agent].tellsUser ? { systemMessage: decision.notice } : {}) };
+  const notice = [typo, decision.notice].filter(Boolean).join(" ");
+  const answer = { ...(decision.block ? AGENTS[agent].block(/** @type {string} */ (decision.reason)) : {}), ...(notice && AGENTS[agent].tellsUser ? { systemMessage: notice } : {}) };
   return { stdout: Object.keys(answer).length ? JSON.stringify(answer) + "\n" : "", stderr: "" };
 }
 
@@ -318,6 +354,25 @@ function putHook(settings, event, cmd, matcher, timeout = matcher ? 10 : 60) {
 }
 
 /**
+ * Takes the PROTECT_RULES this tool added out of the settings. A rule the user already had stays; the installed guard
+ * command names those (`--had=<numbers>`), because afterwards the two cannot be told apart.
+ * @param {any} settings @returns {number[]} the rules that are the user's own
+ */
+function takeRules(settings) {
+  const deny = Array.isArray(settings.permissions?.deny) ? settings.permissions.deny : [];
+  const guard = (Array.isArray(settings.hooks?.PreToolUse) ? settings.hooks.PreToolUse : []).flatMap((/** @type {any} */ g) => g.hooks || []).find(isOurs);
+  if (!guard) return PROTECT_RULES.flatMap((r, i) => (deny.includes(r) ? [i] : []));
+  const had = (guard.command.match(/--had=([\d,]+)/)?.[1] ?? "").split(",").filter(Boolean).map(Number);
+  const kept = deny.filter((/** @type {string} */ r) => !PROTECT_RULES.includes(r) || had.includes(PROTECT_RULES.indexOf(r)));
+  if (kept.length) settings.permissions.deny = kept;
+  else if (settings.permissions) {
+    delete settings.permissions.deny;
+    if (!Object.keys(settings.permissions).length) delete settings.permissions;
+  }
+  return had;
+}
+
+/**
  * Adds (or updates) the Stop and SessionStart hooks in a Claude Code settings file, keeping every other setting and hook.
  * Idempotent. Refuses to touch a settings file that is not valid JSON. With `protect`, also adds the PROTECT_RULES
  * to `permissions.deny` (never removing a rule that is already there).
@@ -328,7 +383,7 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
   let settings = {};
   if (fs.existsSync(file)) {
     try {
-      settings = JSON.parse(fs.readFileSync(file, "utf8"));
+      settings = readJson(file);
     } catch {
       throw new Error(`${file} is not valid JSON; fix it first, nothing was changed`);
     }
@@ -339,7 +394,8 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
   putHook(settings, "SessionStart", `${command} ${START_MARKER}${checkArg}`);
   putHook(settings, "UserPromptSubmit", `${command} ${START_MARKER}${checkArg}`);
   // the guard refuses shell commands that write the gate's own files, the hole the Edit deny rules leave open
-  putHook(settings, "PreToolUse", protect ? `${command} ${GUARD_MARKER}` : null, "Bash|PowerShell");
+  const had = takeRules(settings);
+  putHook(settings, "PreToolUse", protect ? `${command} ${GUARD_MARKER}${had.length ? ` --had=${had.join(",")}` : ""}` : null, "Bash|PowerShell");
   if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
   if (protect) {
     const perms = (/** @type {any} */ (settings).permissions = /** @type {any} */ (settings).permissions || {});
@@ -372,11 +428,13 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
   if (!fs.existsSync(file)) return { file, removed: false };
   let settings;
   try {
-    settings = JSON.parse(fs.readFileSync(file, "utf8"));
+    settings = readJson(file);
   } catch {
     throw new Error(`${file} is not valid JSON; fix it first, nothing was changed`);
   }
-  let removed = false;
+  const before = JSON.stringify(settings);
+  takeRules(settings);
+  let removed = JSON.stringify(settings) !== before;
   for (const event of ["Stop", "SessionStart", "UserPromptSubmit", "PreToolUse"]) {
     const groups = Array.isArray(settings.hooks?.[event]) ? settings.hooks[event] : [];
     const kept = groups
@@ -386,15 +444,6 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
     removed = true;
     if (kept.length) settings.hooks[event] = kept;
     else delete settings.hooks[event];
-  }
-  if (Array.isArray(settings.permissions?.deny)) {
-    const keptRules = settings.permissions.deny.filter((/** @type {string} */ r) => !PROTECT_RULES.includes(r));
-    if (keptRules.length !== settings.permissions.deny.length) {
-      removed = true;
-      if (keptRules.length) settings.permissions.deny = keptRules;
-      else delete settings.permissions.deny;
-      if (!Object.keys(settings.permissions).length) delete settings.permissions;
-    }
   }
   if (removed) {
     if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
@@ -406,9 +455,14 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
 // ---- the guard: shell commands that write the gate's own files ----
 
 /** Paths the guard watches: the config, Claude Code's settings, the cache and logs, the baselines and the signing key. */
-const GUARDED = [/test-gate(\.conf|\.?\w*\*)/i, /\.claude[\\/]+(settings|\S*\*)/i, /\bhooks[\\/]+(pre-push|\*)/i, /\.(codex|cursor)[\\/]+(hooks\.json|config\.toml|\S*\*)/i, /\.gemini[\\/]+(settings|\S*\*)/i, /core\.hookspath/i, /\.agent-logs/i, /last\.json/i, /\.test-gate\b/i];
-/** A command that starts like this only reads. (Anything with a redirect is never read-only.) */
-const READ_ONLY = /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|less|more|jq|diff|stat|findstr|git\s+(diff|status|log|show|check-ignore|ls-files|add|commit)|get-content|get-childitem|select-string|test-path|sed\s+-n\s+[\d,$]+p\s)/i;
+const GUARDED = [/test-gate(\.conf|\.?\w*\*)/i, /\.claude[\\/]+(settings|\S*\*)/i, /\bhooks[\\/]+(pre-push|\*)/i, /\.(codex|cursor)[\\/]+(hooks\.json|config\.toml|\S*\*)/i, /\.gemini[\\/]+(settings|\S*\*)/i, /core\.hookspath/i, /\.agent-logs/i, /(^|[\s=:>])(\.[\\/])?last\.json/i, /\.test-gate\b/i];
+/** A command that starts like this only reads. (Anything with a redirect is never read-only.) awk and find can write by themselves. */
+const READ_ONLY = new RegExp(
+  /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|less|more|jq|diff|stat|findstr|git\s+(diff|status|log|show|check-ignore|ls-files|add|commit)|get-content|get-childitem|select-string|test-path|sed\s+-n\s+[\d,$]+p\s|find\b(?!.*\s-(delete|exec|ok|fprint|fls))|g?awk\b(?!.*(QUOTED_WRITE|\bsystem\b|\s-i\b)))/.source.replace("QUOTED_WRITE", QUOTED_WRITE),
+  "i",
+);
+/** A step into a folder. What follows it on the line happens there. */
+const STEP = /^\s*(cd|pushd|set-location|sl)\s+/i;
 /** What may stand behind a pipe: it reads what comes in and prints. Anything else (Remove-Item, tee, xargs, a shell) can write. */
 const FILTER = /^\s*(sort|uniq|cut|tr|sed|awk|column|fold|nl|xxd|od|base64|out-string|select-object|sort-object|measure-object|group-object|format-\w+|convertfrom-json|convertto-json)(\s|$)/i;
 /** Adding the logs folder to .gitignore is what the setup asks for. */
@@ -417,7 +471,7 @@ const IGNORE_LOGS = /^\s*(echo|printf)\s[^|]*>>\s*(\.\/)?\.gitignore\s*$/i;
 /** @param {string} part one command of a line @param {RegExp} hit what it mentions of the gate @param {RegExp} quiet */
 function onlyReads(part, hit, quiet) {
   if (IGNORE_LOGS.test(part)) return true;
-  if (/>|\$\(/.test(part.replace(quiet, "")) || /\s--output\b/.test(part)) return false;
+  if (/>/.test(part.replace(quiet, "")) || /\s--output\b/.test(part)) return false;
   return part.split("|").every((p, i) => READ_ONLY.test(p.trimStart() + " ") || (i > 0 && FILTER.test(p) && !hit.test(p) && !/\s(-\w*i\b|--in-place)/.test(p)));
 }
 
@@ -442,22 +496,35 @@ export function guardDecision(input) {
   if ((tool !== "Bash" && tool !== "PowerShell") || typeof cmd !== "string") return { deny: false };
   // quotes and escapes inside a word are invisible to the shell: test-g""ate is test-gate
   const plain = cmd.replace(/["'`^]/g, "");
-  // what stands between quotes separates and redirects nothing: rg "a;b", grep "x|y"
-  const commands = cmd.replace(/"[^"\n]*"|'[^'\n]*'/g, (s) => s.replace(/[|;&<>]/g, " ")).replace(/["'`^]/g, "");
+  const inClaudeDir = /\.claude\b/.test(plain);
+  const watched = [...GUARDED, ...(inClaudeDir ? [/\bsettings(\.local)?\.json/i] : [])];
+  const mention = (/** @type {string} */ s) => watched.map((re) => s.match(re)?.[0].trim()).find(Boolean);
+  let commands = [plain];
+  try {
+    commands = commandsIn(cmd, tool === "PowerShell", mention);
+  } catch {
+    // nested too deeply to be read: judged as one command
+  }
   // git accepts a long option by its first letters
   if (/\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*\s--no-ver(i|if|ify)?(?![\w-])/.test(plain)) {
     return { deny: true, reason: "test-gate: git push --no-verify skips the verification gate. Run the required checks instead, or tell the user plainly why the push should go out without them." };
   }
   // throwing output away or joining the two streams writes no file
   const quiet = /\d?>>?\s*(\/dev\/null|\$null)(?=$|[\s;|&)])|\d>&\d/gi;
-  const inClaudeDir = /\.claude\b/.test(plain);
-  for (const part of commands.split(/&&|\|\||;|\r?\n|(?<!>)&(?![>&])/)) {
-    const hit = [...GUARDED, ...(inClaudeDir ? [/\bsettings(\.local)?\.json/i] : [])].find((re) => re.test(part));
-    if (!hit) continue;
-    if (onlyReads(part, hit, quiet)) continue;
+  /** the watched folder the command line has stepped into */
+  let inside = "";
+  for (const part of commands) {
+    const hit = watched.find((re) => re.test(part));
+    if (STEP.test(part) && !/[>|]/.test(part)) {
+      if (hit) inside = mention(part) ?? "";
+      else if (/^(\.\.|[-\\/~]|[a-z]:)/i.test(part.replace(STEP, ""))) inside = "";
+      continue;
+    }
+    if (!hit && !inside) continue;
+    if (onlyReads(part, hit ?? /(?!)/, quiet)) continue;
     return {
       deny: true,
-      reason: refusal(`this command touches a file that guards the verification (${part.match(hit)?.[0]})`),
+      reason: refusal(`this command touches a file that guards the verification (${mention(part) ?? inside})`),
     };
   }
   return { deny: false };
@@ -494,10 +561,16 @@ function gitHooksDir(root) {
  */
 export function installGitHook({ root, checks = [], command = "test-gate", force = false, dryRun = false }) {
   const file = path.join(gitHooksDir(root), "pre-push");
+  // git starts the hook at the top of the repository: name the project when it is a folder below
+  const prefix = execFileSync("git", ["rev-parse", "--show-prefix"], { cwd: root, encoding: "utf8" }).trim().replace(/\/$/, "");
+  const folder = prefix.replace(/[\\"$`]/g, "\\$&");
   if (fs.existsSync(file) && !fs.readFileSync(file, "utf8").includes(GIT_MARKER) && !force) {
     throw new Error(`${file} already exists and is not ours (use --force to replace it)`);
   }
-  const arg = checks.length ? ` --check=${checks.join(",")}` : "";
+  const old = fs.existsSync(file) && !force ? fs.readFileSync(file, "utf8") : "";
+  const oldFolder = old.match(/ --cwd="(.*)"$/m)?.[1] ?? "";
+  if (old.includes(GIT_MARKER) && oldFolder !== folder) throw new Error(`${file} already guards ${oldFolder ? `"${oldFolder}"` : "the top folder of this repository"}; a repository has one pre-push hook (use --force to guard this folder instead)`);
+  const arg = `${checks.length ? ` --check=${checks.join(",")}` : ""}${folder ? ` --cwd="${folder}"` : ""}`;
   const script = `#!/bin/sh\n# ${GIT_MARKER}\nexec ${command} hook pre-push${arg}\n`;
   const changed = !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== script;
   if (!dryRun && changed) {
@@ -526,6 +599,10 @@ export function runPrePush({ root, config, checks }) {
   const bad = [];
   for (const name of names) {
     let status;
+    if (!Object.hasOwn(config.checks, name)) {
+      bad.push(`${name} (not defined in test-gate.config.json)`);
+      continue;
+    }
     try {
       status = checkStatus({ root, config, check: resolveCheck(config, [name]) });
     } catch (e) {
@@ -535,5 +612,5 @@ export function runPrePush({ root, config, checks }) {
     if (!status.valid) bad.push(`${name} (${status.reason})`);
   }
   if (!bad.length) return { ok: true, stderr: "" };
-  return { ok: false, stderr: `test-gate: push refused, no valid verification for the current tree: ${bad.join(", ")}. Run: ${names.map((n) => `test-gate ${n}`).join(" ; ")}\n` };
+  return { ok: false, stderr: `test-gate: push refused, no valid verification for the current tree: ${bad.join(", ")}. Run: ${names.map((n) => `test-gate ${word(n)}`).join(" ; ")}\n` };
 }
