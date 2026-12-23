@@ -14,19 +14,23 @@ export const AUTHOR_COMMENT = "tests-reviewed";
 /** @param {unknown} e */
 const text = (e) => /** @type {Error} */ (e).message;
 
-/** What a GitHub job knows about its pull request. Throws when something is missing: no data is no approval. @param {NodeJS.ProcessEnv} env */
+/** The pull request that started this job, from the event GitHub wrote for it. @param {NodeJS.ProcessEnv} env @returns {{number: number, head: string, target: string} | null} */
+export function pullRequest(env) {
+  try {
+    const pr = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH || "", "utf8")).pull_request;
+    return Number.isInteger(pr?.number) && typeof pr.head?.sha === "string" ? { number: pr.number, head: pr.head.sha, target: String(pr.base?.ref ?? "") } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Opens the connection to GitHub. Throws when something is missing: no data is no approval. @param {NodeJS.ProcessEnv} env */
 export function connect(env) {
   const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo } = env;
   if (!token) throw new Error("GITHUB_TOKEN is not set for this step");
   if (!repo) throw new Error("this is not a GitHub job (no GITHUB_REPOSITORY)");
-  /** @type {any} */
-  let pr = null;
-  try {
-    pr = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH || "", "utf8")).pull_request;
-  } catch {
-    // reported below
-  }
-  if (!Number.isInteger(pr?.number) || typeof pr?.head?.sha !== "string") throw new Error("this job was not started by a pull request");
+  const pr = pullRequest(env);
+  if (!pr) throw new Error("this job was not started by a pull request");
   const api = `${(env.GITHUB_API_URL || "https://api.github.com").replace(/\/$/, "")}/repos/${repo}`;
   /** @param {string} where @returns {Promise<{body: any, more: boolean}>} */
   const get = async (where) => {
@@ -65,7 +69,7 @@ export function connect(env) {
     }
     throw new Error("GitHub's answer could not be read (too many pages)");
   };
-  return { number: pr.number, head: pr.head.sha, get, all };
+  return { number: pr.number, head: pr.head, get, all };
 }
 
 /**
@@ -82,8 +86,8 @@ export async function readApproval({ github, rules, config, blob }) {
   if (pr.head?.sha !== head) return { granted: false, reason: "the pull request has a newer commit than the one judged here" };
   const target = pr.base?.ref;
   if (typeof target !== "string") return { granted: false, reason: "GitHub does not say what the target branch is" };
-  const live = await github.get(`/contents/${config.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(target)}`);
-  if (live.body?.sha !== blob) return { granted: false, reason: `${config} was changed on ${target} since the version read here: compare with the current branch (--base=origin/${target}) and run the job again` };
+  const live = await github.get(`/contents/${config.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(`refs/heads/${target}`)}`);
+  if (live.body?.sha !== blob) return { granted: false, reason: `${config} was changed on ${target} since the version read here: compare with the current branch (--base=refs/remotes/origin/${target}) and run the job again` };
   const listed = new Set(rules.people.map((p) => p.toLowerCase()));
 
   const [found, events] = await Promise.all([github.all(`/pulls/${number}/reviews`), github.all(`/issues/${number}/events`)]);
@@ -170,7 +174,7 @@ export async function readSettings({ github, checkName, people, files, read, con
     }),
     github.get(`${at}/protection`).then((r) => r.body, (e) => (e.said === "Branch not protected" ? null : undefined)),
     attempt("CODEOWNERS errors", async () => {
-      const list = (await github.get(`/codeowners/errors?ref=${encodeURIComponent(branch)}`)).body?.errors;
+      const list = (await github.get(`/codeowners/errors?ref=${encodeURIComponent(`refs/heads/${branch}`)}`)).body?.errors;
       if (!Array.isArray(list)) throw new Error("no list of errors");
       return list;
     }),

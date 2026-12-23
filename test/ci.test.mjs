@@ -142,3 +142,25 @@ test("ci: the first pull request that adds the config is checked with its own co
   commit(d);
   assert.equal(ci(d).status, 0);
 });
+
+test("ci: a temporary folder that cannot be removed (Windows, a virus scanner) does not replace the verdict", async () => {
+  const d = project();
+  put(d, "src/m.mjs", "export const add = (a, b) => b + a;\n");
+  commit(d);
+  const { runCi } = await import("../src/ci.mjs");
+  const real = fs.rmSync;
+  let left;
+  fs.rmSync = (p, o) => {
+    if (!String(p).includes("test-gate-ci-")) return real(p, o);
+    left = p;
+    throw Object.assign(new Error("ENOTEMPTY: directory not empty"), { code: "ENOTEMPTY" });
+  };
+  try {
+    const r = await runCi({ root: d, base: "base" });
+    assert.equal(r.ok, true);
+    assert.match(r.notes.join(), /ENOTEMPTY/);
+  } finally {
+    fs.rmSync = real;
+    if (left) real(left, { recursive: true, force: true });
+  }
+});

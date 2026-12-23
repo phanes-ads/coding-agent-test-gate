@@ -248,4 +248,33 @@ describe("approval of a pull request", { concurrency: 4 }, () => {
     const r = await ci(p, { args: ["--allow-test-changes"] });
     assert.equal(r.status, 0, JSON.stringify(r.json));
   });
+
+  test("base: a tag or a branch that is called like the base does not take its place", async () => {
+    const p = pull({ approval: null });
+    git(p.d, "update-ref", "refs/remotes/origin/main", "base");
+    git(p.d, "tag", "origin/main", p.head);
+    git(p.d, "tag", "base", p.head);
+    for (const base of ["origin/main", "refs/remotes/origin/main", "base"]) {
+      const r = await ci(p, { args: [`--base=${base}`] });
+      assert.equal(r.status, 1, base);
+      assert.match(r.json.problems.join(), /assertion/, base);
+    }
+  });
+
+  test("base: a merge that GitHub made for another target is not judged as one for this base", async () => {
+    // the other branch has the same change and its revert, so the merge into it hides what the pull request does
+    const p = pull({ approval: null });
+    git(p.d, "revert", "--no-edit", p.head);
+    const evil = git(p.d, "rev-parse", "HEAD");
+    git(p.d, "checkout", "-q", "--detach", p.head);
+    put(p.d, "b.txt", "b");
+    p.head = commit(p.d);
+    git(p.d, "checkout", "-q", "--detach", evil);
+    git(p.d, "merge", "-q", "--no-ff", "-m", "merge", p.head);
+    const r = await ci(p);
+    assert.equal(r.status, 1, JSON.stringify(r.json.problems));
+    assert.match(r.json.problems.join(), /another target branch/);
+    // an accepted change of tests does not excuse it
+    assert.equal((await ci(p, { args: ["--allow-test-changes"] })).status, 1);
+  });
 });

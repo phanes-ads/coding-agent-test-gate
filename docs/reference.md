@@ -263,9 +263,10 @@ An agent that works under the owner's account with full rights gets around every
    /.github/               @your-login
    /test-gate.config.json  @your-login
    ```
-6. **Create a ruleset for `main`** (Settings, Rules, Rulesets): require a pull request with 1 approval, a review from code owners, dismissal of stale approvals, and the status check `test-gate` with GitHub Actions as its source; block force pushes. Leave the bypass list empty if a second person can approve your own pull requests. If you are the only one, nobody can approve yours: put *Repository admin* on the list, set to *For pull requests only*. The price: your account can then merge without a review, so the agent must never have it.
-7. **Create a second ruleset for `main`** with *Restrict updates* only and *Repository admin* on its bypass list (GitHub takes roles, teams and apps there). *Contents: write* includes merging, so without it the agent could merge what you have approved.
-8. **Try it** from the agent's account: a push to `main`, a merge, an approval of its own pull request and a changed file in `.github/workflows` must all be refused.
+6. **Create a ruleset for `main`** (Settings, Rules, Rulesets): require a pull request with 1 approval, a review from code owners, and dismissal of stale approvals. Leave the bypass list empty if a second person can approve your own pull requests. If you are the only one, nobody can approve yours: put *Repository admin* on the list, set to *For pull requests only*. The price: your account can then merge without a review, so the agent must never have it.
+7. **Create a second ruleset for `main`** with an empty bypass list: the status check `test-gate` with GitHub Actions as its source, and block force pushes. A bypass covers everything in its ruleset, so the check needs its own; this way it binds you too.
+8. **Create a third ruleset for `main`** with *Restrict updates* only and *Repository admin* on its bypass list (GitHub takes roles, teams and apps there). *Contents: write* includes merging, so without it the agent could merge what you have approved.
+9. **Try it** from the agent's account: a push to `main`, a merge, an approval of its own pull request and a changed file in `.github/workflows` must all be refused.
 
 What stays open:
 

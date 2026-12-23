@@ -263,9 +263,10 @@ Agent, który pracuje na koncie właściciela z pełnymi prawami, obejdzie wszys
    /.github/               @twoj-login
    /test-gate.config.json  @twoj-login
    ```
-6. **Utwórz ruleset dla `main`** (Settings, Rules, Rulesets): wymagaj pull requesta z 1 zatwierdzeniem, przeglądu właścicieli kodu, unieważniania starych zatwierdzeń i checka `test-gate` ze źródłem GitHub Actions; zablokuj force push. Listę wyjątków (bypass) zostaw pustą, jeśli Twoje pull requesty może zatwierdzić druga osoba. Jeśli jesteś jedyną, nikt nie zatwierdzi Twoich: wpisz na listę *Repository admin* z opcją *For pull requests only*. Cena: Twoje konto może wtedy scalać bez przeglądu, więc agent nie może go nigdy dostać.
-7. **Utwórz drugi ruleset dla `main`** tylko z *Restrict updates* i *Repository admin* na liście wyjątków (GitHub przyjmuje tam role, zespoły i aplikacje). *Contents: write* obejmuje scalanie, więc bez tego agent mógłby scalić to, co zatwierdzisz.
-8. **Wypróbuj to** z konta agenta: push do `main`, scalenie, zatwierdzenie własnego pull requesta i zmieniony plik w `.github/workflows` muszą zostać odrzucone.
+6. **Utwórz ruleset dla `main`** (Settings, Rules, Rulesets): wymagaj pull requesta z 1 zatwierdzeniem, przeglądu właścicieli kodu i unieważniania starych zatwierdzeń. Listę wyjątków (bypass) zostaw pustą, jeśli Twoje pull requesty może zatwierdzić druga osoba. Jeśli jesteś jedyną, nikt nie zatwierdzi Twoich: wpisz na listę *Repository admin* z opcją *For pull requests only*. Cena: Twoje konto może wtedy scalać bez przeglądu, więc agent nie może go nigdy dostać.
+7. **Utwórz drugi ruleset dla `main`** z pustą listą wyjątków: check `test-gate` ze źródłem GitHub Actions i blokada force push. Wyjątek obejmuje wszystko w swoim rulesecie, więc check potrzebuje osobnego; dzięki temu wiąże także Ciebie.
+8. **Utwórz trzeci ruleset dla `main`** tylko z *Restrict updates* i *Repository admin* na liście wyjątków (GitHub przyjmuje tam role, zespoły i aplikacje). *Contents: write* obejmuje scalanie, więc bez tego agent mógłby scalić to, co zatwierdzisz.
+9. **Wypróbuj to** z konta agenta: push do `main`, scalenie, zatwierdzenie własnego pull requesta i zmieniony plik w `.github/workflows` muszą zostać odrzucone.
 
 Co zostaje otwarte:
 

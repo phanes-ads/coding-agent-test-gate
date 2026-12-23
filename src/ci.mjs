@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { checkDefinition, commandsOf } from "./baseline.mjs";
 import { CONFIG_FILE, loadConfig, mustBeDefined, requiredChecks, resolveCheck } from "./config.mjs";
-import { connect, notChecked, readApproval, readSettings } from "./github.mjs";
+import { connect, notChecked, pullRequest, readApproval, readSettings } from "./github.mjs";
 import { isTestAsset, namedFiles, snapshot, weakenings } from "./integrity.mjs";
 import { runCheck } from "./run.mjs";
 
@@ -51,6 +51,36 @@ function bringIgnored(top, to, links) {
 
 /** The part of a result that belongs in a CI report. @param {any} r */
 const short = (r) => ({ name: r.name, command: r.command, ok: r.ok, reason: r.reason, counts: r.counts, failures: r.failures, ...(r.evidence ? { evidence: r.evidence } : {}) });
+
+/** @param {string} root @param {string[]} args */
+const succeeds = (root, args) => {
+  try {
+    git(root, args);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The commit of the base. A branch wins over a tag of the same name: git prefers the tag, and whoever may push can create one. @param {string} root @param {string} base */
+function baseCommit(root, base) {
+  const ref = [`refs/remotes/${base}`, `refs/heads/${base}`].find((r) => succeeds(root, ["show-ref", "--verify", r])) ?? base;
+  return git(root, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+}
+
+/**
+ * GitHub's merge commit must be one into the branch the pull request targets now. After a change of the target the old
+ * merge can still be checked out, and it can hide what the pull request does to this base.
+ * @param {string} root @param {string} base @returns {string | null} the problem
+ */
+function foreignMerge(root, base) {
+  const pr = pullRequest(process.env);
+  const [, first, second, more] = git(root, ["rev-list", "--parents", "-n1", "HEAD"]).trim().split(" ");
+  if (!pr || second !== pr.head || more) return null;
+  const live = `refs/remotes/origin/${pr.target}`;
+  const target = succeeds(root, ["show-ref", "--verify", live]) ? live : base;
+  return succeeds(root, ["merge-base", "--is-ancestor", first, target]) ? null : `the merge commit that is checked out was made for another target branch (its parent ${first.slice(0, 12)} is not part of the base): run the job again`;
+}
 
 /**
  * What GitHub says about this pull request, asked before any code of the branch runs.
@@ -119,6 +149,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
   let top;
   try {
     top = path.resolve(root, git(root, ["rev-parse", "--show-toplevel"]).trim());
+    base = baseCommit(root, base);
     mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
   } catch {
     throw new Error(`cannot compare with "${base}": not a git repository, an unknown ref, or a shallow clone (in GitHub Actions use actions/checkout with fetch-depth: 0)`);
@@ -127,6 +158,8 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
   const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-ci-")));
   /** @type {string[]} */
   const links = [];
+  /** @type {string[]} */
+  const notes = [];
   try {
     const baseTop = path.join(scratch, "base");
     fs.mkdirSync(baseTop);
@@ -147,6 +180,8 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
 
     /** @type {string[]} */
     const problems = [];
+    const foreign = foreignMerge(root, base);
+    if (foreign) problems.push(foreign);
     /** @type {string[]} */
     const reviewable = [];
     /** @type {Record<string, any>} */
@@ -158,8 +193,6 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
         // the base required a check it did not define: nothing to compare with
       }
     }
-    /** @type {string[]} */
-    const notes = [];
     const now = JSON.stringify(config.approval);
     // a branch that is only behind still has the list it started with
     if (now !== JSON.stringify(rules) && now !== JSON.stringify(baseConfig.approval)) {
@@ -237,15 +270,20 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     if (!accept) problems.push(...reviewable);
     return { ok: problems.length === 0, base: mergeBase, problems, accepted: accept ? reviewable : [], approval, settings, notes, checks: results, oldTests };
   } finally {
-    // the links first: nothing may be deleted through them
-    for (const l of links) {
-      try {
-        fs.unlinkSync(l);
-      } catch {
-        fs.rmdirSync(l);
+    try {
+      // the links first: nothing may be deleted through them
+      for (const l of links) {
+        try {
+          fs.unlinkSync(l);
+        } catch {
+          fs.rmdirSync(l);
+        }
       }
+      fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (e) {
+      // on Windows a scanner can hold a file; a leftover folder says nothing about the change that was judged
+      notes.push(`a temporary folder could not be removed: ${scratch} (${/** @type {Error} */ (e).message})`);
     }
-    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

@@ -55,7 +55,7 @@ export async function ci({ d, head }, { reviews = [], events = [], author = "age
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const box = fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-event-"));
   dirs.push(box);
-  fs.writeFileSync(path.join(box, "event.json"), JSON.stringify(event ?? { pull_request: { number: 7, head: { sha: head } } }));
+  fs.writeFileSync(path.join(box, "event.json"), JSON.stringify(event ?? { pull_request: { number: 7, head: { sha: head }, base: { ref: "main" } } }));
   const e = { ...process.env, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_REPOSITORY: "o/r", GITHUB_TOKEN: "test-token", GITHUB_EVENT_PATH: path.join(box, "event.json"), GITHUB_JOB: "test-gate", ...env };
   delete e.NODE_TEST_CONTEXT;
   for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];

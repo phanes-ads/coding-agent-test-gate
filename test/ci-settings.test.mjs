@@ -130,7 +130,7 @@ describe("settings around the check", { concurrency: 4 }, () => {
       const code = fs.readFileSync(path.join(here, f), "utf8").replace(/^\s*#.*$/gm, "");
       assert.match(code, /pull_request:\s+branches: \[main\]\s+types: \[opened, synchronize, reopened, edited\]/, f);
       assert.match(code, /TARGET: \$\{\{ github\.event\.pull_request\.base\.ref \}\}\s+run: .*\[ "\$TARGET" = main \]/, f);
-      assert.match(code, /--base=origin\/main/, f);
+      assert.match(code, /--base=refs\/remotes\/origin\/main/, f);
       assert.doesNotMatch(code, /base\.sha/, f);
     }
   });
