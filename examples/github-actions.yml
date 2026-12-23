@@ -20,15 +20,15 @@ jobs:
   agent-verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the comparison needs the base commit
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm ci # replace with the installation your project needs
       # A pinned copy of the runner, outside the project, so that the pull request cannot replace it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: phanes-ads/agent-verify-runner
           ref: main # better: a full commit SHA

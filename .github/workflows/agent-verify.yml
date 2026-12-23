@@ -1,0 +1,32 @@
+# This repository judged by its own tool: see examples/github-actions.yml for the version to copy into your project.
+name: agent-verify
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+permissions:
+  contents: read
+jobs:
+  agent-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the comparison needs the base commit
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The runner of the BASE is the judge, so a pull request cannot change it.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .agent-verify-runner
+      - run: mv .agent-verify-runner "$RUNNER_TEMP/agent-verify-runner"
+      - name: Verify against the base branch
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          REVIEWED: ${{ contains(github.event.pull_request.labels.*.name, 'tests-reviewed') }}
+        run: |
+          args=(ci "--base=$BASE")
+          if [ "$REVIEWED" = "true" ]; then args+=(--allow-test-changes); fi
+          node "$RUNNER_TEMP/agent-verify-runner/bin/agent-verify.mjs" "${args[@]}"

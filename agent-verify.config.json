@@ -1,0 +1,6 @@
+{
+  "checks": {
+    "unit": { "cmd": "npm test" }
+  },
+  "stopGate": { "checks": ["unit"] }
+}
