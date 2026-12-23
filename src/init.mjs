@@ -1,7 +1,7 @@
 // @ts-check
 import fs from "node:fs";
 import path from "node:path";
-import { CONFIG_FILE } from "./config.mjs";
+import { CONFIG_FILE, mustBeDefined } from "./config.mjs";
 
 /** @param {string} root @param {string} name */
 const has = (root, name) => fs.existsSync(path.join(root, name));
@@ -56,9 +56,10 @@ export function detectChecks(root) {
 
 /**
  * Writes test-gate.config.json from what was detected. Never overwrites an existing file unless `force`.
- * @param {{root: string, force?: boolean}} args
+ * `required`: the checks an agent has to pass before it may finish; all of them when none is named.
+ * @param {{root: string, force?: boolean, required?: string[]}} args
  */
-export function initConfig({ root, force = false }) {
+export function initConfig({ root, force = false, required = [] }) {
   const file = path.join(root, CONFIG_FILE);
   if (fs.existsSync(file) && !force) {
     throw new Error(`${CONFIG_FILE} already exists (use --force to replace it)`);
@@ -67,7 +68,8 @@ export function initConfig({ root, force = false }) {
   if (!Object.keys(checks).length) {
     throw new Error("could not detect any check (no package.json scripts, pytest, go.mod or Cargo.toml); write the config by hand, see the README");
   }
-  fs.writeFileSync(file, JSON.stringify({ checks }, null, 2) + "\n");
+  mustBeDefined({ checks }, required);
+  fs.writeFileSync(file, JSON.stringify({ checks, ...(required.length ? { stopGate: { checks: required } } : {}) }, null, 2) + "\n");
   const gitignore = read(root, ".gitignore");
   const note = /(^|\n)\/?\.agent-logs\/?(\n|$)/.test(gitignore) ? null : "add .agent-logs/ to .gitignore";
   return { file: CONFIG_FILE, checks: Object.keys(checks), note };

@@ -11,6 +11,8 @@
     ".": "./src/index.mjs"
   },
   "files": [
+    ".claude-plugin",
+    "hooks",
     "bin",
     "src",
     "skills",

@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readJson, resolveCheck, hookProjectRoot, requiredChecks } from "./config.mjs";
+import { CONFIG_FILE, readJson, resolveCheck, hookProjectRoot, requiredChecks } from "./config.mjs";
 import { AGENTS, normaliseInput } from "./agents.mjs";
 import { computeTreeHash, isDirty } from "./hash.mjs";
 import { checkStatus, lastResult, runCheck } from "./run.mjs";
@@ -450,6 +450,28 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
     fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
   }
   return { file, removed };
+}
+
+/**
+ * The hooks of the Claude Code plugin run in every project of the user. They step back
+ *  - where `hook install claude` has put the gate as well: its options were chosen for this project, and two gates would
+ *    answer the same stop twice;
+ *  - with `needsConfig` (the guard): where no project uses test-gate, so that other projects can be configured freely.
+ * The Stop hook itself does not look at the config: deleting it must not switch the gate off.
+ * @param {{stdinText: string, cwd: string, home?: string, env?: NodeJS.ProcessEnv, needsConfig?: boolean}} args
+ */
+export function pluginStepsBack({ stdinText, cwd, home = os.homedir(), env = process.env, needsConfig = false }) {
+  const input = parseInput(stdinText);
+  const root = hookProjectRoot(typeof input?.cwd === "string" && input.cwd ? input.cwd : cwd, env);
+  if (needsConfig && !fs.existsSync(path.join(root, CONFIG_FILE))) return true;
+  const files = [...new Set([root, env.CLAUDE_PROJECT_DIR || root])].flatMap((dir) => [settingsPath("project", dir, home), settingsPath("local", dir, home)]);
+  return [...files, settingsPath("user", root, home)].some((file) => {
+    try {
+      return readJson(file).hooks.Stop.some((/** @type {any} */ g) => g.hooks.some(isOurs));
+    } catch {
+      return false; // no such file, no hooks in it, or not readable
+    }
+  });
 }
 
 // ---- the guard: shell commands that write the gate's own files ----

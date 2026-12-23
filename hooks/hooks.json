@@ -1,0 +1,17 @@
+{
+  "description": "No \"done\" without passing tests, in projects that have a test-gate.config.json",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/test-gate.mjs", "hook", "session-start", "--plugin"], "timeout": 60 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/test-gate.mjs", "hook", "session-start", "--plugin"], "timeout": 60 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/test-gate.mjs", "hook", "stop", "--plugin"], "timeout": 600 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/test-gate.mjs", "hook", "guard", "--plugin"], "timeout": 10 }] }
+    ]
+  }
+}

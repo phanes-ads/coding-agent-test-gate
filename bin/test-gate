@@ -1,0 +1,3 @@
+#!/bin/sh
+# In the Claude Code plugin this folder is on the PATH of the agent's shell: `test-gate unit` works without npm link.
+exec node "$(dirname "$0")/test-gate.mjs" "$@"

@@ -1,0 +1,12 @@
+{
+  "name": "phanes",
+  "description": "Tools from Phanes for people who let AI agents write code.",
+  "owner": { "name": "Phanes", "url": "https://getphanes.com" },
+  "plugins": [
+    {
+      "name": "coding-agent-test-gate",
+      "source": "./",
+      "description": "The agent cannot say done until your tests pass on the exact code on disk, and you are told when it changed the tests."
+    }
+  ]
+}

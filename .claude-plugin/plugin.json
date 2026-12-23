@@ -1,0 +1,9 @@
+{
+  "name": "coding-agent-test-gate",
+  "description": "The agent cannot say done until your tests pass on the exact code on disk, and you are told when it changed the tests. Works in projects that have a test-gate.config.json; does nothing elsewhere.",
+  "author": { "name": "Phanes", "url": "https://getphanes.com" },
+  "homepage": "https://github.com/phanes-ads/coding-agent-test-gate",
+  "repository": "https://github.com/phanes-ads/coding-agent-test-gate",
+  "license": "MIT",
+  "keywords": ["testing", "stop-hook", "quality-gate", "test-integrity", "verification"]
+}

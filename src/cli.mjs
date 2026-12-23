@@ -8,7 +8,7 @@ import { initConfig } from "./init.mjs";
 import { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
 import { fitReport } from "./report.mjs";
 import { explain, runCi } from "./ci.mjs";
-import { runStopHook, runSessionStartHook, runGuardHook, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
+import { runStopHook, runSessionStartHook, runGuardHook, pluginStepsBack, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
 const HELP = `test-gate - no "done" from an AI coding agent without passing tests
 
@@ -16,7 +16,7 @@ Usage:
   test-gate <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
   test-gate --status <check-name | "shell command">      is the cached PASS valid for the CURRENT tree? (exit 0 = yes)
   test-gate --mark-stale                                  invalidate every cached result
-  test-gate init [--force]                                write ${CONFIG_FILE} from what the project declares
+  test-gate init [--check=a,b] [--force]                    write ${CONFIG_FILE} from what the project declares
   test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]   for CI: fresh run, tests compared with the base, old tests on the new code
   test-gate hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
   test-gate hook uninstall claude [--scope=project|local|user]
@@ -52,6 +52,7 @@ export function parseArgs(argv) {
     run: undefined,
     allowTestChanges: false,
     protect: false,
+    plugin: false,
     agent: "claude",
     checks: /** @type {string[]} */ ([]),
     positional: /** @type {string[]} */ ([]),
@@ -72,6 +73,8 @@ export function parseArgs(argv) {
     else if (a === "--no-run") out.run = false;
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--protect") out.protect = true;
+    // set by hooks/hooks.json: these hooks run in every project of the user, see pluginStepsBack
+    else if (a === "--plugin") out.plugin = true;
     else if (a === "--help" || a === "-h") out.help = true;
     else if (a === "--version" || a === "-v") out.version = true;
     else if (a === "--status") status = true;
@@ -135,7 +138,7 @@ export async function main(argv, io = {}) {
 
   try {
     if (sub === "init" && args.positional.length === 1) {
-      stdout.write(JSON.stringify(initConfig({ root, force: args.force })) + "\n");
+      stdout.write(JSON.stringify(initConfig({ root, force: args.force, required: args.checks })) + "\n");
       return 0;
     }
 
@@ -154,6 +157,7 @@ export async function main(argv, io = {}) {
     if (sub === "hook") {
       if (target === "stop") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        if (args.plugin && pluginStepsBack({ stdinText, cwd: root, home: io.home })) return 0;
         const r = await runStopHook({ stdinText, checks: args.checks, run: args.run, strict: args.strict, cwd: root, agent: args.agent, loadConfig });
         if (r.stdout) stdout.write(r.stdout);
         if (r.stderr) stderr.write(r.stderr);
@@ -161,6 +165,7 @@ export async function main(argv, io = {}) {
       }
       if (target === "session-start") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        if (args.plugin && pluginStepsBack({ stdinText, cwd: root, home: io.home })) return 0;
         let r;
         try {
           r = runSessionStartHook({ stdinText, checks: args.checks, cwd: root, agent: args.agent, loadConfig });
@@ -174,6 +179,7 @@ export async function main(argv, io = {}) {
       }
       if (target === "guard") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        if (args.plugin && pluginStepsBack({ stdinText, cwd: root, home: io.home, needsConfig: true })) return 0;
         const r = runGuardHook({ stdinText, agent: args.agent });
         if (r.stdout) stdout.write(r.stdout);
         if (r.stderr) stderr.write(r.stderr);

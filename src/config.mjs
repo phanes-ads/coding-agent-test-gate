@@ -285,7 +285,7 @@ export function resolveCheck(config, positional) {
   return { name: cmd.replace(/[^\w:.-]+/g, "_").slice(0, 60), cmd };
 }
 
-/** Refuses names the config does not define; a typo would leave the gate waiting for a check that cannot run. @param {Config} config @param {string[]} names */
+/** Refuses names the config does not define; a typo would leave the gate waiting for a check that cannot run. @param {Pick<Config, "checks">} config @param {string[]} names */
 export function mustBeDefined(config, names) {
   const defined = Object.keys(config.checks);
   const missing = names.filter((n) => !defined.includes(n));

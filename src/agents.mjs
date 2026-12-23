@@ -94,6 +94,8 @@ export function normaliseInput(agent, input) {
     if (typeof input.status === "string" && input.status !== "completed") out.ended = true;
   }
   if (input.hook_event_name === AGENTS[agent].events.prompt) out.hook_event_name = "UserPromptSubmit";
+  // only the plugin's guard sees these; the installed one leaves them to the deny rules of --protect
+  if (agent === "claude" && /^(Edit|MultiEdit|Write|NotebookEdit)$/.test(input.tool_name)) out.edits = [input.tool_input?.file_path, input.tool_input?.notebook_path].filter((f) => typeof f === "string");
   if (agent !== "claude" && typeof input.tool_name === "string") {
     const t = input.tool_input ?? {};
     if (SHELL.has(input.tool_name)) out.tool_name = "Bash";
