@@ -68,7 +68,7 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
     exitCode = 124;
   } else if (signal) {
     reason = `killed by signal ${signal}`;
-    exitCode = 128;
+    exitCode = 129;
   } else if (code !== 0) {
     reason = `exit code ${code}`;
   } else if (summaryRe && summary === null) {

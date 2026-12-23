@@ -62,7 +62,7 @@ test("a timeout is a failure with exit code 124", () => {
 test("a kill signal is a failure with exit code 128", () => {
   const r = analyze({ text: "", code: null, signal: "SIGKILL" });
   assert.equal(r.ok, false);
-  assert.equal(r.exitCode, 128);
+  assert.equal(r.exitCode, 129);
   assert.match(r.reason, /SIGKILL/);
 });
 
