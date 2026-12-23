@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { readCases } from "./cases.mjs";
 
 /**
  * What a test suite PROVES, as opposed to how many tests pass: the assertions, the skip markers and the test
@@ -14,6 +15,7 @@ import path from "node:path";
  * @property {Record<string, number>} skips        normalised skip/only marker line -> how many times it occurs
  * @property {Record<string, string>} configs      test configuration file -> digest
  * @property {Record<string, string>} [data]       fixture, golden file, snapshot entry or mock module -> digest
+ * @property {Record<string, number>} [cases]      normalised row of a test table, or expected value in a variable -> how many times it occurs
  * @property {Record<string, number>} [mocks]      normalised mock call in a test -> how many times it occurs
  */
 
@@ -119,7 +121,8 @@ export function readAssertions(text, file) {
   /** @type {Record<string, number>} */
   const mocks = {};
   const hash = /\.(py|rb|sh)$/.test(file);
-  const lines = uncomment(text, hash).split(/\r?\n/);
+  const code = uncomment(text, hash);
+  const lines = code.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     if (MOCK.test(lines[i])) add(mocks, lines[i].trim().slice(0, 200));
     if (SKIP.test(lines[i])) add(skips, lines[i].trim().slice(0, 200));
@@ -133,7 +136,7 @@ export function readAssertions(text, file) {
     while (depth(stmt.slice(stmt.search(ASSERTION))) > 0 && last + 1 < lines.length && last - i < 30) stmt += " " + lines[++last].trim();
     add(assertions, (above + stmt).replace(/\s+/g, " ").replace(/\s*([(),;{}[\]])\s*/g, "$1").replace(/,([)\]}])/g, "$1").slice(0, 400));
   }
-  return { assertions, skips, mocks };
+  return { assertions, skips, mocks, cases: readCases(code) };
 }
 
 /** Files of the project that a command names directly (`node scripts/smoke.mjs`, `bash run.sh`). @param {string} root @param {string[]} commands */
@@ -148,11 +151,11 @@ export function namedFiles(root, commands) {
  * @param {string} root
  * @param {string[]} commands   the commands of the required checks, package.json scripts included
  * @param {string[]} [watch]    extra files or folders whose content counts as test data (stopGate.watch)
- * @returns {Snapshot & {data: Record<string, string>, mocks: Record<string, number>}}
+ * @returns {Snapshot & {data: Record<string, string>, mocks: Record<string, number>, cases: Record<string, number>}}
  */
 export function snapshot(root, commands, watch = []) {
-  /** @type {Snapshot & {data: Record<string, string>, mocks: Record<string, number>}} */
-  const s = { assertions: {}, skips: {}, configs: {}, data: {}, mocks: {} };
+  /** @type {Snapshot & {data: Record<string, string>, mocks: Record<string, number>, cases: Record<string, number>}} */
+  const s = { assertions: {}, skips: {}, configs: {}, data: {}, mocks: {}, cases: {} };
   const watched = watch.map((w) => w.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, ""));
   const named = new Set(namedFiles(root, commands));
   const makefile = commands.some((c) => /(^|[\s;&|])make(\s|$)/.test(c));
@@ -189,6 +192,7 @@ export function snapshot(root, commands, watch = []) {
     if (!isTest && !isRust) continue;
     const r = readAssertions(text, file);
     for (const [k, n] of Object.entries(r.assertions)) s.assertions[k] = (Object.hasOwn(s.assertions, k) ? s.assertions[k] : 0) + n;
+    for (const [k, n] of Object.entries(r.cases)) s.cases[k] = (Object.hasOwn(s.cases, k) ? s.cases[k] : 0) + n;
     for (const [k, n] of Object.entries(r.mocks)) s.mocks[k] = (Object.hasOwn(s.mocks, k) ? s.mocks[k] : 0) + n;
     for (const [k, n] of Object.entries(r.skips)) s.skips[k] = (Object.hasOwn(s.skips, k) ? s.skips[k] : 0) + n;
   }
@@ -215,6 +219,10 @@ export function weakenings(before, now, since = "when the session started") {
   const out = [];
   const gone = fewer(before.assertions, now.assertions);
   if (gone.length) out.push(`${gone.length} assertion(s) that existed ${since} were changed or removed: ${show(gone)}`);
+  if (before.cases && now.cases) {
+    const rows = fewer(before.cases, now.cases);
+    if (rows.length) out.push(`${rows.length} expected value(s) or test case(s) that existed ${since} were changed or removed: ${show(rows)}`);
+  }
   const skipped = fewer(now.skips, before.skips);
   if (skipped.length) out.push(`${skipped.length} skip/only/expected-failure marker(s) were added: ${show(skipped)}`);
   const configs = [...new Set([...Object.keys(before.configs), ...Object.keys(now.configs)])].filter((k) => before.configs[k] !== now.configs[k]);
