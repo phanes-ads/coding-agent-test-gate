@@ -12,7 +12,7 @@ import { tellingLines } from "./report.mjs";
 import { ensureKey, stateDir } from "./seal.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
 import { snapshot, weakenings } from "./integrity.mjs";
-import { checkDefinition, commandsOf, isInstalled, markInstalled, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, sessionStart, writeLastBlock } from "./baseline.mjs";
+import { adoptBaseline, checkDefinition, commandsOf, isInstalled, markInstalled, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, sessionStart, writeLastBlock } from "./baseline.mjs";
 
 const MARKER = "hook stop";
 const START_MARKER = "hook session-start";
@@ -292,6 +292,7 @@ export async function runStopHook(args) {
   const moved = samePath(home, root) || !fs.existsSync(root) ? null : otherWorktree(home, root);
   // the agent stands at the top of the worktree, the project is a folder in it
   if (moved && !hasConfig(root) && hasConfig(moved.same)) root = moved.same;
+  if (moved) adoptBaseline(root, sessionIdOf(input), args.checks);
   // `test-gate <check>` typed by the agent ends up in the project around its folder
   const first = await judgeStop({ ...args, root, elsewhere: !samePath(root, findProjectRoot(cwd)) });
   if (samePath(home, root) || /"(block|deny)"/.test(first.stdout)) return first;
@@ -508,8 +509,10 @@ export function uninstallClaudeHook({ scope = "project", root, home }) {
 export function pluginStepsBack({ stdinText, cwd, home, env = process.env, needsConfig = false }) {
   const input = parseInput(stdinText);
   const root = hookProjectRoot(typeof input?.cwd === "string" && input.cwd ? input.cwd : cwd, env);
-  if (needsConfig && !fs.existsSync(path.join(root, CONFIG_FILE))) return true;
-  if (!isInstalled(root, sessionIdOf(input))) return false;
+  // the agent can stand outside of the project it works on, or at the top of a worktree of it
+  const opened = env.CLAUDE_PROJECT_DIR ? findProjectRoot(env.CLAUDE_PROJECT_DIR) : root;
+  if (needsConfig && ![root, opened].some((dir) => fs.existsSync(path.join(dir, CONFIG_FILE)))) return true;
+  if (![root, opened].some((dir) => isInstalled(dir, sessionIdOf(input)))) return false;
   const files = [...new Set([root, env.CLAUDE_PROJECT_DIR || root])].flatMap((dir) => [settingsPath("project", dir, home), settingsPath("local", dir, home)]);
   return [...files, settingsPath("user", root, home)].some((file) => {
     try {

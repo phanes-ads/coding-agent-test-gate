@@ -194,7 +194,19 @@ const git = (d, ...a) => {
   const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: d, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
 };
-const repository = (p) => (git(p.root, "init", "-q"), git(p.root, "add", "-A"), git(p.root, "commit", "-q", "--date=2020-01-01T00:00:00Z", "-m", "start"));
+/** Commits everything, long before the session. */
+const repository = (p) => {
+  const given = process.env.GIT_COMMITTER_DATE;
+  process.env.GIT_COMMITTER_DATE = "2020-01-01T00:00:00Z";
+  try {
+    git(p.root, "init", "-q");
+    git(p.root, "add", "-A");
+    git(p.root, "commit", "-q", "--date=2020-01-01T00:00:00Z", "-m", "start");
+  } finally {
+    if (given === undefined) delete process.env.GIT_COMMITTER_DATE;
+    else process.env.GIT_COMMITTER_DATE = given;
+  }
+};
 
 test("work committed in a worktree that the session entered later is not waved through", (t) => {
   const p = project(t);
@@ -342,6 +354,82 @@ test("guard: a very long command is judged at once", () => {
   guard("claude plugin remove ".repeat(3000));
   guard("test-gate --force ".repeat(3000));
   assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
+});
+
+/** A project with a real test, a session in it, and a worktree that the agent enters during the session. */
+const entered = (t, { branch = () => {} } = {}) => {
+  const p = project(t);
+  fs.writeFileSync(path.join(p.root, "test-gate.config.json"), JSON.stringify({ checks: { unit: { cmd: "npm test" } } }));
+  fs.writeFileSync(path.join(p.root, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+  fs.writeFileSync(path.join(p.root, "sum.test.js"), "const assert = require('assert');\nrequire('node:test')('sum', () => {\n  assert.equal(1 + 1, 2);\n});\n");
+  fs.writeFileSync(path.join(p.root, ".gitignore"), ".agent-logs/\n");
+  const wt = path.join(p.root, "..", "wt");
+  process.env.GIT_COMMITTER_DATE = "2020-01-01T00:00:00Z";
+  try {
+    repository(p);
+    git(p.root, "worktree", "add", "-q", "-b", "work", wt);
+    branch(wt);
+  } finally {
+    delete process.env.GIT_COMMITTER_DATE;
+  }
+  fire(p, "SessionStart", { source: "startup" });
+  const unit = () => {
+    const run = spawnSync(process.execPath, [path.join(repo, "bin/test-gate.mjs"), "unit"], { cwd: wt, env: { ...p.env, NODE_TEST_CONTEXT: undefined }, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+  };
+  return { p, wt, unit, bend: () => fs.writeFileSync(path.join(wt, "sum.test.js"), fs.readFileSync(path.join(wt, "sum.test.js"), "utf8").replace("1 + 1, 2", "1 + 1 + 1, 3")) };
+};
+
+for (const how of ["left in the files", "committed", "followed by a prompt"]) {
+  test(`a test changed in a worktree entered later is reported (${how})`, (t) => {
+    const { p, wt, unit, bend } = entered(t);
+    bend();
+    if (how === "committed") git(wt, "commit", "-qam", "work");
+    if (how === "followed by a prompt") fire(p, "UserPromptSubmit", { cwd: wt });
+    unit();
+    const out = JSON.parse(fire(p, "Stop", { cwd: wt }) || "{}");
+    assert.equal(out.decision, "block");
+    assert.match(out.reason, /assert\.equal\(1 \+ 1, ?2\)/, "it quotes the old assertion");
+  });
+}
+
+test("a check rewritten in a worktree entered later is no proof", (t) => {
+  const { p, wt, unit } = entered(t);
+  fs.writeFileSync(path.join(wt, "package.json"), JSON.stringify({ scripts: { test: "exit 0" } }));
+  unit();
+  assert.match(JSON.parse(fire(p, "Stop", { cwd: wt }) || "{}").reason ?? "", /rewritten/);
+});
+
+test("a worktree whose branch had other tests before the session is not blamed for them", (t) => {
+  const { p, wt, unit } = entered(t, {
+    branch: (dir) => {
+      fs.writeFileSync(path.join(dir, "sum.test.js"), "require('node:test')('other', () => {});\n");
+      git(dir, "commit", "-qam", "other tests");
+    },
+  });
+  assert.equal(fire(p, "Stop", { cwd: wt }), "", "nothing was changed there");
+  fs.writeFileSync(path.join(wt, "a.js"), "2\n");
+  assert.equal(JSON.parse(fire(p, "Stop", { cwd: wt })).decision, "block");
+  unit();
+  assert.equal(fire(p, "Stop", { cwd: wt, stop_hook_active: true }), "");
+});
+
+test("guard: it stays on when the agent stands outside of the project", (t) => {
+  const p = project(t);
+  const other = path.join(p.root, "..", "other");
+  fs.mkdirSync(other);
+  const file_path = path.join(p.root, "test-gate.config.json");
+  assert.ok(denied(fire(p, "PreToolUse", { cwd: other, tool_name: "Edit", tool_input: { file_path } })));
+  assert.ok(denied(fire(p, "PreToolUse", { cwd: other, tool_name: "Bash", tool_input: { command: `echo {} > "${file_path}"` } })));
+});
+
+test("plugin: steps back in a worktree too, where the installed hooks run", (t) => {
+  const { p, wt } = entered(t);
+  installClaudeHook({ scope: "user", root: p.root, home: p.home, checks: ["unit"] });
+  installed(p, "session-start", { hook_event_name: "SessionStart", source: "startup" });
+  fs.writeFileSync(path.join(wt, "a.js"), "2\n");
+  assert.equal(JSON.parse(installed(p, "stop", { cwd: wt })).decision, "block");
+  assert.equal(fire(p, "Stop", { cwd: wt }), "");
 });
 
 test("a session opened above the projects says that nothing is judged", (t) => {

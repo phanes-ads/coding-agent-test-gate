@@ -1,9 +1,10 @@
 // @ts-check
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { readJson, resolveCheck } from "./config.mjs";
-import { computeTreeHash, repositoryOf } from "./hash.mjs";
+import { CONFIG_FILE, loadConfig, readJson, requiredChecks, resolveCheck } from "./config.mjs";
+import { branchBefore, computeTreeHash, exportFolder, repositoryOf } from "./hash.mjs";
 import { snapshot } from "./integrity.mjs";
 import { lastResult } from "./run.mjs";
 import { stateDir } from "./seal.mjs";
@@ -26,6 +27,7 @@ import { stateDir } from "./seal.mjs";
  * @property {string|null} [repo]              the repository, shared by its worktrees
  * @property {string[]} checks                 checks required when the session started
  * @property {Record<string, any>} defs        check name -> its definition when the session started
+ * @property {boolean} [strict]                the project asked for strict mode
  * @property {boolean} [late]                  recorded by a later prompt because the session had none: earlier changes are not covered
  * @property {import("./integrity.mjs").Snapshot} [integrity]  assertions, skip markers and test configuration
  * @property {string[]} [watch]                 stopGate.watch when the session started
@@ -223,10 +225,41 @@ function prune(dir) {
 }
 
 /**
- * @param {{root: string, config: import("./config.mjs").Config, checks: string[], sessionId?: string, source?: string, keepExisting?: boolean, late?: boolean}} args
+ * A baseline for a worktree that the session entered after it began: the state its branch had before the session, taken
+ * from git. Without it a pass would be all the gate can ask for there, and a changed test or check would go unnoticed.
+ * A branch that already differed from the main checkout is compared with itself. Never throws: without git history the
+ * worktree is judged without a baseline.
+ * @param {string} root @param {string | undefined} sessionId @param {string[]} checks named in the hook
+ */
+export function adoptBaseline(root, sessionId, checks) {
+  const own = readBaseline(root, sessionId);
+  if (own && own.late !== true) return;
+  let scratch;
+  try {
+    const began = sessionStart(root, sessionId);
+    const before = began === null ? null : branchBefore(root, began, loadConfig(root));
+    if (!before) return;
+    scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-base-")));
+    const to = path.join(scratch, "tree");
+    fs.mkdirSync(to);
+    const old = exportFolder(root, before.commit, to, scratch);
+    if (!fs.existsSync(path.join(old, CONFIG_FILE))) return;
+    const config = loadConfig(old);
+    const names = requiredChecks(config, checks).filter((n) => Object.hasOwn(config.checks, n));
+    if (names.length) recordBaseline({ root, config, checks: names, sessionId, source: "worktree", from: old, treeHash: before.untouched ? undefined : `after ${before.commit}` });
+  } catch {
+    // no usable history
+  } finally {
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/**
+ * `from`: the folder to read tests and definitions from, when that is not the project as it is now; `treeHash`: its state.
+ * @param {{root: string, config: import("./config.mjs").Config, checks: string[], sessionId?: string, source?: string, keepExisting?: boolean, late?: boolean, from?: string, treeHash?: string}} args
  * @returns {{written: boolean, file: string}}
  */
-export function recordBaseline({ root, config, checks, sessionId, source = "startup", keepExisting = false, late = false }) {
+export function recordBaseline({ root, config, checks, sessionId, source = "startup", keepExisting = false, late = false, from = root, treeHash }) {
   const file = baselinePath(root, sessionId);
   if (keepExisting && readBaseline(root, sessionId)) return { written: false, file };
   /** @type {Record<string, any>} */
@@ -235,8 +268,8 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   const counts = {};
   for (const name of checks) {
     try {
-      defs[name] = checkDefinition(config, name, root);
-      const prev = lastResult({ root, config, check: resolveCheck(config, [name]) });
+      defs[name] = checkDefinition(config, name, from);
+      const prev = lastResult({ root: from, config, check: resolveCheck(config, [name]) });
       if (prev?.ok === true && Number.isFinite(prev.counts?.ok)) counts[name] = prev.counts.ok;
     } catch {
       // a check that cannot be read now is simply not guarded against rewriting
@@ -245,8 +278,8 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   fs.mkdirSync(path.dirname(file), { recursive: true });
   prune(path.dirname(file));
   /** @type {Baseline} */
-  const b = { treeHash: computeTreeHash(root, config), at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [] };
-  if (config.stopGate?.assertions !== false) b.integrity = snapshot(root, commandsOf(defs), config.stopGate?.watch);
+  const b = { treeHash: treeHash ?? computeTreeHash(root, config), at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [], ...(from !== root && config.stopGate?.strict === true ? { strict: true } : {}) };
+  if (config.stopGate?.assertions !== false) b.integrity = snapshot(from, commandsOf(defs), config.stopGate?.watch);
   fs.writeFileSync(file, JSON.stringify(b, null, 1));
   return { written: true, file };
 }

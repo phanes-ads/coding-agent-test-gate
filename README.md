@@ -172,7 +172,7 @@ The plugin brings an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). With
 ## Development
 
 ```sh
-npm test      # 612 tests, node:test, no dependencies
+npm test      # 619 tests, node:test, no dependencies
 ```
 
 ## Who makes this

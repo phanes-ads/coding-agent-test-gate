@@ -9,10 +9,11 @@ const SKIP_DIRS = new Set([".git", "node_modules"]);
 // Inside a git hook git exports these; they would point every call below at one repository, whatever the folder is.
 const GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"];
 
-/** @param {string} root @param {string[]} args @param {string} [input] */
-function git(root, args, input) {
+/** @param {string} root @param {string[]} args @param {string} [input] @param {Record<string, string>} [extra] environment */
+function git(root, args, input, extra) {
   const env = { ...process.env };
   for (const k of GIT_ENV) delete env[k];
+  Object.assign(env, extra);
   return execFileSync("git", args, {
     cwd: root,
     env,
@@ -126,6 +127,29 @@ export function otherWorktree(home, dir) {
   const top = ask(dir, "--show-toplevel");
   if (top === ask(home, "--show-toplevel")) return null;
   return { same: path.join(path.resolve(top), ask(home, "--show-prefix")), homeIsMain: fs.realpathSync.native(path.resolve(home, ask(home, "--git-dir"))) === repo };
+}
+
+/** The commit this branch was at before a moment, and whether it still is there with nothing changed. @param {string} root @param {number} ms @param {import("./config.mjs").Config} config @returns {{commit: string, untouched: boolean} | null} */
+export function branchBefore(root, ms, config) {
+  try {
+    // whole seconds: a commit of that very second belongs to the time after it
+    const commit = git(root, ["rev-list", "-1", "--first-parent", `--before=${Math.floor(ms / 1000) - 1}`, "HEAD"]).toString().trim();
+    if (!commit) return null;
+    return { commit, untouched: git(root, ["rev-parse", "HEAD"]).toString().trim() === commit && isDirty(root, config) === false };
+  } catch {
+    return null;
+  }
+}
+
+/** Writes the files that a folder had in a commit into `to`; the index and the files of the project stay as they are. @param {string} root @param {string} commit @param {string} to an empty folder @param {string} scratch @returns {string} the folder in `to` that corresponds to `root` */
+export function exportFolder(root, commit, to, scratch) {
+  const top = path.resolve(git(root, ["rev-parse", "--show-toplevel"]).toString().trim());
+  const prefix = git(root, ["rev-parse", "--show-prefix"]).toString().trim();
+  const index = { GIT_INDEX_FILE: path.join(scratch, "index") };
+  git(top, ["read-tree", commit], undefined, index);
+  const files = git(top, ["--literal-pathspecs", "ls-files", "-z", ...(prefix ? ["--", prefix] : [])], undefined, index).toString();
+  git(top, ["checkout-index", "-f", "-z", "--stdin", `--prefix=${posix(to)}/`], files, index);
+  return path.join(to, prefix);
 }
 
 /** The folders below `root` that have a file of this name (tracked, or new and not ignored). @param {string} root @param {string} name @returns {string[]} */
