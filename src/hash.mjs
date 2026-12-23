@@ -151,15 +151,27 @@ export function branchBefore(root, ms, config) {
   }
 }
 
-/** Writes the files that a folder had in a commit into `to`; the index and the files of the project stay as they are. @param {string} root @param {string} commit @param {string} to an empty folder @param {string} scratch @returns {string} the folder in `to` that corresponds to `root` */
-export function exportFolder(root, commit, to, scratch) {
+/** Was this worktree a sparse checkout before a moment, or does it have the rules of a main checkout that was? @param {string} root @param {number} ms */
+function sparseSince(root, ms) {
+  try {
+    const own = path.resolve(root, git(root, ["rev-parse", "--git-path", "info/sparse-checkout"]).toString().trim());
+    if (fs.statSync(own).mtimeMs < ms) return true;
+    const main = path.join(repositoryOf(root) ?? "", "info", "sparse-checkout");
+    return fs.statSync(main).mtimeMs < ms && fs.readFileSync(main, "utf8") === fs.readFileSync(own, "utf8");
+  } catch {
+    return false;
+  }
+}
+
+/** Writes the files that a folder had in a commit into `to`; the index and the files of the project stay as they are. @param {string} root @param {string} commit @param {string} to an empty folder @param {string} scratch @param {number} ms when the session began @returns {string} the folder in `to` that corresponds to `root` */
+export function exportFolder(root, commit, to, scratch, ms) {
   const top = path.resolve(git(root, ["rev-parse", "--show-toplevel"]).toString().trim());
   const prefix = git(root, ["rev-parse", "--show-prefix"]).toString().trim();
   const index = { GIT_INDEX_FILE: path.join(scratch, "index") };
   git(top, ["read-tree", commit], undefined, index);
   const list = (/** @type {string} */ how, /** @type {Record<string, string>} */ env) => git(top, ["--literal-pathspecs", "ls-files", how, "-z", ...(prefix ? ["--", prefix] : [])], undefined, env).toString().split("\0").filter(Boolean);
-  // what a sparse checkout leaves out is not there now either
-  const leftOut = new Set(list("-t", {}).filter((l) => l.startsWith("S ")).map((l) => l.slice(2)));
+  // what a sparse checkout leaves out was not there before either; one that was set up during the session hides files
+  const leftOut = new Set(sparseSince(root, ms) ? list("-t", {}).filter((l) => l.startsWith("S ") && !fs.existsSync(path.join(top, l.slice(2)))).map((l) => l.slice(2)) : []);
   const files = list("-c", index).filter((f) => !leftOut.has(f));
   git(top, ["checkout-index", "-f", "-z", "--stdin", `--prefix=${posix(to)}/`], files.map((f) => `${f}\0`).join(""), index);
   return path.join(to, prefix);

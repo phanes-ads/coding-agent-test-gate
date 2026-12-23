@@ -474,6 +474,45 @@ test("files that a sparse checkout leaves out are not removed tests", (t) => {
   assert.equal(fire(p, "Stop", { cwd: wt }), "");
 });
 
+test("a worktree made from a sparse checkout is sparse as well: nothing was removed there", (t) => {
+  const { p, wt } = entered(t, {
+    branch: (dir) => {
+      fs.mkdirSync(path.join(dir, "far"));
+      fs.writeFileSync(path.join(dir, "far", "far.test.js"), "const assert = require('assert');\nassert.equal(1, 1);\n");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-qm", "far");
+      git(path.join(dir, "..", "my project"), "merge", "-q", "--ff-only", "work");
+      git(path.join(dir, "..", "my project"), "sparse-checkout", "set", "--cone");
+    },
+  });
+  const made = path.join(wt, "..", "made");
+  git(p.root, "worktree", "add", "-q", made);
+  assert.ok(!fs.existsSync(path.join(made, "far")), "git copies the sparse checkout");
+  fs.writeFileSync(path.join(made, "a.js"), "2\n");
+  spawnSync(process.execPath, [path.join(repo, "bin/test-gate.mjs"), "unit"], { cwd: made, env: { ...p.env, NODE_TEST_CONTEXT: undefined } });
+  assert.equal(fire(p, "Stop", { cwd: made }), "");
+});
+
+for (const how of ["skip-worktree", "sparse-checkout"]) {
+  test(`a test hidden with git ${how} during the session is still missed`, (t) => {
+    const { p, wt, unit, bend } = entered(t, {
+      branch: (dir) => {
+        fs.mkdirSync(path.join(dir, "far"));
+        fs.writeFileSync(path.join(dir, "far", "far.test.js"), "const assert = require('assert');\nassert.equal(1, 1);\n");
+        git(dir, "add", "-A");
+        git(dir, "commit", "-qm", "far");
+      },
+    });
+    if (how === "skip-worktree") {
+      git(wt, "update-index", "--skip-worktree", "sum.test.js");
+      bend();
+    } else git(wt, "sparse-checkout", "set", "--cone");
+    fs.writeFileSync(path.join(wt, "a.js"), "2\n");
+    unit();
+    assert.match(JSON.parse(fire(p, "Stop", { cwd: wt }) || "{}").reason ?? "", /assert/);
+  });
+}
+
 test("guard: it stays on when the agent stands outside of the project", (t) => {
   const p = project(t);
   const other = path.join(p.root, "..", "other");

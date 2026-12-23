@@ -241,11 +241,11 @@ export function adoptBaseline(root, sessionId, checks) {
   try {
     const began = sessionStart(root, sessionId);
     const before = began === null ? null : branchBefore(root, began, loadConfig(root));
-    if (!before) return;
+    if (began === null || !before) return;
     scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-base-")));
     const to = path.join(scratch, "tree");
     fs.mkdirSync(to);
-    const old = exportFolder(root, before.commit, to, scratch);
+    const old = exportFolder(root, before.commit, to, scratch, began);
     if (!fs.existsSync(path.join(old, CONFIG_FILE))) return;
     const config = loadConfig(old);
     const names = requiredChecks(config, checks).filter((n) => Object.hasOwn(config.checks, n));
