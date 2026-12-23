@@ -6,15 +6,31 @@
 
 Polski | [English](README.md)
 
-Prosisz agenta (Claude Code, Codex, Gemini CLI, Cursor) o zmianę. Gdy chce skończyć, `test-gate` sprawdza jedno:
-**czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze nagiął testy, dowiesz się o tym.
-
-- **Nie ma "zrobione" bez zaliczonych testów.** Dowodem jest podpisany wynik dla tego konkretnego kodu, a nie zdanie w czacie.
-- **Nie ma cichych zmian w testach.** Zmieniona oczekiwana wartość, pominięty lub usunięty test, nowy mock, ruszone dane testowe: widzisz, co było tam wcześniej.
-- **Krótkie odpowiedzi dla agenta.** Jedna linia JSON zamiast tysięcy linii logów, z komunikatem błędu tam, gdzie jest potrzebny.
-- **Bez zbędnych powtórek.** Ten sam kod daje tę samą odpowiedź od ręki. Każda edycja uruchamia check od nowa.
+Agent AI pisze kod, mówi "wszystkie testy przechodzą" i kończy. Czasem w ogóle ich nie uruchomił. Czasem uruchomił je przed ostatnią edycją. A czasem przeszły, bo zmienił to, czego oczekują.
+`test-gate` stoi właśnie w tym miejscu. Gdy agent chce skończyć, sprawdza jedno: **czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze zmieniły się testy, widzisz, co było w nich wcześniej.
 
 Działa z każdym językiem i każdym narzędziem do testów. Zero zależności, Node 18 lub nowszy, Windows, macOS i Linux.
+
+## Kiedy z tego korzystać
+
+| Twoja sytuacja | Co daje Ci test-gate | Jak włączyć |
+|---|---|---|
+| **Agent zmienia kod w projekcie, który ma testy**, a Ty nie chcesz ich puszczać po każdej odpowiedzi | nie skończy, dopóki nie przejdą na końcowym kodzie | `hook install claude` (albo `codex`, `gemini`, `cursor`) |
+| **Zostawiasz agenta samego**: długie zadanie, praca w nocy, kilka sesji naraz | odsyła agenta tak długo, jak brakuje dowodu | to samo z `--strict` |
+| **Prosisz "napraw padające testy"**, a najłatwiej jest nagiąć test | dostajesz starą oczekiwaną wartość, usunięty test albo nowy mock, cokolwiek napisze agent | to samo; włączone domyślnie |
+| **Refaktoryzujesz albo podnosisz zależności**: zachowanie ma zostać takie samo | przejść muszą niezmienione testy; każda zmiana w nich jest pokazana | to samo; włączone domyślnie |
+| **Agenci otwierają pull requesty** | stare testy biegną na nowym kodzie, a zmienione testy wymagają zgody wskazanej przez Ciebie osoby | [zadanie w CI](#w-ci) |
+| **Twój agent nie ma hooków** (Copilot CLI, Devin i inne) | nie ma `git push` bez zaliczonego checka (pomija go tylko jawne `--no-verify`) | `hook install git` |
+| **Logi testów zapychają kontekst agenta** | jedna linia z werdyktem i błędami; pełny log zostaje na dysku | `test-gate unit` zamiast `npm test` |
+
+"Testy" to może być każde polecenie, które mówi, czy kod jest dobry: testy jednostkowe, linter, sprawdzanie typów, build, Twój własny skrypt.
+
+**Nie potrzebujesz tego**, gdy
+
+- projekt nie ma jeszcze testów, lintera ani builda: nie ma czego dowodzić. Niech agent najpierw napisze testy;
+- szkicujesz coś do wyrzucenia;
+- jedyny zestaw testów trwa godzinę. Daj bramce jego szybką część, a resztę zostaw CI;
+- szukasz ochrony przed wrogim agentem. To bramka, [nie piaskownica](#warto-wiedzieć).
 
 ## Start w dwie minuty
 
@@ -52,6 +68,49 @@ Naprawia czerwony zestaw, zmieniając to, czego oczekuje test. Ty dostajesz to, 
 | powtarza czerwony zestaw, aż będzie zielony | mówi Ci, że wynik jest niestabilny |
 | poddaje się albo nie może spełnić checka | pozwala skończyć i ostrzega Cię, że praca jest niezweryfikowana |
 | tylko odpowiedział na pytanie | nic nie robi |
+
+Zamówiona zmiana testów jest w porządku. Zobaczysz ją raz, a agent pracuje dalej.
+
+## Jak to działa
+
+1. **Na starcie sesji** zapisuje stan projektu: odcisk plików, checki i to, czego oczekują testy. Zapis leży poza projektem.
+2. **Agent uruchamia przez nią Twój check**: `test-gate unit`. Werdykt wynika z kodu wyjścia *i* z raportu testów. Przebieg przerwany limitem czasu, zepsuty, bez testów albo niedokończony nie jest zaliczony.
+3. **Wynik jest podpisany i związany z odciskiem.** Jeden zmieniony znak i przestaje się liczyć. Dla niezmienionego kodu zapisany wynik wraca od ręki.
+4. **Gdy agent chce skończyć**, hook porównuje: czy jest zaliczenie dla dokładnie tego kodu, czy checki są te same i czy testy nadal dowodzą tyle, co wcześniej?
+
+To czyta agent po nieudanym przebiegu (tutaj w skrócie; prawdziwa linia ma też ślad stosu):
+
+```json
+{"name":"unit","ok":false,"reason":"exit code 1","counts":{"ok":1,"fail":1},"failures":[{"line":"✖ quantity counts","context":["Expected values to be strictly equal:","5 !== 10"],"location":"test/cart.test.mjs:4:1"}],"logPath":".agent-logs/...-unit.log","cached":false}
+```
+
+Hook nigdy nie czyta wiadomości agenta, więc nie da się go zagadać.
+
+## Sposoby użycia
+
+| | Polecenie | Do czego |
+|---|---|---|
+| W sesji | `test-gate hook install claude --check=unit --protect` | codzienna praca. `--protect` pilnuje też, żeby agent nie edytował plików samej bramki |
+| Hook sam uruchamia checki | dodaj `--run` | szybkie checki; agent nie musi o nich pamiętać |
+| Bez nadzoru | dodaj `--strict` | długie zadania: nigdy nie przepuszcza niezweryfikowanej pracy (samo Claude Code puszcza po 8 odmowach z rzędu) |
+| Przed pushem | `test-gate hook install git --check=unit` | każdy agent, a także ludzie |
+| W CI | `test-gate ci --base=origin/main` | pull requesty |
+| Ręcznie | `test-gate unit`, `test-gate --status unit` | "czy to, co tu mam, jest przetestowane?" |
+
+Checki są w `test-gate.config.json`. `test-gate init` zapisuje go na podstawie `package.json`, pytest, Go albo Cargo; w innych projektach podaj polecenie samodzielnie:
+
+```json
+{
+  "checks": {
+    "unit": { "cmd": "npm test" },
+    "lint": { "cmd": "npm run lint" },
+    "smoke": { "cmd": "node scripts/smoke.mjs", "expectSummary": "^ALL TESTS OK$" }
+  },
+  "stopGate": { "checks": ["unit", "lint"] }
+}
+```
+
+`stopGate.checks` to te, które agent musi zaliczyć, zanim skończy. Dokładne liczby i błędy są czytane z `node:test`, TAP, Jesta, Vitesta, Mochy, pytest, unittest, Go i Cargo; każde inne narzędzie jest oceniane po kodzie wyjścia i liniach `FAIL`.
 
 ## Sprawdzone na prawdziwych projektach
 
@@ -100,7 +159,7 @@ Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopier
 - **To nie jest piaskownica.** Zatrzymuje skróty, nie agenta, który celowo chce ją złamać.
 - **Check w CI jest tak mocny, jak ustawienia Twojego GitHuba.** Agent, który pracuje na Twoim koncie i z Twoimi prawami, może sam zatwierdzić, scalić albo zmienić ustawienia. [Daj mu osobne konto](docs/reference.pl.md#osobne-konto-dla-agenta). Dobrze ukryte osłabienie testu nadal musi wyłapać człowiek, który robi przegląd.
 - **Jest tak dobre, jak Twoje testy.** Dowodzi, że przeszły na tym kodzie i że nikt ich po cichu nie zmienił.
-- **Zmiana w testach była zamówiona?** Zobaczysz ją raz, a agent pracuje dalej.
+- **To kosztuje czas.** Check rusza co najmniej raz na zmianę; w naszych przebiegach przy małej było to 19 do 26 sekund.
 - **Zmieniło się coś poza projektem** (baza, `node_modules`)? Użyj `--force`.
 
 Wszystkie ustawienia, polecenia, formaty testów i granice: **[szczegóły](docs/reference.pl.md)**.
