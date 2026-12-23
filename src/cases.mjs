@@ -20,7 +20,7 @@ function skipString(t, i) {
 }
 
 /** Index of the bracket that closes the one at i, or -1. @param {string} t @param {number} i */
-function closing(t, i) {
+export function closing(t, i) {
   let depth = 0;
   for (let j = i; j < t.length; j++) {
     const c = t[j];

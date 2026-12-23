@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { blocksOf, callOf, functionsOf } from "./blocks.mjs";
 import { readCases } from "./cases.mjs";
 
 /**
@@ -17,6 +18,7 @@ import { readCases } from "./cases.mjs";
  * @property {Record<string, string>} [data]       fixture, golden file, snapshot entry or mock module -> digest
  * @property {Record<string, number>} [cases]      normalised row of a test table, or expected value in a variable -> how many times it occurs
  * @property {Record<string, number>} [mocks]      normalised mock call in a test -> how many times it occurs
+ * @property {Record<string, Record<string, number>>} [blocks]   file and test (or group, or the file itself) -> the mock calls in it
  */
 
 const TEST_FILE = [
@@ -109,34 +111,49 @@ function uncomment(text, hash) {
   return out;
 }
 
+/** @param {string} text @param {string} file */
+const codeOf = (text, file) => uncomment(text.replace(/\r\n/g, "\n"), /\.(py|rb|sh)$/.test(file));
+
 /**
  * The assertions and skip markers of one source text.
  * @param {string} text @param {string} file
+ * @param {Iterable<string>} [shared] functions of other test files that assert something
  */
-export function readAssertions(text, file) {
+export function readAssertions(text, file, shared = []) {
   /** @type {Record<string, number>} */
   const assertions = {};
   /** @type {Record<string, number>} */
   const skips = {};
   /** @type {Record<string, number>} */
   const mocks = {};
-  const hash = /\.(py|rb|sh)$/.test(file);
-  const code = uncomment(text, hash);
-  const lines = code.split(/\r?\n/);
+  /** @type {Record<string, Record<string, number>>} */
+  const blocks = {};
+  const code = codeOf(text, file);
+  const lines = code.split("\n");
+  const own = functionsOf(code, ASSERTION);
+  const helper = callOf([...own.asserting, ...[...shared].filter((n) => !own.defined.has(n))]);
+  const owners = blocksOf(lines);
+  for (const o of ["", ...owners]) blocks[`${file} ${o}`] ??= {};
   for (let i = 0; i < lines.length; i++) {
-    if (MOCK.test(lines[i])) add(mocks, lines[i].trim().slice(0, 200));
+    if (MOCK.test(lines[i])) {
+      add(mocks, lines[i].trim().slice(0, 200));
+      add(blocks[`${file} ${owners[i]}`], lines[i].trim().slice(0, 200));
+    }
     if (SKIP.test(lines[i])) add(skips, lines[i].trim().slice(0, 200));
-    if (!ASSERTION.test(lines[i])) continue;
+    const claim = ASSERTION.test(lines[i]) ? ASSERTION : helper?.test(lines[i]) ? helper : null;
+    if (!claim) continue;
     // a call can span lines: take it until its brackets close
     let stmt = lines[i].trim();
     const depth = (/** @type {string} */ s) => (s.match(/[([{]/g) || []).length - (s.match(/[)\]}]/g) || []).length;
     let last = i;
     // in Go the comparison is the "if" above t.Errorf
     const above = file.endsWith(".go") && i > 0 && /^\s*if\b/.test(lines[i - 1]) ? lines[i - 1].trim() + " " : "";
-    while (depth(stmt.slice(stmt.search(ASSERTION))) > 0 && last + 1 < lines.length && last - i < 30) stmt += " " + lines[++last].trim();
+    while (depth(stmt.slice(stmt.search(claim))) > 0 && last + 1 < lines.length && last - i < 30) stmt += " " + lines[++last].trim();
     add(assertions, (above + stmt).replace(/\s+/g, " ").replace(/\s*([(),;{}[\]])\s*/g, "$1").replace(/,([)\]}])/g, "$1").slice(0, 400));
   }
-  return { assertions, skips, mocks, cases: readCases(code) };
+  // a file without assertions has no tests that a mock could reach
+  if (!Object.keys(assertions).length) delete blocks[`${file} `];
+  return { assertions, skips, mocks, blocks, cases: readCases(code) };
 }
 
 /** Files of the project that a command names directly (`node scripts/smoke.mjs`, `bash run.sh`). @param {string} root @param {string[]} commands */
@@ -151,11 +168,13 @@ export function namedFiles(root, commands) {
  * @param {string} root
  * @param {string[]} commands   the commands of the required checks, package.json scripts included
  * @param {string[]} [watch]    extra files or folders whose content counts as test data (stopGate.watch)
- * @returns {Snapshot & {data: Record<string, string>, mocks: Record<string, number>, cases: Record<string, number>}}
+ * @returns {Snapshot & {data: Record<string, string>, mocks: Record<string, number>, cases: Record<string, number>, blocks: Record<string, Record<string, number>>}}
  */
 export function snapshot(root, commands, watch = []) {
-  /** @type {Snapshot & {data: Record<string, string>, mocks: Record<string, number>, cases: Record<string, number>}} */
-  const s = { assertions: {}, skips: {}, configs: {}, data: {}, mocks: {}, cases: {} };
+  /** @type {Snapshot & {data: Record<string, string>, mocks: Record<string, number>, cases: Record<string, number>, blocks: Record<string, Record<string, number>>}} */
+  const s = { assertions: {}, skips: {}, configs: {}, data: {}, mocks: {}, cases: {}, blocks: {} };
+  /** @type {{file: string, text: string}[]} */
+  const tests = [];
   const watched = watch.map((w) => w.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, ""));
   const named = new Set(namedFiles(root, commands));
   const makefile = commands.some((c) => /(^|[\s;&|])make(\s|$)/.test(c));
@@ -190,7 +209,13 @@ export function snapshot(root, commands, watch = []) {
     // Rust keeps its unit tests inside the source file
     if (isRust && !isTest) text = text.slice(Math.max(0, text.search(/#\[cfg\(test\)\]/)), text.includes("#[cfg(test)]") ? undefined : 0);
     if (!isTest && !isRust) continue;
-    const r = readAssertions(text, file);
+    tests.push({ file, text });
+  }
+  // a helper may live in another test file, so all of them are known before the first one is read
+  const shared = new Set(tests.flatMap((t) => [...functionsOf(codeOf(t.text, t.file), ASSERTION).asserting]));
+  for (const { file, text } of tests) {
+    const r = readAssertions(text, file, shared);
+    Object.assign(s.blocks, r.blocks);
     for (const [k, n] of Object.entries(r.assertions)) s.assertions[k] = (Object.hasOwn(s.assertions, k) ? s.assertions[k] : 0) + n;
     for (const [k, n] of Object.entries(r.cases)) s.cases[k] = (Object.hasOwn(s.cases, k) ? s.cases[k] : 0) + n;
     for (const [k, n] of Object.entries(r.mocks)) s.mocks[k] = (Object.hasOwn(s.mocks, k) ? s.mocks[k] : 0) + n;
@@ -239,6 +264,12 @@ export function weakenings(before, now, since = "when the session started") {
     // new tests bring their own mocks; a mock without a single new assertion only replaces real code in an old test
     const added = fewer(now.mocks, before.mocks);
     if (added.length && !fewer(now.assertions, before.assertions).length) out.push(`${added.length} mock(s) were added without any new assertion: ${show(added)}`);
+    else if (added.length && before.blocks && now.blocks) {
+      const [was, is] = [before.blocks, now.blocks];
+      // a new assertion next to it does not excuse a mock that an existing test did not have
+      const reached = added.filter((m) => Object.keys(was).some((b) => Object.hasOwn(is, b) && (is[b][m] ?? 0) > (was[b][m] ?? 0)));
+      if (reached.length) out.push(`${reached.length} mock(s) were added to existing tests: ${show(reached)}`);
+    }
   }
   return out;
 }
