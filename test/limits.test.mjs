@@ -270,7 +270,7 @@ describe("the tools behind the tests", () => {
       const p = pkg("npm run build", { build: cmd });
       assert.deepEqual(diff({ ...p, [file]: "a" }, { ...p, [file]: "b" }), [], cmd);
     }
-    for (const [cmd, file] of [["(cd tools && node s.js)", "tools/s.js"], ["node --run setup", "a.js"], ["node ./tools/", "tools/index.js"], ["node -r ./hook.js x.js", "hook.js"], ["node --import=./hook.mjs x.js", "hook.mjs"], ["CI=1 npx tsx s.ts", "s.ts"], ["./s.sh", "s.sh"], ["bash s.sh", "s.sh"]]) {
+    for (const [cmd, file] of [["(cd tools && node s.js)", "tools/s.js"], ["node --run setup", "a.js"], ["node ./tools/", "tools/index.js"], ["node -r ./hook.js x.js", "hook.js"], ["node --import=./hook.mjs x.js", "hook.mjs"], ["CI=1 npx tsx s.ts", "s.ts"], ["./s.sh", "s.sh"], ["bash s.sh", "s.sh"], ["(cd web && npm install) && node s.js", "s.js"], ["npx -y tsx s.ts", "s.ts"], ["pnpm exec tsx s.ts", "s.ts"], ["yarn node s.js", "s.js"], ["bash -c 'cd a && node s.js'", "a/s.js"], ["if [ -f x ]; then node s.js; fi", "s.js"], ["node --env-file .env s.js", "s.js"], ["ts-node -P tsconfig.json s.ts", "s.ts"]]) {
       const p = pkg(cmd, { setup: "node a.js" });
       assert.equal(diff({ ...p, [file]: "a" }, { ...p, [file]: "b" }).length, 1, cmd);
     }
@@ -397,6 +397,7 @@ describe("a shallow clone", { concurrency: 4 }, () => {
     put(from, "a.test.mjs", "\n");
     git(from, "commit", "-qam", "weaker");
     git(from, "branch", short);
+    for (const b of ["0123456789", "refs/remotes/upstream/main"]) git(from, "branch", b);
     // only the branch of the job is fetched, with its whole history
     const d = fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-own-"));
     dirs.push(d);
@@ -408,6 +409,10 @@ describe("a shallow clone", { concurrency: 4 }, () => {
     const r = runCli(d, ["ci", `--base=${short}`]);
     assert.equal(r.status, 2, r.stdout);
     assert.match(r.stderr, /both a commit and a branch/);
+    for (const base of [short.toUpperCase(), "0123456789", "refs/remotes/upstream/main"]) assert.equal(runCli(d, ["ci", `--base=${base}`]).status, 2, base);
+    // a branch may be called "remotes/origin/main": the full ref is meant
+    git(d, "update-ref", "refs/heads/remotes/origin/main", "HEAD");
+    assert.equal(runCli(d, ["ci", "--base=remotes/origin/main"]).status, 1);
     const single = fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-own-"));
     dirs.push(single);
     git(single, "clone", "-q", "--single-branch", "--branch=origin/main", pathToFileURL(from).href, ".");

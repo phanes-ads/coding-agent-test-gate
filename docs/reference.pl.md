@@ -207,7 +207,7 @@ test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
 
    Porównywane jako tekst, bez instalowania: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Inne menedżery pakietów (Mix, pub, SwiftPM, sbt) nie są porównywane.
 
-W płytkim klonie albo gdy brakuje bazy, brakująca historia jest pobierana z `origin`. Jeśli to się nie uda, zadanie kończy się błędem, nigdy zaliczeniem. Gałąź wygrywa z tagiem o tej samej nazwie, a `origin/main` to tylko gałąź `main` z `origin`; dla taga napisz `refs/tags/<nazwa>`. Krótki commit, który jest też nazwą gałęzi lub taga, to błąd.
+W płytkim klonie albo gdy brakuje bazy, brakująca historia jest pobierana z `origin`. Jeśli to się nie uda, zadanie kończy się błędem, nigdy zaliczeniem. Gałąź wygrywa z tagiem o tej samej nazwie, a `origin/main` to tylko gałąź `main` z `origin`; dla taga napisz `refs/tags/<nazwa>`. Krótki commit, którego tu nie ma albo który jest też nazwą gałęzi lub taga, to błąd.
 
 [`examples/github-actions.yml`](../examples/github-actions.yml) to gotowe zadanie dla GitHuba, z przypiętym runnerem poza projektem. To repo używa tego samego zadania na sobie.
 

@@ -96,9 +96,21 @@ function runBy(cmd, dir) {
   const out = [];
   let at = dir;
   const add = (/** @type {string | undefined} */ w) => void (w && out.push(path.posix.join(at || ".", w.replace(/\\/g, "/")).replace(/\/$/, "")));
-  for (const part of cmd.split(/[;|&\n()]+/)) {
+  /** @type {string[]} */
+  const outer = [];
+  const text = cmd.replace(/\b(?:ba|z|da)?sh\s+-c\s+(["'])(.*?)\1/g, "($2)");
+  for (const part of text.split(/([()])|[;|&\n]+/).filter(Boolean)) {
+    // what happens to the folder in brackets ends with them
+    if (part === "(") outer.push(at);
+    if (part === ")") at = outer.pop() ?? at;
+    if (/^[()]$/.test(part)) continue;
     const words = part.trim().split(/\s+/).map((w) => w.replace(/^["']|["']$/g, ""));
-    while (words.length && /^(npx|bunx|cross-env|env|exec|\w+=.*)$/.test(words[0])) words.shift();
+    while (words.length) {
+      if (/^(npm|pnpm|yarn|bun)$/.test(words[0]) && /^(exec|dlx|x|node)$/.test(words[1] ?? "")) words.splice(0, words[1] === "node" ? 1 : 2);
+      else if (/^(-p|--package)$/.test(words[0])) words.splice(0, 2);
+      else if (/^(npx|bunx|cross-env|env|exec|if|then|else|do|!|-.*|\w+=.*)$/.test(words[0])) words.shift();
+      else break;
+    }
     const [first = "", ...rest] = words;
     if (first === "cd") {
       if (rest[0]) at = path.posix.join(at || ".", rest[0]);
@@ -106,6 +118,7 @@ function runBy(cmd, dir) {
       for (let i = 0; i < rest.length; i++) {
         const [, flag, value] = rest[i].match(/^(-r|--require|--import|--loader|--experimental-loader|-File)(?:=(.*))?$/i) ?? [];
         if (flag) add(value ?? rest[++i]);
+        else if (/^(-P|--project|--env-file|-C|--conditions)$/.test(rest[i])) i++;
         else if (/^(-e|-p|-c|-m|--eval|--print|-Command)$/.test(rest[i])) break;
         else if (!rest[i].startsWith("-") && rest[i] !== "run") {
           add(rest[i]);

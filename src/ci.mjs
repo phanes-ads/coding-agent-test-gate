@@ -73,7 +73,7 @@ const succeeds = (root, args) => {
  */
 function findBase(root, wanted) {
   // "main~2" is two commits before the branch main, not before a tag of that name
-  const [, base, suffix] = /** @type {RegExpMatchArray} */ (wanted.match(/^([^~^]*)(.*)$/s));
+  const [, base, suffix] = /** @type {RegExpMatchArray} */ (wanted.replace(/^(remotes|heads|tags)\//, "refs/$1/").match(/^([^~^]*)(.*)$/s));
   const isShallow = () => git(root, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
   const exists = (/** @type {string} */ ref) => succeeds(root, ["show-ref", "--verify", "--quiet", ref]);
   const commit = (/** @type {string} */ ref) => git(root, ["rev-parse", "--verify", "--quiet", `${ref}${suffix}^{commit}`]).trim();
@@ -114,16 +114,19 @@ function findBase(root, wanted) {
   // "origin/main" is the branch main of origin and nothing else: a change can bring a branch that is called "origin/main"
   const own = remote === first;
   const local = (base.startsWith("refs/") ? [base] : own ? [`refs/remotes/${base}`] : [`refs/remotes/${base}`, `refs/heads/${base}`, `refs/remotes/origin/${base}`]).find(exists);
-  if (/^[0-9a-f]{4,63}$/.test(base)) {
+  if (/^[0-9a-f]{4,63}$/i.test(base)) {
     const commits = git(root, ["rev-parse", `--disambiguate=${base}`]).split("\n").filter((o) => o && git(root, ["cat-file", "-t", o]).trim() === "commit");
     if (commits.length && (local || exists(`refs/tags/${base}`))) throw new Error(`"${base}" is both a commit and a branch or a tag: write the whole commit or the whole ref`);
     if (commits.length === 1) return commit(commits[0]);
+    // nobody can tell a missing commit from a branch that somebody called like it
+    if (base.length >= 7) throw new Error(`no commit ${base} in this clone; if it is a branch write refs/heads/${base}`);
   }
   if (local) return commit(local);
   // an expression that names no ref, such as :/text
   if (!base) return commit("");
   if (!isRemote(remote)) throw new Error(exists(`refs/tags/${base}`) ? `there is no branch ${base}; for the tag write refs/tags/${base}` : `there is no branch ${base}`);
   const full = base.startsWith("refs/");
+  if (full && !/^refs\/(remotes\/origin|heads)\//.test(base)) throw new Error(`there is no ${base}`);
   const name = full ? base.replace(/^refs\/(remotes\/origin|heads)\//, "") : own ? base.slice(first.length + 1) : base;
   if (ask("ls-remote", "--heads", remote, `refs/heads/${name}`).trim()) {
     ask("fetch", "--quiet", "--no-tags", remote, `+refs/heads/${name}:refs/remotes/${remote}/${name}`);

@@ -207,7 +207,7 @@ test-gate ci --base=origin/main        # exit 0 = this branch may be merged
 
    Compared as text, nothing is installed: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Other package managers (Mix, pub, SwiftPM, sbt) are not compared.
 
-In a shallow clone, or when the base is missing, the missing history is fetched from `origin`. If that fails, the job ends with an error, never with a pass. A branch wins over a tag of the same name, and `origin/main` is only the branch `main` of `origin`; for a tag write `refs/tags/<name>`. A short commit that is also the name of a branch or a tag is an error.
+In a shallow clone, or when the base is missing, the missing history is fetched from `origin`. If that fails, the job ends with an error, never with a pass. A branch wins over a tag of the same name, and `origin/main` is only the branch `main` of `origin`; for a tag write `refs/tags/<name>`. A short commit that is missing here, or is also the name of a branch or a tag, is an error.
 
 [`examples/github-actions.yml`](../examples/github-actions.yml) is the job for GitHub, with a pinned runner outside the project. This repository runs the same job on itself.
 
