@@ -78,6 +78,7 @@ test-gate ci --base=origin/main
 ```
 
 Uruchamia Twoje checki od nowa, wypisuje każdą zmianę w testach i puszcza **stare testy na nowym kodzie**: test dopasowany do błędu jest zielony na swojej gałęzi, a tutaj czerwony.
+Zamówione zmiany przechodzą, gdy osoba z listy zatwierdzi dokładnie ten commit; następny push wymaga nowej zgody.
 Gotowe do skopiowania: [`examples/github-actions.yml`](examples/github-actions.yml).
 
 ## Porównanie
@@ -96,7 +97,8 @@ Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopier
 
 ## Warto wiedzieć
 
-- **To nie jest piaskownica.** Zatrzymuje skróty, nie agenta, który celowo chce ją złamać. Check w CI działa tam, gdzie agent nie sięga.
+- **To nie jest piaskownica.** Zatrzymuje skróty, nie agenta, który celowo chce ją złamać.
+- **Check w CI jest tak mocny, jak ustawienia Twojego GitHuba.** Agent, który pracuje na Twoim koncie i z Twoimi prawami, może sam zatwierdzić, scalić albo zmienić ustawienia. [Daj mu osobne konto](docs/reference.pl.md#osobne-konto-dla-agenta). Dobrze ukryte osłabienie testu nadal musi wyłapać człowiek, który robi przegląd.
 - **Jest tak dobre, jak Twoje testy.** Dowodzi, że przeszły na tym kodzie i że nikt ich po cichu nie zmienił.
 - **Zmiana w testach była zamówiona?** Zobaczysz ją raz, a agent pracuje dalej.
 - **Zmieniło się coś poza projektem** (baza, `node_modules`)? Użyj `--force`.
@@ -116,7 +118,7 @@ W repo jest [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Skopiuj folde
 ## Rozwój
 
 ```sh
-npm test      # 457 testów, node:test, bez zależności
+npm test      # 484 testy, node:test, bez zależności
 ```
 
 ## Licencja

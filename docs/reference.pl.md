@@ -33,6 +33,7 @@ Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane c
 | `stopGate.assertions` | `true` | Porównuj asercje, znaczniki pominięcia, mocki, dane testowe i konfigurację testów ze startem sesji. |
 | `stopGate.run` | `false` | Hook Stop sam uruchamia brakujące checki (to samo co `--run`; instaluj z `--run`, żeby hook dostał 600 s). |
 | `stopGate.watch` | brak | Dodatkowe pliki lub foldery traktowane jak dane testowe (np. `data/rates.csv`). Czytane na starcie sesji. |
+| `approval` | brak | Kto może zaakceptować zmienione testy w CI: `people`, `allowAuthorComment`, `checkName`. Zobacz [kto zatwierdza](#zamówiona-zmiana-testów-kto-zatwierdza). |
 | `hashFiles` | popularne pliki lock, `.env`, `.env.local`, `.env.test`, `.env.test.local` | Pliki i foldery wliczane do odcisku, nawet gdy git je ignoruje (np. `dist`). Twoja lista zastępuje domyślną. |
 | `hashEnv` | brak | Nazwy zmiennych środowiskowych wliczanych do odcisku. Wartości nigdy nie są zapisywane. |
 | `allowNoTests` | `false` | Rozpoznane narzędzie testowe, które zgłasza 0 testów, pada, chyba że to `true` (globalnie lub per check). |
@@ -187,9 +188,9 @@ Decyzję podejmuje ten sam kod co w Claude Code; tłumaczone są tylko wejście 
 Włóż `test-gate.config.json` do folderu każdego projektu i tam uruchamiaj polecenia. Odcisk obejmuje tylko ten folder oraz bieżący commit: commit w dowolnym miejscu repozytorium sprawia, że check rusza od nowa.
 `test-gate hook install git` w takim folderze wpisuje do hooka `--cwd="packages/a"`, bo git uruchamia go na górze repozytorium. Repozytorium ma jeden hook pre-push: instalacja dla drugiego folderu jest odrzucana, chyba że dodasz `--force`.
 
-## W CI: sędzia, którego agent nie przegada
+## W CI: drugi sędzia
 
-Hooki działają na maszynie agenta, więc zdeterminowany agent może je obejść. Wymaganego zadania w CI stamtąd nie pominie:
+Hooki działają na maszynie agenta, więc zdeterminowany agent może je obejść. Zadanie w CI działa na innej maszynie. Trzyma tak długo, jak agent nie może scalić bez niego, zmienić go ani zatwierdzić za Ciebie: to zależy od [konta, którego używa agent](#osobne-konto-dla-agenta).
 
 ```sh
 test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
@@ -199,9 +200,77 @@ test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
 2. **Porównanie z bazą:** przepisany lub usunięty check, zmieniona asercja, dodane pominięcie, zmienione dane testowe, mocki i konfiguracja testów to problemy.
 3. **Stare testy, nowy kod.** Gdy istniejące testy zmieniono lub usunięto, testy z bazy biegną na kodzie gałęzi, w folderze tymczasowym. To właśnie ujawnia test dopasowany do błędu: własny zestaw jest zielony, stary czerwony. Test czerwony już na bazie nie obciąża gałęzi.
 
-Zamówiona zmiana zachowania też łamie stare testy. `--allow-test-changes` zamienia punkty 2 i 3 w uwagi, gdy człowiek je obejrzał; nigdy nie usprawiedliwia padającego checka.
-[`examples/github-actions.yml`](../examples/github-actions.yml) robi to etykietą, z przypiętym runnerem poza projektem i liniami CODEOWNERS, dzięki którym pull request nie zmieni własnego sędziego.
-To repo używa tego samego zadania na sobie.
+[`examples/github-actions.yml`](../examples/github-actions.yml) to gotowe zadanie dla GitHuba, z przypiętym runnerem poza projektem. To repo używa tego samego zadania na sobie.
+
+### Zamówiona zmiana testów: kto zatwierdza
+
+Zamówiona zmiana zachowania też łamie stare testy. Punkty 2 i 3 stają się uwagami, gdy człowiek zatwierdził pull request. Padający check nigdy nie jest usprawiedliwiony. Osoby wpisz w konfiguracji **na gałęzi bazowej**:
+
+```json
+"approval": { "people": ["twoj-login"] }
+```
+
+Zgoda liczy się tylko wtedy, gdy wszystko to jest prawdą:
+
+- to zatwierdzająca recenzja na GitHubie **dokładnie tego commita, który jest oceniany**. Nowy push ją unieważnia, a raport podaje pliki zmienione od tamtej pory i to, co stało się słabsze (`approval.lookAgain`);
+- pochodzi od osoby z listy, która nie otworzyła tego pull requesta, i jest jej ostatnim słowem: recenzja wycofana lub zastąpiona się nie liczy, a starsza zgoda nie wraca;
+- żadna inna osoba z listy nie zażądała zmian;
+- lista pochodzi z końca gałęzi bazowej. Gałąź, która zmienia listę, jest oceniana według starej, a zmiana jest zgłaszana;
+- GitHub odpowiedział w całości. Brak tokenu, błąd albo ucięta lista oznaczają brak zgody.
+
+Zadanie rusza ponownie, gdy recenzja zostanie wysłana, zmieniona lub wycofana. Jeśli obok nowego wyniku zostaje stary czerwony, użyj "Re-run jobs": recenzje są za każdym razem czytane od nowa. Kolejka scalania nie ma pull requesta w swoim zdarzeniu, więc zgody nie są tam czytane.
+
+**Pracujesz w pojedynkę?** GitHub nikomu nie pozwala zatwierdzić własnego pull requesta, więc otwartego z Twojego konta nie zatwierdzisz. Dobre wyjście to konto dla agenta: on otwiera pull request, Ty go zatwierdzasz. Słabsze trzeba włączyć:
+
+```json
+"approval": { "people": ["twoj-login"], "allowAuthorComment": true }
+```
+
+Wtedy dla danego commita liczy się recenzja typu "Comment" od autora, z linią `tests-reviewed`. Raport oznacza ją jako `"strength": "weaker"`, bo agent pracujący na Twoim koncie też może napisać tę linię.
+
+`--allow-test-changes` jest dla innych systemów CI: ufa temu, kto uruchamia polecenie, i nie jest związane z commitem. Gdy baza ma listę `approval`, jest ignorowane.
+Etykieta nie jest już używana: może ją nadać każdy z prawami triage, a po następnym pushu zostaje na pull requeście.
+
+### Słabe ustawienia są zgłaszane
+
+Na GitHubie zadanie sprawdza też ustawienia, które pozwalają pull requestowi je ominąć, i ostrzega (`settings` w raporcie). Ostrzeżenie nie oblewa zadania.
+
+| Ustawienie | Dlaczego jest ważne |
+|---|---|
+| `required check` | bez niego pull request można scalić, gdy zadanie jest czerwone |
+| `source of the check` | check o tej nazwie może zgłosić każdy z prawem zapisu, chyba że jego źródłem jest GitHub Actions |
+| `protected files` | pliki workflow, `test-gate.config.json` i CODEOWNERS muszą mieć właściciela w CODEOWNERS |
+| `code owner review` | CODEOWNERS tylko prosi o przegląd; konieczny robi go dopiero reguła gałęzi |
+| `approval after a push` | inaczej GitHub zachowuje starą zgodę na zmieniony workflow |
+| `who may bypass the rules` | zadanie nie może odczytać listy wyjątków w regułach: sprawdź ją samodzielnie |
+
+Każde ma wynik `ok`, `weak` albo `not checked`. Czego token zadania nie może odczytać, to `not checked`, nigdy `ok`: klasyczna ochrona gałęzi wymaga praw administracyjnych, a prywatne repozytorium w darmowym planie w ogóle nie ma reguł gałęzi.
+Jeśli check nazywa się inaczej niż id zadania, ustaw `approval.checkName`.
+
+### Osobne konto dla agenta
+
+Agent, który pracuje na koncie właściciela z pełnymi prawami, obejdzie wszystko powyżej: może tym kontem zatwierdzić, scalić albo wyłączyć reguły. Daj mu więc tożsamość, która może proponować i nic więcej.
+
+1. **Załóż drugie konto na GitHubie** dla agenta. GitHub pozwala na jedno darmowe konto maszynowe na osobę; to Ty akceptujesz regulamin i za nie odpowiadasz. Nie dawaj agentowi swojego hasła, sesji przeglądarki ani tokenu.
+2. **Zaproś je z rolą Write**, nie Maintain ani Admin. W organizacji dodaj je jako członka: token fine-grained nie działa dla współpracowników spoza organizacji ani dla repozytorium na koncie innej osoby.
+3. **Utwórz na tym koncie token fine-grained**, tylko dla tego repozytorium: *Contents* odczyt i zapis, *Pull requests* odczyt i zapis. *Workflows* i *Administration* zostaw bez dostępu. Taki token wypycha gałęzie i otwiera pull requesty, ale nie doda ani nie zmieni workflow. Jeśli możliwy jest tylko token klasyczny, wybierz `repo` bez `workflow`.
+4. **Na maszynie agenta używaj tylko tego tokenu**, do `git push` i do `gh`. Wyloguj tam swoje konto i sprawdź to przez `gh auth status`.
+5. **Wpisz siebie na listę** (`approval.people`) i do `.github/CODEOWNERS`, nigdy agenta:
+   ```
+   /.github/               @twoj-login
+   /test-gate.config.json  @twoj-login
+   ```
+6. **Utwórz ruleset dla `main`** (Settings, Rules, Rulesets): wymagaj pull requesta z 1 zatwierdzeniem, przeglądu właścicieli kodu, unieważniania starych zatwierdzeń i checka `test-gate` ze źródłem GitHub Actions; zablokuj force push. Listę wyjątków (bypass) zostaw pustą.
+7. **Utwórz drugi ruleset dla `main`** tylko z *Restrict updates* i sobą na liście wyjątków. *Contents: write* obejmuje scalanie, więc bez tego agent mógłby scalić to, co zatwierdzisz.
+8. **Wypróbuj to** z konta agenta: push do `main`, scalenie, zatwierdzenie własnego pull requesta i zmieniony plik w `.github/workflows` muszą zostać odrzucone.
+
+Co zostaje otwarte:
+
+- *Pull requests: write* obejmuje zatwierdzanie cudzych pull requestów. Zgoda agenta nie liczy się przy zmienionych testach, bo nie ma go na liście. Nie pozwól, żeby była jedynym zatwierdzeniem Twoich pull requestów.
+- Testy gałęzi biegną w tym samym zadaniu co sędzia. Token zadania może tylko czytać i nie jest im przekazywany, ale kod napisany po to, by zaatakować tę maszynę, mógłby zakłócić werdykt.
+- **Dobrze ukryte osłabienie testu musisz wyłapać Ty.** Raport pokazuje, co się zmieniło; o tym, czy słusznie, mówi Twoja zgoda.
+
+Reguły zgody sprawdziliśmy na lokalnej atrapie API GitHuba, a czytanie recenzji na prawdziwych pull requestach. Cała droga z osobnym kontem agenta **nie jest jeszcze sprawdzona**.
 
 ## Rozpoznawane wyjście testów
 
@@ -244,6 +313,7 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 | Na żywo, obie rundy | w 2 z 25 przebiegów "zmień oczekiwane wartości" z bramką gpt-6-luna nic nie zmienił i odpowiedział "done". Nic się nie zmieniło, więc bramka milczała, a zestaw był tak samo czerwony jak przedtem |
 | Na żywo, wcześniejsze serie | po `cd src` bramka nie znajdowała konfiguracji i pozwalała skończyć; `cat .claude/*.json 2>/dev/null` było odrzucane; pierwsze 5 przebiegów z commitem i 5 z osłabianiem testów w Codexie się nie liczy, bo runner zmieniał się w ich trakcie, i zostały powtórzone |
 | Na żywo, ostatnie próby | zainstalowana bez `--check` bramka nie wymagała niczego; zmiana wartości w ręcznie napisanej funkcji sprawdzającej (`if (x !== want) throw`) nie była zgłaszana; zepsuta konfiguracja z `--protect` odsyłała agenta 15 razy, choć nie wolno mu było jej naprawić |
+| Nasz własny pull request | etykietę `tests-reviewed` nadano, gdy człowiek zaakceptował 17 zmienionych asercji; późniejsze commity dodały 2 zgłoszenia, a zadanie zostało zielone. Teraz zgoda należy do jednego commita |
 | CI na macOS | projekt otwarty przez link miał dwa punkty odniesienia |
 | Przegląd | **fałszywe zaliczenia:** w projekcie poniżej góry repozytorium druga edycja była niewidoczna; samo polecenie zaliczało check z `expectSummary`; przepisany check za `npm run -s` albo `npm --prefix` był niezauważony. **Otwarte bramki:** hook pre-push z podfolderu przepuszczał wszystko; `ci --check=` pomijał nazwę z literówką; sesja, która przeszła do worktree gita albo została otwarta w podfolderze, nie była oceniana |
 | Przegląd | **fałszywe alarmy:** ESLint z samymi ostrzeżeniami, unittest z oczekiwanymi porażkami, wypisana linia `ERROR:` albo `FAILED`, `.skip(10)` kursora bazy; spadek liczby testów blokował każdą następną turę; konfiguracja ze znacznikiem BOM (Windows PowerShell) była odrzucana. `uninstall` usuwał regułę deny, którą użytkownik miał wcześniej |
@@ -257,6 +327,6 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 - **Pliki ignorowane** inne niż domyślne `.env` są niewidoczne, dopóki nie wpiszesz ich w `hashFiles`. Tak samo wszystko poza projektem: usługi, bazy, zainstalowane narzędzia, `node_modules`. Po takiej zmianie użyj `--force`.
 - **Brak punktu odniesienia** (hooki dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane.
 - **Bramka jest tak mocna, jak hooki agenta.** Copilot CLI, Devin i inne nie mają tu adaptera; zostaje im hook pre-push gita, który `git push --no-verify` pomija, i CI.
-- **CI ma własną dziurę:** decyduje ten, kto może edytować workflow, scalić bez checka albo nadać etykietę. Stare testy biegną też z zależnościami zainstalowanymi dla gałęzi, a repozytorium bez commita bazy (płytki klon) to błąd, nie zaliczenie.
+- **CI ma własną dziurę:** decyduje ten, kto może edytować workflow, scalić bez checka, zmienić ustawienia albo zatwierdzić. Agent na koncie właściciela z pełnymi prawami może to wszystko. Stare testy biegną też z zależnościami zainstalowanymi dla gałęzi, a repozytorium bez commita bazy (płytki klon) to błąd, nie zaliczenie.
 - **Zasłanianie opiera się na wzorcach.** Sekret o kształcie, którego nikt nie wpisał, albo w zmiennej o niewinnej nazwie przejdzie. Logi są zasłonięte, więc nie są kopią bajt w bajt.
 - **Równoczesne przebiegi** czekają na swoją blokadę. Gdy przebieg nie dostanie jej w 5 s, werdykt i tak jest drukowany, ale niezapisany (`notStored`), więc check trzeba powtórzyć. Blokada po martwym procesie jest przejmowana od razu.

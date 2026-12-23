@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { checkDefinition, commandsOf } from "./baseline.mjs";
-import { loadConfig, mustBeDefined, requiredChecks, resolveCheck } from "./config.mjs";
+import { CONFIG_FILE, loadConfig, mustBeDefined, requiredChecks, resolveCheck } from "./config.mjs";
+import { connect, notChecked, readApproval, readSettings } from "./github.mjs";
 import { isTestAsset, namedFiles, snapshot, weakenings } from "./integrity.mjs";
 import { runCheck } from "./run.mjs";
 
@@ -52,12 +53,66 @@ function bringIgnored(top, to, links) {
 const short = (r) => ({ name: r.name, command: r.command, ok: r.ok, reason: r.reason, counts: r.counts, failures: r.failures, ...(r.evidence ? { evidence: r.evidence } : {}) });
 
 /**
+ * What GitHub says about this pull request, asked before any code of the branch runs.
+ * The people and the rules come from the tip of the base: the branch cannot change them, nor pick an old commit that had others.
+ * @param {{root: string, top: string, base: string, prefix: string, scratch: string}} at
+ */
+async function askGitHub({ root, top, base, prefix, scratch }) {
+  const files = list(top, ["ls-tree", "-r", "--name-only", "-z", base]);
+  const read = (/** @type {string} */ f) => (files.includes(f) ? git(top, ["show", `${base}:${f}`]) : null);
+  const tip = path.join(scratch, "tip");
+  fs.mkdirSync(tip);
+  const text = read(prefix + CONFIG_FILE);
+  if (text !== null) fs.writeFileSync(path.join(tip, CONFIG_FILE), text);
+  const rules = loadConfig(tip).approval;
+  const env = process.env;
+  /** @type {import("./github.mjs").Approval | null} */
+  let approval = rules ? { granted: false, reason: "" } : null;
+  /** @type {import("./github.mjs").Setting[] | null} */
+  let settings = null;
+  if (rules || (env.GITHUB_TOKEN && env.GITHUB_REPOSITORY)) {
+    try {
+      const github = connect(env);
+      settings = await readSettings({ github, checkName: rules?.checkName ?? env.GITHUB_JOB ?? "", files, read, config: prefix + CONFIG_FILE });
+      if (rules) approval = await readApproval({ github, rules });
+      if (approval) {
+        // the judged files must be the approved commit, or GitHub's merge of it into the base
+        const [head, ...parents] = git(root, ["rev-list", "--parents", "-n1", "HEAD"]).trim().split(" ");
+        if (head !== github.head && !(parents.length === 2 && parents[1] === github.head)) approval = { granted: false, reason: `the commit that is checked out (${head.slice(0, 12)}) is not the pull request's (${github.head.slice(0, 12)})` };
+        else if (approval.granted && list(top, ["diff", "--name-only", "-z", "HEAD"]).length) approval = { granted: false, reason: "files were changed after the checkout, so this is not what was approved" };
+        if (approval.older !== undefined) approval.lookAgain = { approved: approval.older, files: null, findings: null };
+        const old = approval.older;
+        if (old && /^[0-9a-f]{40,64}$/.test(old)) {
+          try {
+            git(top, ["cat-file", "-e", `${old}^{commit}`]);
+            approval.lookAgain.files = list(top, ["diff", "--name-only", "-z", old, github.head]);
+          } catch {
+            // the approved commit is gone (force push): everything has to be read again
+          }
+        }
+      }
+    } catch (e) {
+      const why = /** @type {Error} */ (e).message;
+      settings ??= notChecked(why);
+      if (approval) approval = { granted: false, reason: why };
+    }
+  }
+  if (rules) {
+    // the code of the branch has no business with it
+    delete env.GITHUB_TOKEN;
+    delete env.GH_TOKEN;
+  }
+  return { rules, approval, settings };
+}
+
+/**
  * Judges a change from the outside, against its base (normally the target branch of a pull request):
  *  1. every required check of the base AND of the change must pass on the change, freshly run;
  *  2. a check may not be rewritten or removed, and the tests may not prove less than on the base;
  *  3. when existing tests were changed or deleted, the OLD tests are run against the NEW code: that is what shows
  *     that a test was adapted to a bug.
- * `allowTestChanges` turns 2 and 3 into notes: a person has reviewed them. It never excuses a failing check.
+ * An approval of exactly this commit turns 2 and 3 into notes; it never excuses a failing check. Who may give it is written
+ * in the config of the base (`approval`). Without that list `allowTestChanges` does the same, on the word of the caller.
  * @param {{root: string, base: string, checks?: string[], allowTestChanges?: boolean}} args
  */
 export async function runCi({ root, base, checks = [], allowTestChanges = false }) {
@@ -80,6 +135,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     const baseRoot = path.join(baseTop, prefix);
     fs.mkdirSync(baseRoot, { recursive: true });
 
+    const { rules, approval, settings } = await askGitHub({ root, top, base, prefix, scratch });
     const config = loadConfig(root);
     const baseConfig = loadConfig(baseRoot);
     /** @param {import("./config.mjs").Config} c */
@@ -103,6 +159,13 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
         // the base required a check it did not define: nothing to compare with
       }
     }
+    /** @type {string[]} */
+    const notes = [];
+    if (JSON.stringify(config.approval) !== JSON.stringify(rules)) {
+      const change = `who may approve was changed: was ${JSON.stringify(rules ?? null)}, now ${JSON.stringify(config.approval ?? null)}`;
+      (rules ? reviewable : notes).push(change);
+    }
+    if (rules && allowTestChanges) notes.push("--allow-test-changes is ignored: the base names the people who may approve, and this option is not bound to a commit");
     /** @type {any[]} */
     const results = [];
     for (const n of names) {
@@ -122,6 +185,15 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
 
     const commands = commandsOf(baseDefs);
     reviewable.push(...weakenings(snapshot(baseRoot, commands, baseConfig.stopGate?.watch), snapshot(root, commands, baseConfig.stopGate?.watch), "on the base"));
+
+    if (approval?.lookAgain?.files) {
+      // what became weaker since the commit that was approved
+      const then = path.join(scratch, "approved");
+      fs.mkdirSync(path.join(then, prefix), { recursive: true });
+      exportTree(top, approval.lookAgain.approved, then, scratch);
+      approval.lookAgain.findings = weakenings(snapshot(path.join(then, prefix), commands, baseConfig.stopGate?.watch), snapshot(root, commands, baseConfig.stopGate?.watch), "on the approved commit");
+    }
+    if (approval) delete approval.older;
 
     /** @type {any[] | null} */
     let oldTests = null;
@@ -160,8 +232,9 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
         oldTests.push(entry);
       }
     }
-    if (!allowTestChanges) problems.push(...reviewable);
-    return { ok: problems.length === 0, base: mergeBase, problems, accepted: allowTestChanges ? reviewable : [], checks: results, oldTests };
+    const accept = approval ? approval.granted : allowTestChanges;
+    if (!accept) problems.push(...reviewable);
+    return { ok: problems.length === 0, base: mergeBase, problems, accepted: accept ? reviewable : [], approval, settings, notes, checks: results, oldTests };
   } finally {
     // the links first: nothing may be deleted through them
     for (const l of links) {
@@ -177,3 +250,19 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
 
 /** A failing test's name without its duration or number. @param {string} line */
 const label = (line) => line.replace(/\s*\([\d.]+\s*m?s\)/g, "").replace(/^not ok \d+/, "not ok").replace(/^\d+\) /, "").trim();
+
+/** The part of the verdict a person has to act on, for the log of the job. @param {{problems: string[], accepted: string[], approval: any, settings: any[] | null, notes: string[]}} r */
+export function explain({ problems, accepted, approval, settings, notes }) {
+  const out = [...notes];
+  // without a finding nobody has to approve anything
+  if (approval && (problems.length || accepted.length)) {
+    out.push(`approval: ${approval.granted ? (approval.strength === "weaker" ? "accepted, the weaker way" : "accepted") : "none"}: ${approval.reason}`);
+    const again = approval.lookAgain;
+    if (again) {
+      out.push(again.files ? `look again at what changed since that review: ${again.files.slice(0, 30).join(", ") || "no file"}${again.files.length > 30 ? ` and ${again.files.length - 30} more` : ""}` : "the reviewed commit is not available: look at the whole pull request again");
+      for (const f of again.findings ?? []) out.push(`  since then: ${f}`);
+    }
+  }
+  for (const s of settings ?? []) if (s.state !== "ok") out.push(`settings: ${s.name}: ${s.state === "weak" ? "WEAK" : "not checked"}: ${s.detail}`);
+  return out.map((l) => `test-gate: ${l}\n`).join("");
+}

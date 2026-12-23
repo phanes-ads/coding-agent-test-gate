@@ -78,6 +78,7 @@ test-gate ci --base=origin/main
 ```
 
 It runs your checks fresh, lists every change to the tests, and runs the **old tests on the new code**: a test that was bent to fit a bug is green in its own branch and red here.
+Wanted changes pass once a listed person has approved exactly that commit; the next push needs a new approval.
 Ready to copy: [`examples/github-actions.yml`](examples/github-actions.yml).
 
 ## How it compares
@@ -96,7 +97,8 @@ Turborepo, Nx and `jest --onlyChanged` make tests faster; CI tells you after the
 
 ## Good to know
 
-- **It is not a sandbox.** It stops shortcuts, not an agent that sets out to break it. The CI check runs where the agent cannot reach.
+- **It is not a sandbox.** It stops shortcuts, not an agent that sets out to break it.
+- **The CI check is as strong as your GitHub settings.** An agent that works under your account, with your rights, can approve, merge or change the settings itself. [Give it an account of its own](docs/reference.md#a-separate-account-for-the-agent). A well hidden weakening of a test still has to be caught by the person who reviews it.
 - **It is as good as your tests.** It proves that they passed on this code and that nobody quietly changed them.
 - **Asked for a change in the tests?** You still see it once, and the agent carries on.
 - **Something changed outside the project** (a database, `node_modules`)? Use `--force`.
@@ -116,7 +118,7 @@ The repo includes an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Copy
 ## Development
 
 ```sh
-npm test      # 457 tests, node:test, no dependencies
+npm test      # 484 tests, node:test, no dependencies
 ```
 
 ## License

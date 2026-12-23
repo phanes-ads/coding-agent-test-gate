@@ -1,21 +1,31 @@
-# Copy to .github/workflows/test-gate.yml and make the job "test-gate" a required status check of your main branch.
+# Copy to .github/workflows/test-gate.yml and make the check "test-gate" (source: GitHub Actions) required on your main branch.
 #
-# The agent works on a branch; this job judges the branch from the outside, against what the base branch promised:
+# The agent works on a branch; this job judges the branch against what the base branch promised:
 # fresh runs of the required checks, no rewritten checks, no weakened tests, and the OLD tests against the NEW code.
 #
-# A person who has reviewed a wanted change of tests or checks adds the label "tests-reviewed" to the pull request.
-# That label never excuses a failing check. Anyone with triage rights can set it, so do not give an agent a token that can.
+# A wanted change of tests or checks needs a person: an approving review of exactly this commit, by somebody who is named in
+# test-gate.config.json ON THE BASE BRANCH and did not open the pull request:
+#   "approval": { "people": ["your-login"] }
+# A new push voids it. It never excuses a failing check.
+#
+# This only holds when the agent cannot approve, merge or change settings: give it an account of its own.
+# The steps are in docs/reference.md, "A separate account for the agent". The job warns about settings that are weak or that it cannot read.
+# An agent that works under the account of an owner with full rights can get around all of this.
 #
 # Protect this file and the config as well, otherwise a pull request can change its own judge. In .github/CODEOWNERS:
-#   /.github/                    @your-team
-#   /test-gate.config.json    @your-team
-# and require a review from code owners in the branch protection rules.
+#   /.github/                  @your-login
+#   /test-gate.config.json     @your-login
+# and require a review from code owners in the rules of the branch.
+#
+# Do not put an "if:" on the job: GitHub reports a skipped job as passed.
 name: test-gate
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
 permissions:
   contents: read
+  pull-requests: read # who approved which commit
 jobs:
   test-gate:
     runs-on: ubuntu-latest
@@ -23,6 +33,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the comparison needs the base commit
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -33,12 +44,10 @@ jobs:
           repository: phanes-ads/coding-agent-test-gate
           ref: main # better: a full commit SHA
           path: .coding-agent-test-gate
+          persist-credentials: false
       - run: mv .coding-agent-test-gate "$RUNNER_TEMP/coding-agent-test-gate"
       - name: Verify against the base branch
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          REVIEWED: ${{ contains(github.event.pull_request.labels.*.name, 'tests-reviewed') }}
-        run: |
-          args=(ci "--base=$BASE")
-          if [ "$REVIEWED" = "true" ]; then args+=(--allow-test-changes); fi
-          node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" "${args[@]}"
+          GITHUB_TOKEN: ${{ github.token }} # can only read; the tests of the branch do not get it
+        run: node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" ci "--base=$BASE"

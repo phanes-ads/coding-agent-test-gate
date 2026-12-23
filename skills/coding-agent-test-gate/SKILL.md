@@ -82,7 +82,7 @@ If your tool prints other pass/fail markers, set `okLine` / `failLine` (regexes,
 4. Optional: `test-gate hook install claude|codex|gemini|cursor --check=unit --protect` adds a Stop gate (and deny rules for the gate's own files). The agent then cannot end a turn
    while the code it changed has no valid PASS, while a required check was rewritten, or while the number of passing tests dropped, and it has to tell the user about weakened assertions (use `--dry-run` first to see what is written).
    With `--run` the hook runs the checks itself (the default for Codex, whose sandbox can fail a healthy suite). Codex runs the hooks only after the user trusted them in `/hooks`.
-   In CI: `test-gate ci --base=<ref>` compares a branch with its base and runs the old tests on the new code (template: `examples/github-actions.yml`).
+   In CI: `test-gate ci --base=<ref>` compares a branch with its base and runs the old tests on the new code (template: `examples/github-actions.yml`). There a changed test needs a person's approval of exactly that commit: never approve, comment `tests-reviewed`, merge or change `approval` yourself.
    For any other agent (or a person): `test-gate hook install git --check=unit` writes a pre-push hook that refuses a push without a valid PASS for the current tree.
 5. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
 

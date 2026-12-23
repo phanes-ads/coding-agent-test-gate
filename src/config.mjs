@@ -39,6 +39,14 @@ export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8").repla
  * @property {string[]} hashFiles        Files and folders folded into the tree hash when they exist, even when git ignores them.
  * @property {string[]} hashEnv          Environment variables folded into the tree hash (only a hash of the value is stored).
  * @property {Record<string, Check>} checks
+ * @property {ApprovalRules} [approval]     Who may accept changed tests in CI; read from the base, never from the branch.
+ */
+
+/**
+ * @typedef {object} ApprovalRules
+ * @property {string[]} people              GitHub logins.
+ * @property {boolean} [allowAuthorComment] Weaker: a listed author may confirm with a review comment.
+ * @property {string} [checkName]           The name of the check on GitHub, when it is not the id of the job.
  */
 
 /** @type {Readonly<Config>} */
@@ -76,7 +84,8 @@ export const DEFAULTS = Object.freeze({
 });
 
 const FORMAT_NAMES = ["auto", ...Object.keys(FORMATS), "lines"];
-const TOP_KEYS = new Set([...Object.keys(DEFAULTS), "stopGate"]);
+const TOP_KEYS = new Set([...Object.keys(DEFAULTS), "stopGate", "approval"]);
+const APPROVAL_KEYS = new Set(["people", "allowAuthorComment", "checkName"]);
 const CHECK_KEYS = new Set(["cmd", "timeoutMs", "expectSummary", "okLine", "failLine", "format", "allowNoTests"]);
 const STOPGATE_KEYS = new Set(["checks", "strict", "assertions", "run", "watch"]);
 
@@ -154,6 +163,16 @@ export function validateConfig(user) {
       bool("stopGate.assertions", user.stopGate.assertions);
       bool("stopGate.run", user.stopGate.run);
       if (user.stopGate.watch !== undefined && !(Array.isArray(user.stopGate.watch) && user.stopGate.watch.every((/** @type {any} */ w) => typeof w === "string"))) errs.push("stopGate.watch must be an array of files or folders");
+    }
+  }
+  if (user.approval !== undefined) {
+    if (!isObject(user.approval)) errs.push("approval must be an object");
+    else {
+      unknown("approval", user.approval, APPROVAL_KEYS);
+      const { people, checkName } = user.approval;
+      if (!Array.isArray(people) || !people.length || !people.every((/** @type {any} */ p) => typeof p === "string" && /^[\w-]+$/.test(p))) errs.push("approval.people must name at least one GitHub login (without @, no teams)");
+      bool("approval.allowAuthorComment", user.approval.allowAuthorComment);
+      if (checkName !== undefined && (typeof checkName !== "string" || !checkName)) errs.push("approval.checkName must be a non-empty string");
     }
   }
   if (user.checks !== undefined) {

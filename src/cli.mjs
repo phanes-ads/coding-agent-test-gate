@@ -7,7 +7,7 @@ import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
 import { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
 import { fitReport } from "./report.mjs";
-import { runCi } from "./ci.mjs";
+import { explain, runCi } from "./ci.mjs";
 import { runStopHook, runSessionStartHook, runGuardHook, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
 const HELP = `test-gate - no "done" from an AI coding agent without passing tests
@@ -145,6 +145,7 @@ export async function main(argv, io = {}) {
         return 2;
       }
       const r = await runCi({ root, base: args.base, checks: args.checks, allowTestChanges: args.allowTestChanges });
+      stderr.write(explain(r));
       const limit = loadConfig(root).reportLimitBytes;
       stdout.write(JSON.stringify({ ...r, checks: r.checks.map((c) => fitReport(c, limit)), oldTests: r.oldTests && r.oldTests.map((c) => fitReport(c, limit)) }) + "\n");
       return r.ok ? 0 : 1;

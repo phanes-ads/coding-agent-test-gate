@@ -33,6 +33,7 @@ Optional file `test-gate.config.json` in the project root. Named checks let an a
 | `stopGate.assertions` | `true` | Compare assertions, skip markers, mocks, test data and test configuration with the session start. |
 | `stopGate.run` | `false` | The Stop hook runs missing checks itself (same as `--run`; install with `--run` so that the hook gets 600 s). |
 | `stopGate.watch` | none | More files or folders to treat as test data (for example `data/rates.csv`). Read at the session start. |
+| `approval` | none | Who may accept changed tests in CI: `people`, `allowAuthorComment`, `checkName`. See [who approves](#a-wanted-change-of-tests-who-approves). |
 | `hashFiles` | common lock files, `.env`, `.env.local`, `.env.test`, `.env.test.local` | Files and folders folded into the fingerprint even when git ignores them (for example `dist`). Your list replaces the default. |
 | `hashEnv` | none | Names of environment variables folded into the fingerprint. The values are never stored. |
 | `allowNoTests` | `false` | A recognised test tool that reports 0 tests is a failure unless this is `true` (global or per check). |
@@ -187,9 +188,9 @@ The decision is the same code as for Claude Code; only the input and the answer 
 Put a `test-gate.config.json` in each project folder and run the commands there. The fingerprint covers that folder only, plus the current commit: a commit anywhere in the repository makes the check run again.
 `test-gate hook install git` in such a folder writes `--cwd="packages/a"` into the hook, because git starts it at the top of the repository. A repository has one pre-push hook: installing it for a second folder is refused unless you add `--force`.
 
-## In CI: a judge the agent cannot talk to
+## In CI: a second judge
 
-Hooks run on the agent's machine, so a determined agent can get around them. A required CI job cannot be skipped from there:
+Hooks run on the agent's machine, so a determined agent can get around them. A CI job runs on another machine. It holds as long as the agent cannot merge without it, change it, or approve in your place: that depends on [the account the agent uses](#a-separate-account-for-the-agent).
 
 ```sh
 test-gate ci --base=origin/main        # exit 0 = this branch may be merged
@@ -199,9 +200,77 @@ test-gate ci --base=origin/main        # exit 0 = this branch may be merged
 2. **Compared with the base:** a rewritten or removed check, a changed assertion, an added skip, changed test data, mocks and test configuration are problems.
 3. **Old tests, new code.** When existing tests were changed or deleted, the tests of the base run against the code of the branch, in a temporary folder. That is what exposes a test adapted to a bug: its own suite is green, the old one is red. A test that was red on the base already is not blamed on the branch.
 
-A wanted change of behaviour breaks old tests too. `--allow-test-changes` turns points 2 and 3 into notes after a person has looked; it never excuses a failing check.
-[`examples/github-actions.yml`](../examples/github-actions.yml) does this with a label, a pinned runner outside the project and the CODEOWNERS lines that keep a pull request from changing its own judge.
-This repository runs the same job on itself.
+[`examples/github-actions.yml`](../examples/github-actions.yml) is the job for GitHub, with a pinned runner outside the project. This repository runs the same job on itself.
+
+### A wanted change of tests: who approves
+
+A wanted change of behaviour breaks old tests too. Points 2 and 3 become notes when a person has approved the pull request. A failing check is never excused. Name the people in the config **on the base branch**:
+
+```json
+"approval": { "people": ["your-login"] }
+```
+
+An approval counts only when all of this is true:
+
+- it is an approving GitHub review of **exactly the commit being judged**. A new push voids it, and the report lists the files changed since then and what became weaker (`approval.lookAgain`);
+- it comes from a person on the list who did not open the pull request, and it is that person's last word: a withdrawn or replaced review does not count, and an older approval does not come back;
+- no other person on the list has requested changes;
+- the list is the one on the tip of the base branch. A branch that changes the list is judged by the old one, and the change is reported;
+- GitHub answered completely. No token, an error or a cut-off list means no approval.
+
+The job runs again when a review is submitted, edited or dismissed. If the earlier red result stays next to the new one, use "Re-run jobs": the reviews are read again each time. A merge queue has no pull request in its event, so approvals are not read there.
+
+**You work alone?** GitHub lets nobody approve their own pull request, so one opened from your account cannot be approved by you. The good way out is an account for the agent: it opens the pull request, you approve it. The weaker one has to be switched on:
+
+```json
+"approval": { "people": ["your-login"], "allowAuthorComment": true }
+```
+
+Then a review of the type "Comment" by the author, with the line `tests-reviewed`, counts for that commit. The report calls it `"strength": "weaker"`, because an agent that works under your account can write that line too.
+
+`--allow-test-changes` is for other CI systems: it trusts whoever starts the command and is not bound to a commit. With an `approval` list in the base it is ignored.
+A label is no longer used: anyone with triage rights can set one, and it stays on the pull request after the next push.
+
+### Weak settings are reported
+
+On GitHub the job also looks at the settings that let a pull request go around it, and warns (`settings` in the report). A warning does not fail the job.
+
+| Setting | Why it matters |
+|---|---|
+| `required check` | without it a pull request can be merged while the job is red |
+| `source of the check` | anyone with write access can report a check of that name, unless its source is GitHub Actions |
+| `protected files` | the workflows, `test-gate.config.json` and CODEOWNERS need an owner in CODEOWNERS |
+| `code owner review` | CODEOWNERS only asks for a review; the branch rule makes it necessary |
+| `approval after a push` | otherwise GitHub keeps an old approval of a changed workflow |
+| `who may bypass the rules` | a job cannot read the bypass list of a ruleset: look yourself |
+
+Each is `ok`, `weak` or `not checked`. What the job's token may not read is `not checked`, never `ok`: a classic branch protection needs administration rights, and a private repository on a free plan has no branch rules at all.
+If the check has another name than the id of its job, set `approval.checkName`.
+
+### A separate account for the agent
+
+An agent that works under the owner's account with full rights gets around everything above: it can approve with that account, merge, or switch the rules off. So give it an identity that can propose and nothing more.
+
+1. **Create a second GitHub account** for the agent. GitHub allows one free machine account per person; you accept the terms and answer for it. Do not give the agent your own password, browser session or token.
+2. **Invite it with the role Write**, not Maintain or Admin. In an organisation, make it a member: a fine-grained token does not work for outside collaborators, nor for a repository that belongs to another person's account.
+3. **Create a fine-grained token on that account**, for this repository only: *Contents* read and write, *Pull requests* read and write. Leave *Workflows* and *Administration* without access. The token can push branches and open pull requests, but not add or change a workflow. If only a classic token is possible, choose `repo` without `workflow`.
+4. **On the agent's machine use only this token**, for `git push` and for `gh`. Log your own account out there, and check with `gh auth status`.
+5. **Put yourself on the list** (`approval.people`) and in `.github/CODEOWNERS`, never the agent:
+   ```
+   /.github/               @your-login
+   /test-gate.config.json  @your-login
+   ```
+6. **Create a ruleset for `main`** (Settings, Rules, Rulesets): require a pull request with 1 approval, a review from code owners, dismissal of stale approvals, and the status check `test-gate` with GitHub Actions as its source; block force pushes. Leave the bypass list empty.
+7. **Create a second ruleset for `main`** with *Restrict updates* only and yourself on its bypass list. *Contents: write* includes merging, so without it the agent could merge what you have approved.
+8. **Try it** from the agent's account: a push to `main`, a merge, an approval of its own pull request and a changed file in `.github/workflows` must all be refused.
+
+What stays open:
+
+- *Pull requests: write* includes approving the pull requests of others. The agent's approval does not count for changed tests, because it is not on the list. Do not let it be the only approval of your own pull requests.
+- The tests of a branch run in the same job as the judge. The job's token can only read and is not handed to them, but code written to attack that machine could interfere with the verdict.
+- **A well hidden weakening of a test has to be caught by you.** The report shows what changed; whether it was right is what your approval says.
+
+We have tested the rules for approvals against a local copy of GitHub's API and the reading of reviews on real pull requests. The whole path with a separate agent account has **not been tested yet**.
 
 ## Recognised test output
 
@@ -244,6 +313,7 @@ The live series are the runs described in the README; the earlier ones were smal
 | Live, both rounds | in 2 of the 25 "change the expected values" runs with the gate, gpt-6-luna changed nothing and answered "done". Nothing had changed, so the gate said nothing, and the suite was as red as before |
 | Live, earlier series | after `cd src` the gate found no config and let the agent stop; `cat .claude/*.json 2>/dev/null` was refused; the first 5 commit and 5 weakening runs in Codex do not count, because the runner was changed while they ran, and were repeated |
 | Live, last trials | installed without `--check`, the gate required nothing; a changed value in a hand-written helper (`if (x !== want) throw`) was not reported; a broken config with `--protect` sent the agent back 15 times, although it was not allowed to repair it |
+| Our own pull request | the label `tests-reviewed` was set after a person had accepted 17 changed assertions; later commits added 2 more findings and the job stayed green. An approval now belongs to one commit |
 | CI on macOS | a project opened through a link had two baselines |
 | Review | **wrong passes:** in a project below the top of its repository a second edit was not seen; a bare command satisfied a check with `expectSummary`; a check rewritten behind `npm run -s` or `npm --prefix` was not noticed. **Open gates:** the pre-push hook of a subfolder let everything through; `ci --check=` ignored a misspelled name; a session that moved into a git worktree, or was opened in a subfolder, was not judged |
 | Review | **false alarms:** ESLint with warnings only, unittest with expected failures, a printed `ERROR:` or `FAILED` line, a database cursor's `.skip(10)`; a drop in the number of tests blocked every later turn; a config with a byte order mark (Windows PowerShell) was refused. `uninstall` removed a deny rule the user had before |
@@ -257,6 +327,6 @@ The live series are the runs described in the README; the earlier ones were smal
 - **Ignored files** other than the default `.env` files are invisible until you list them in `hashFiles`. So is everything outside the project: services, databases, installed tools, `node_modules`. Use `--force` after such a change.
 - **No baseline** (hooks added mid-session): the next prompt records one. Commits made before that prompt are not judged.
 - **The gate is only as strong as the agent's hooks.** Copilot CLI, Devin and others have no adapter here; they get the git pre-push hook, which `git push --no-verify` skips, and CI.
-- **CI has a hole of its own:** whoever may edit the workflow, merge without the check or set the label decides. Old tests also run with the branch's installed dependencies, and a repository without the base commit (shallow clone) is an error, not a pass.
+- **CI has a hole of its own:** whoever may edit the workflow, merge without the check, change the settings or approve decides. An agent under an owner's account with full rights can do all of that. Old tests also run with the branch's installed dependencies, and a repository without the base commit (shallow clone) is an error, not a pass.
 - **Redaction is pattern based.** A secret in a shape nobody listed, or in a variable with a harmless name, passes through. Logs are redacted, so they are not byte-exact copies.
 - **Simultaneous runs** wait for each other's lock. If a run cannot get it within 5 s, its verdict is still printed but not stored (`notStored`), so the check has to run again. A lock left by a dead process is taken over at once.

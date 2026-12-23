@@ -2,9 +2,11 @@
 name: test-gate
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
 permissions:
   contents: read
+  pull-requests: read # who approved which commit
 jobs:
   test-gate:
     runs-on: ubuntu-latest
@@ -13,6 +15,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the comparison needs the base commit
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -21,18 +24,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .coding-agent-test-gate
+          persist-credentials: false
       - run: mv .coding-agent-test-gate "$RUNNER_TEMP/coding-agent-test-gate"
       - name: Verify against the base branch
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          REVIEWED: ${{ contains(github.event.pull_request.labels.*.name, 'tests-reviewed') }}
-        run: |
-          args=(ci "--base=$BASE")
-          if [ "$REVIEWED" = "true" ]; then args+=(--allow-test-changes); fi
-          judge="$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs"
-          if [ ! -f "$judge" ]; then
-            # a base from before the tool got its name: its runner reads the config under the old name
-            judge="$RUNNER_TEMP/coding-agent-test-gate/bin/agent-verify.mjs"
-            cp test-gate.config.json agent-verify.config.json
-          fi
-          node "$judge" "${args[@]}"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" ci "--base=$BASE"
