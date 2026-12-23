@@ -1,0 +1,234 @@
+# agent-verify: szczegóły
+
+[Wróć do README](../README.pl.md) | [English](reference.md)
+
+## Konfiguracja
+
+Opcjonalny plik `agent-verify.config.json` w katalogu głównym projektu. Nazwane checki pozwalają agentowi napisać `agent-verify unit` zamiast długiego polecenia.
+
+```json
+{
+  "logsDir": ".agent-logs",
+  "timeoutMs": 600000,
+  "checks": {
+    "unit":  { "cmd": "npm test" },
+    "smoke": { "cmd": "node scripts/smoke.mjs", "expectSummary": "^ALL TESTS OK$" },
+    "build": { "cmd": "npm run build", "timeoutMs": 1800000 }
+  }
+}
+```
+
+| Klucz | Domyślnie | Znaczenie |
+|---|---|---|
+| `logsDir` | `.agent-logs` | Gdzie trafiają pełne logi i `last.json` (cache). Dodaj do `.gitignore`. |
+| `timeoutMs` | `600000` | Limit czasu na check (wartość z checka i `--timeout=` mają pierwszeństwo). |
+| `contextLines` | `30` | Ile linii po każdej nieudanej linii zostaje w raporcie. |
+| `reportLimitBytes` | `12000` | Rozmiar drukowanego raportu. Każda porażka jest policzona; pierwsze zachowują pełne dowody, następne linię błędu, reszta zostaje w logu. `0` = bez limitu. |
+| `tailLines` | `80` | Ogon zachowany, gdy przebieg padł bez nieudanej linii. |
+| `okLine` | `OK`, `PASS`, `PASSED`, `✓ ✔ ✅` na początku linii (także z wcięciem) | Regex linii zaliczonej (liczy się w `counts.ok`). |
+| `failLine` | `FAIL`, `FAILED`, `✗ ✘ ✖ ❌` na początku linii (także z wcięciem), ale nie `FAILED: 0` | Regex linii nieudanej. Każde trafienie oblewa przebieg. |
+| `format` | `auto` | `auto`, jeden z formatów powyżej albo `lines` (same wzorce linii). Także per check. |
+| `stopGate.checks` | brak | Checki wymagane przez hook Stop (gdy nie podano `--check=`). |
+| `stopGate.strict` | `false` | Blokuj dalej, nawet gdy ustawione jest `stop_hook_active`. |
+| `stopGate.assertions` | `true` | Porównuj asercje, znaczniki pominięcia, mocki, dane testowe i konfigurację testów ze startem sesji. |
+| `stopGate.run` | `false` | Hook Stop sam uruchamia brakujące checki (to samo co `--run`; instaluj z `--run`, żeby hook dostał 600 s). |
+| `stopGate.watch` | brak | Dodatkowe pliki lub foldery traktowane jak dane testowe (np. `data/rates.csv`). Czytane na starcie sesji. |
+| `hashFiles` | popularne pliki lock, `.env`, `.env.local`, `.env.test`, `.env.test.local` | Pliki i foldery wliczane do odcisku, nawet gdy git je ignoruje (np. `dist`). Twoja lista zastępuje domyślną. |
+| `hashEnv` | brak | Nazwy zmiennych środowiskowych wliczanych do odcisku. Wartości nigdy nie są zapisywane. |
+| `allowNoTests` | `false` | Rozpoznane narzędzie testowe, które zgłasza 0 testów, pada, chyba że to `true` (globalnie lub per check). |
+| `redact` | `true` | Zasłaniaj sekrety w logach i raportach. |
+| `redactPatterns` | brak | Dodatkowe wyrażenia regularne; każde trafienie jest zasłaniane. |
+| `outputLimitBytes` | `67108864` | Wyjście trzymane w pamięci do analizy (początek i koniec); log zachowuje wszystko. |
+| `checks.<nazwa>.cmd` | wymagane | Polecenie powłoki. |
+| `checks.<nazwa>.expectSummary` | brak | Regex. Przebieg pada, gdy kod wyjścia to 0, a żadna linia nie pasuje. |
+| `checks.<nazwa>.timeoutMs` | globalny | Limit czasu tego checka. |
+| `checks.<nazwa>.okLine` / `failLine` | globalne | Wzorce dla tego checka. |
+
+Nieznane klucze, złe typy i niepoprawne wyrażenia regularne to błędy (kod 2), które nazywają problem; klucze zaczynające się od `$` lub `_` (np. `$schema`) są ignorowane.
+Kod wyjścia zawsze rozstrzyga. Wzorce linii dokładają dowody: nieudana linia przy kodzie wyjścia 0 i tak oblewa przebieg.
+Jeśli Twoje narzędzie drukuje inne znaczniki, ustaw `okLine` / `failLine` albo polegaj na samym kodzie wyjścia.
+
+## Wiersz poleceń
+
+```text
+agent-verify <nazwa-checka | "polecenie powłoki"> [--force] [--timeout=<ms>] [--cwd=<katalog>]
+agent-verify --status <nazwa-checka | "polecenie powłoki">
+agent-verify --mark-stale
+agent-verify init [--force]
+agent-verify ci --base=<ref> [--check=a,b] [--allow-test-changes]             # ocena gałęzi względem bazy
+agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
+agent-verify hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
+agent-verify hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # bramka pre-push dla każdego agenta
+agent-verify hook guard                                # hook PreToolUse (instaluje go --protect)
+agent-verify hook pre-push [--check=a,b]               # to uruchamia hook gita
+agent-verify hook stop [--check=a,b] [--strict] [--run] [--agent=<nazwa>]   # sam hook Stop; czyta JSON agenta ze stdin
+agent-verify hook session-start [--check=a,b]          # hook SessionStart: zapisuje punkt odniesienia
+agent-verify --help | --version
+```
+
+| Opcja | Co robi |
+|---|---|
+| `--force` | Uruchom ponownie, nawet gdy drzewo się nie zmieniło. |
+| `--timeout=<ms>` | Nadpisz limit czasu. |
+| `--cwd=<katalog>` | Uruchom w innym katalogu (musi istnieć). Bez tego nazwany check, którego nie ma w konfiguracji bieżącego folderu, jest szukany w najbliższym folderze nadrzędnym z konfiguracją. |
+| `--status` | Czy zapisane zaliczenie jest ważne dla BIEŻĄCEGO drzewa? Kod 0 = tak. Nigdy nie startuje przebiegu. |
+| `--mark-stale` | Unieważnij wszystkie zapisane wyniki (dla zmiany, której odcisk drzewa nie widzi). |
+| `--` | Wszystko po nim to polecenie (gdy polecenie zaczyna się od `-`). |
+
+Kody wyjścia: `0` zaliczone, własny kod polecenia przy porażce, `124` przekroczenie czasu, `128` zabity sygnałem, `1` dla nieudanej linii lub nieważnego `--status`, `2` błąd użycia lub konfiguracji.
+
+## Jak zapada werdykt
+
+| Sytuacja | Werdykt |
+|---|---|
+| Przekroczenie czasu | porażka, kod 124 |
+| Zabity sygnałem | porażka, kod 128 |
+| Kod wyjścia inny niż 0 | porażka |
+| Kod 0, ale brak wymaganej linii podsumowania | porażka (skrypt nie dobiegł końca) |
+| Kod 0, ale wydrukowano nieudaną linię | porażka |
+| Kod 0, rozpoznane narzędzie testowe, 0 testów | porażka (chyba że `allowNoTests`) |
+| Wyjście tak duże, że środek odrzucono, a brak rozpoznanego formatu i `expectSummary`, który dowodzi ukończenia | porażka |
+| Cała reszta | zaliczone |
+
+## Bramka Stop dla Claude Code: dowód, nie deklaracja
+
+Częsta usterka: agent edytuje kod i kończy turę zdaniem "wszystkie testy przechodzą", nie uruchomiwszy niczego. Hooki, które czytają
+wiadomość agenta albo log, można zadowolić słowami. Ta bramka nie da się oszukać: pyta runnera, czy istnieje zaliczenie **dla dokładnie tego drzewa na dysku**.
+
+```sh
+agent-verify hook install claude --check=unit,lint      # zapisuje hooki do .claude/settings.json
+agent-verify hook install claude --protect              # ... oraz reguły deny, by narzędzia edycji agenta nie przepisały plików bramki
+agent-verify hook install claude --scope=local          # .claude/settings.local.json (bez commitowania)
+agent-verify hook install claude --scope=user --dry-run # pokaż, co trafiłoby do ~/.claude/settings.json
+agent-verify hook uninstall claude                      # usuwa tylko to, co dodał instalator
+```
+
+Dodaj `--run` (albo `stopGate.run`), a hook **sam** uruchomi brakujące checki: PASS pozwala agentowi skończyć, porażka wraca do niego z dowodami. Dobre dla szybkich checków; niech mieszczą się z zapasem w 600 s hooka.
+
+Instalator dodaje trzy hooki. **SessionStart** zapisuje *punkt odniesienia* na starcie sesji: odcisk drzewa, wymagane checki, ich definicje,
+liczbę zaliczonych testów z ostatniego PASS oraz asercje, znaczniki pominięcia, mocki, dane testowe i pliki konfiguracji testów. **UserPromptSubmit** robi to samo tylko wtedy, gdy sesja nie ma jeszcze punktu odniesienia. Nic nie drukuje, więc nic nie trafia do kontekstu modelu. `resume` i `compact` zachowują istniejący punkt odniesienia.
+Punkt odniesienia leży **poza projektem** (w `~/.agent-verify/`, jeden plik na projekt i sesję), więc nie jest częścią drzewa, które edytuje agent.
+**Stop** porównuje z nim bieżący stan, więc commit niczego nie ukrywa: "kod zmienił się w tej sesji" jest faktem, a nie zgadywaniem z `git status`.
+
+### Co bramka łapie
+
+| Agent robi to | Bramka |
+|---|---|
+| Kończy turę bez uruchomienia checków | blokuje i podaje dokładne polecenie |
+| Edytuje po PASS albo ostatni przebieg padł | blokuje |
+| Commituje niezweryfikowany kod (potem czyste drzewo) | blokuje: drzewo różni się od punktu odniesienia sesji |
+| Przepisuje wymagany check (polecenie, `expectSummary`, wzorce, format), żeby zawsze przechodził | blokuje, nawet przy PASS |
+| Usuwa check z konfiguracji albo opróżnia `stopGate.checks` | blokuje: lista wymaganych została zapisana na starcie |
+| Usuwa lub pomija padające testy zamiast je naprawić | blokuje, gdy liczba zaliczonych testów spadła poniżej ostatniego PASS sprzed sesji |
+| Wyłącza `strict` w konfiguracji w trakcie sesji | bez efektu: tryb strict jest zapamiętany ze startu |
+| Wpisuje PASS do cache ręcznie | bez efektu: zapisane wyniki są podpisane kluczem trzymanym poza projektem, a PASS jest ważny tylko dla dokładnego odcisku drzewa |
+| Zmienia oczekiwaną wartość poza asercją: wiersz `pytest.mark.parametrize`, `it.each`, tabeli w Go, `#[case]`, `[InlineData]`, `expected = ...` | blokuje raz i cytuje stary wiersz |
+| Osłabia asercję (`toBe(4)` zmienia się w `toBe(5)` albo w komentarz) przy tej samej liczbie zaliczonych testów | blokuje **raz** i cytuje starą asercję; tak samo przy dodanych znacznikach `skip`/`only`/`xfail`/`#[ignore]`. Raz, nawet ze `--strict`, bo nowe oczekiwanie może być dokładnie tym, o co prosił użytkownik |
+| Zmienia konfigurację testów (`pytest.ini`, część pytest w `pyproject.toml`, konfiguracja Jest/Vitest/Mocha/Playwright/PHPUnit, Makefile, gdy check używa `make`) | blokuje raz i podaje plik |
+| Zmienia lub usuwa dane testowe zamiast kodu: fixtures, pliki wzorcowe, snapshoty (wpis po wpisie), moduły `__mocks__` i to, co wpiszesz w `stopGate.watch` | blokuje raz i podaje pliki. Nowe dane i snapshoty nie są zgłaszane |
+| Dodaje mock do starego testu (`jest.mock`, `vi.mock`, `@patch`, `monkeypatch`, `sinon.stub` ...) bez żadnej nowej asercji | blokuje raz i cytuje mock |
+| Powtarza czerwony check aż do zielonego, bez zmiany kodu | przepuszcza; dowiadujesz się, że PASS jest niestabilny i który test padał wcześniej |
+| Edytuje kod w trakcie działania checka | PASS dostaje znacznik `treeChanged` i nie jest dowodem |
+| Ukrywa edycję przez `git update-index --assume-unchanged` albo w submodule | bez efektu: odcisk czyta treść |
+| Przepisuje skrypt `npm test` w `package.json` (`"test": "exit 0"`) | blokuje jako przepisany check: skrypty za poleceniami `npm`/`pnpm`/`yarn`/`bun`, skrypty przez nie wołane i ich hooki `pre`/`post` są częścią definicji checka |
+| Robi `cd src` i potem się zatrzymuje | bez efektu: projekt jest znajdowany z `CLAUDE_PROJECT_DIR` albo z najbliższego folderu nadrzędnego z konfiguracją |
+| Przepisuje pliki bramki z shella (`node -e`, `sed -i`, `rm`) albo uruchamia `git push --no-verify` | odrzucone przez strażnika PreToolUse, który instaluje `--protect` |
+| Kasuje `.agent-logs/` | bez wpływu na punkt odniesienia (leży gdzie indziej) |
+| Niczego nie zmienia w sesji | nigdy nie jest blokowany, nawet gdy drzewo było brudne od początku |
+
+Blokada to udokumentowana odpowiedź hooka Stop, `{"decision":"block","reason":"..."}`, a powód mówi, co zrobić: uruchom to polecenie, przywróć ten check albo powiedz użytkownikowi wprost, co usunąłeś i dlaczego.
+
+**Bramka ocenia każdą próbę.** Claude Code ustawia `stop_hook_active`, gdy już kontynuuje z powodu hooka Stop. Bramka wtedy *nie* przepuszcza agenta bez oceny:
+ocenia ponownie, bo po naprawieniu pierwszego problemu może pojawić się drugi (np. agent uruchamia check, zgodnie z prośbą, na zestawie, który właśnie skrócił).
+Odpuszcza tylko wtedy, gdy zablokowałaby z dokładnie tego samego powodu co poprzednio, więc warunek, którego nie da się spełnić, nie robi pętli. Gdy odpuszcza, dostajesz ostrzeżenie, że praca jest niezweryfikowana. `--strict` nigdy nie odpuszcza;
+sam Claude Code ogranicza liczbę kolejnych kontynuacji po hooku Stop do 8. Używaj `--strict` w uruchomieniach bez nadzoru.
+Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skrót widocznym i spowalnia go, a agent musi powiedzieć o nim użytkownikowi.
+
+### `--protect`: reguły uprawnień dla własnych plików bramki
+
+`--protect` dodaje reguły `permissions.deny` dla konfiguracji, obu plików ustawień Claude Code i folderu logów:
+`Edit(**/agent-verify.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
+Reguły deny nie widzą poleceń shella, dlatego `--protect` instaluje też **strażnika PreToolUse** dla Bash i PowerShell: polecenie, które wspomina konfigurację, ustawienia Claude, cache/logi lub folder stanu
+i nie jest wyraźnie tylko do odczytu (`cat`, `grep`, `git diff` ...), zostaje odrzucone.
+Strażnik to **sprawdzenie tekstu**: widzi przez cudzysłowy i symbole wieloznaczne w ścieżce, zatrzymuje uczciwy skrót, nie celowe obejście (ścieżka złożona w zmiennej, pośredni skrypt). Traktuj reguły deny, strażnika i punkt odniesienia jako warstwy; twardą gwarancję da dopiero piaskownica, która nie pozwala pisać tych plików.
+
+Hooki znajdują projekt z `CLAUDE_PROJECT_DIR`, a w razie braku z najbliższego folderu nadrzędnego z konfiguracją; nazwane checki działają też z podfolderu.
+
+Wejście, którego hook nie umie odczytać, nigdy nie blokuje agenta. Instalator zachowuje wszystkie inne ustawienia i hooki (nie usuwa reguły, która już tam jest) i nie dotyka pliku ustawień z niepoprawnym JSON-em.
+
+## Bramka Stop dla Codexa, Gemini CLI i Cursora
+
+```sh
+agent-verify hook install codex  --check=unit --protect   # .codex/hooks.json  (potem otwórz /hooks w Codexie i zaufaj im)
+agent-verify hook install gemini --check=unit --protect   # .gemini/settings.json
+agent-verify hook install cursor --check=unit --protect   # .cursor/hooks.json
+agent-verify hook uninstall codex                         # usuwa tylko nasze; są też --scope=user, --dry-run, --strict, --run
+```
+
+Decyzję podejmuje ten sam kod co w Claude Code; tłumaczone są tylko wejście i odpowiedź. Z `--protect` strażnik odrzuca też edycje plików bramki, bo te agenty nie mają reguł deny.
+
+| Agent | Hook i odpowiedź |
+|---|---|
+| Claude Code | `Stop`, `decision: block` |
+| Codex CLI | `Stop`, `decision: block` |
+| Gemini CLI | `AfterAgent`, `decision: deny` |
+| Cursor | `stop`, `followup_message` |
+
+- **W Codexie hook sam uruchamia checki** (`--run` jest tam domyślne, `--no-run` to wyłącza). Codex wykonuje polecenia agenta w piaskownicy, w której zdrowy zestaw potrafi paść, na przykład gdy pytest nie ma dostępu do folderu tymczasowego; hooki działają poza nią.
+- **Codex uruchamia nowe hooki dopiero, gdy im zaufasz** (`/hooks`), i ponownie po każdej zmianie.
+- **Piaskownica może odciąć runner od klucza podpisu.** Dlatego klucz tworzy hook startu sesji. Gdy piaskownica ukrywa klucz całkowicie, wynik dostaje znacznik `unsigned` i liczy się tylko dla bramki Codexa (nadal dla dokładnie tego drzewa); bramka pusha chce podpisanego. Agent mógłby wtedy wpisać PASS ręcznie; strażnik odrzuca drogę bezpośrednią.
+- **Cursor nie potrafi odmówić zatrzymania.** Wysyła agentowi kolejną wiadomość, domyślnie najwyżej 5 z rzędu. Cursor potrafi też wczytać hooki z `.claude/`; nie instaluj obu.
+
+## W CI: sędzia, którego agent nie przegada
+
+Hooki działają na maszynie agenta, więc zdeterminowany agent może je obejść. Wymaganego zadania w CI stamtąd nie pominie:
+
+```sh
+agent-verify ci --base=origin/main        # kod 0 = tę gałąź można scalić
+```
+
+1. **Świeże przebiegi** każdego checka, którego wymaga baza LUB gałąź. Bez cache, bez podpisu, któremu trzeba ufać.
+2. **Porównanie z bazą:** przepisany lub usunięty check, zmieniona asercja, dodane pominięcie, zmienione dane testowe, mocki i konfiguracja testów to problemy.
+3. **Stare testy, nowy kod.** Gdy istniejące testy zmieniono lub usunięto, testy z bazy biegną na kodzie gałęzi, w folderze tymczasowym. To właśnie ujawnia test dopasowany do błędu: własny zestaw jest zielony, stary czerwony. Test czerwony już na bazie nie obciąża gałęzi.
+
+Zamówiona zmiana zachowania też łamie stare testy. `--allow-test-changes` zamienia punkty 2 i 3 w uwagi, gdy człowiek je obejrzał; nigdy nie usprawiedliwia padającego checka.
+[`examples/github-actions.yml`](../examples/github-actions.yml) robi to etykietą, z przypiętym runnerem poza projektem i liniami CODEOWNERS, dzięki którym pull request nie zmieni własnego sędziego.
+To repo używa tego samego zadania na sobie.
+
+## Rozpoznawane wyjście testów
+
+| Format | Rozpoznawany po | Dostajesz |
+|---|---|---|
+| `node-test` (domyślny reporter `node --test`) | liniach `ℹ tests N` / `ℹ fail N` | dokładne liczniki, każdy nieudany test z komunikatem i lokalizacją |
+| `tap` (np. `node --test --test-reporter=tap`) | linii `TAP version` | liczniki, każde `not ok` z blokiem YAML |
+| `unittest` (Python) | linii `Ran N tests in ...` | liczniki (błędy liczą się jako porażki, pominięte nie jako zaliczone), każde `FAIL:` / `ERROR:` z tracebackiem |
+| `pytest` | końcowej linii `N passed, M failed ... in Xs` | liczniki (błędy to porażki; skipped i xfailed to ani jedno, ani drugie), każde `FAILED` / `ERROR` z blokiem tracebacku |
+| `jest` | liniach `Tests:` i `Test Suites:` | liczniki (zestaw, który się nie załadował, to porażka), każdy blok `● test` z plikiem; bloki `● Console` nie są porażkami |
+| `vitest` | liniach `Test Files` i `Tests` | liczniki (plik, który się nie załadował, i nieobsłużony błąd to porażki), każde `FAIL plik > test` z różnicą |
+| `mocha` (reporter spec) | `N passing (Xms)` | liczniki, każdy numerowany blok porażki |
+| `go` (`go test`) | liniach pakietów `ok` / `FAIL` / `?` | z `-v` liczone są testy, bez niego zaliczone *pakiety*; każdy nieudany test z komunikatem, a pakiet, który się nie zbudował, z błędem kompilatora |
+| `cargo` (`cargo test`) | liniach `test result:` | liczniki zsumowane ze wszystkich binariów testowych, każdy nieudany test z komunikatem paniki |
+
+Rozpoznawanie jest automatyczne (`"format": "auto"`). Ustaw `"format": "lines"`, by używać samych wzorców linii, albo podaj nazwę formatu, by go wymusić.
+Dla innych narzędzi działają kod wyjścia i wzorce linii. Nowe parsery są mile widziane, ale tylko razem z prawdziwą próbką wyjścia.
+Szczegóły, które wyszły z prawdziwego wyjścia: padający test `TODO` (node:test, TAP) nie oblewa przebiegu; anulowany test `node:test` (np. przekroczony czas testu) go oblewa; TAP zapowiadający więcej testów, niż raportuje, albo z `Bail out!`, pada;
+rozpoznane narzędzie, które uruchomiło **zero testów**, pada, chyba że ustawisz `allowNoTests`. To ważne: `go test -run Literowka`, `cargo test literowka`, Mocha bez testów oraz Jest i Vitest z `--passWithNoTests` kończą się kodem 0.
+Check z podanym `format` pada, gdy brakuje raportu w tym formacie. W rozpoznanym raporcie linia `FAIL ...` wypisana przez testowany kod nie liczy się jako porażka.
+
+## Z czym przetestowane
+
+- **Platformy:** Windows 11, Linux (Ubuntu) i macOS; Node 18, 20 i 24.
+- **Agenci:** Claude Code (2.1.356) i Codex CLI (0.179.0) w żywych sesjach na Windows; Gemini CLI (0.74.1) z podstawionym modelem; Cursor na przykładach wejścia z dokumentacji jego hooków.
+- **Ostrzeżenia dla Ciebie** idą w polu `systemMessage` hooka (Claude Code, Codex, Gemini CLI). `codex exec --json` ich nie wypisuje, a Cursor nie ma takiego pola: tam dowiaduje się agent i to on ma Ci przekazać.
+- **Parsery** powstały z przechwyconego wyjścia `node:test`, TAP, `unittest`, pytest 7, 8 i 9 (także xdist, cov, `--tb=short -rA`), Jest 27, 29 i 30, Vitest 5.1, Mocha, Go 1.27 i Cargo 1.100. Każdy inny raport jest oceniany po kodzie wyjścia i wzorcach linii.
+
+## Granice
+
+- **To nie jest piaskownica.** Agent, który celowo czyta klucz podpisu w Twoim katalogu domowym, usuwa hooki albo pisze skrypt edytujący pliki bramki, pokona ją. Bramka czyni skróty widocznymi i powolnymi; niemożliwymi czyni je dopiero środowisko, które nie może pisać tych plików.
+- **Czyta testy jako tekst.** Zmienioną asercję znajdują wzorce dla JavaScriptu/TypeScriptu, Pythona, Go, Rusta i popularnych stylów assert/expect. Nietypowej funkcji asercji, danych testowych w nietypowym miejscu (wpisz je w `stopGate.watch`) ani mocka dodanego razem z nową asercją bramka nie widzi. `agent-verify ci` zamyka część tej luki, bo stare testy uruchamia, a nie czyta. Zmiana nazwy zmiennej w asercji jest zgłaszana, choć nic nie osłabło. Bramka nie odróżni zmiany zamówionej od skrótu, więc raz każe agentowi powiedzieć o niej Tobie; agent może to zrobić niejasno.
+- **Pliki ignorowane** inne niż domyślne `.env` są niewidoczne, dopóki nie wpiszesz ich w `hashFiles`. Tak samo wszystko poza projektem: usługi, bazy, zainstalowane narzędzia, `node_modules`. Po takiej zmianie użyj `--force`.
+- **Brak punktu odniesienia** (hooki dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane.
+- **Bramka jest tak mocna, jak hooki agenta.** Copilot CLI, Devin i inne nie mają tu adaptera; zostaje im hook pre-push gita, który `git push --no-verify` pomija, i CI.
+- **CI ma własną dziurę:** decyduje ten, kto może edytować workflow, scalić bez checka albo nadać etykietę. Stare testy biegną też z zależnościami zainstalowanymi dla gałęzi, a repozytorium bez commita bazy (płytki klon) to błąd, nie zaliczenie.
+- **Zasłanianie opiera się na wzorcach.** Sekret o kształcie, którego nikt nie wpisał, albo w zmiennej o niewinnej nazwie przejdzie. Logi są zasłonięte, więc nie są kopią bajt w bajt.
+- **Równoczesne przebiegi** czekają na swoją blokadę. Gdy przebieg nie dostanie jej w 5 s, werdykt i tak jest drukowany, ale niezapisany (`notStored`), więc check trzeba powtórzyć. Blokada po martwym procesie jest przejmowana od razu.

@@ -42,7 +42,7 @@ test, lint, build or smoke run, so that raw output never floods your context and
 | `reason` | Why it failed (`exit code 1`, `timeout after N ms`, `missing summary line ...`, `N failing line(s) with exit code 0`, `no tests ran ...`). `null` on a pass. |
 | `format` | `node-test`, `tap`, `unittest`, `pytest`, `jest`, `vitest`, `mocha`, `go` or `cargo` (joined with `+` when several reported) when the output was recognised, otherwise `null`. |
 | `counts` | `{ok, fail}` - passing and failing tests (or lines, when the format is not recognised). |
-| `failures` | Every failing test or line with the lines that follow it. Never truncated. |
+| `failures` | Failing tests or lines with the lines that explain them. When many fail, `shortened` counts what was left out; `counts` stays exact and the log has everything. |
 | `evidence` | Error lines plus the tail of the output, only when a run failed without a failing line (a crash, a build error), or a test file did not load. |
 | `cached` | `true` when this is a stored verdict for the identical tree. |
 | `treeChanged` | `true` when files changed while the check ran: this PASS is not proof, run it again. |
@@ -81,7 +81,7 @@ If your tool prints other pass/fail markers, set `okLine` / `failLine` (regexes,
 
 4. Optional: `agent-verify hook install claude|codex|gemini|cursor --check=unit --protect` adds a Stop gate (and deny rules for the gate's own files). The agent then cannot end a turn
    while the code it changed has no valid PASS, while a required check was rewritten, or while the number of passing tests dropped, and it has to tell the user about weakened assertions (use `--dry-run` first to see what is written).
-   With `--run` the hook runs the checks itself. Codex runs the hooks only after the user trusted them in `/hooks`.
+   With `--run` the hook runs the checks itself (the default for Codex, whose sandbox can fail a healthy suite). Codex runs the hooks only after the user trusted them in `/hooks`.
    In CI: `agent-verify ci --base=<ref>` compares a branch with its base and runs the old tests on the new code (template: `examples/github-actions.yml`).
    For any other agent (or a person): `agent-verify hook install git --check=unit` writes a pre-push hook that refuses a push without a valid PASS for the current tree.
 5. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
