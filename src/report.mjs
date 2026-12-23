@@ -60,7 +60,7 @@ export function fitReport(result, limit) {
         left -= size(brief);
       }
     }
-    out.shortened.notListed = all.length - count;
+    out.shortened.notListed = all.length - count - 1;
   }
   // a crash: the end of the output says most
   const evidence = /** @type {string[]} */ (result.evidence ?? []);

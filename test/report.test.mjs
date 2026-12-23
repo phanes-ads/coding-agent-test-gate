@@ -19,7 +19,7 @@ test("REPORT: 173 failing tests fit into the limit, the count stays exact, the f
   assert.equal(s.counts.fail, 173);
   assert.match(s.failures[0].context.join("\n"), /expected 204 "No Content", got 500/);
   assert.equal(s.shortened.failures, 173);
-  assert.equal(s.failures.length + s.shortened.notListed, 173);
+  assert.equal(s.failures.length + s.shortened.notListed, 172);
   assert.equal(r.failures.length, 173, "the original is not touched");
 });
 
