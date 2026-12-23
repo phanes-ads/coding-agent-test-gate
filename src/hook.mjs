@@ -408,7 +408,18 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
 /** Paths the guard watches: the config, Claude Code's settings, the cache and logs, the baselines and the signing key. */
 const GUARDED = [/test-gate(\.conf|\.?\w*\*)/i, /\.claude[\\/]+(settings|\S*\*)/i, /\bhooks[\\/]+(pre-push|\*)/i, /\.(codex|cursor)[\\/]+(hooks\.json|config\.toml|\S*\*)/i, /\.gemini[\\/]+(settings|\S*\*)/i, /core\.hookspath/i, /\.agent-logs/i, /last\.json/i, /\.test-gate\b/i];
 /** A command that starts like this only reads. (Anything with a redirect is never read-only.) */
-const READ_ONLY = /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|git\s+(diff|status|log|show|check-ignore|ls-files)|get-content|get-childitem|select-string|test-path)\b/i;
+const READ_ONLY = /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|less|more|jq|diff|stat|findstr|git\s+(diff|status|log|show|check-ignore|ls-files|add|commit)|get-content|get-childitem|select-string|test-path|sed\s+-n\s+[\d,$]+p\s)/i;
+/** What may stand behind a pipe: it reads what comes in and prints. Anything else (Remove-Item, tee, xargs, a shell) can write. */
+const FILTER = /^\s*(sort|uniq|cut|tr|sed|awk|column|fold|nl|xxd|od|base64|out-string|select-object|sort-object|measure-object|group-object|format-\w+|convertfrom-json|convertto-json)(\s|$)/i;
+/** Adding the logs folder to .gitignore is what the setup asks for. */
+const IGNORE_LOGS = /^\s*(echo|printf)\s[^|]*>>\s*(\.\/)?\.gitignore\s*$/i;
+
+/** @param {string} part one command of a line @param {RegExp} hit what it mentions of the gate @param {RegExp} quiet */
+function onlyReads(part, hit, quiet) {
+  if (IGNORE_LOGS.test(part)) return true;
+  if (/>|\$\(/.test(part.replace(quiet, "")) || /\s--output\b/.test(part)) return false;
+  return part.split("|").every((p, i) => READ_ONLY.test(p.trimStart() + " ") || (i > 0 && FILTER.test(p) && !hit.test(p) && !/\s(-\w*i\b|--in-place)/.test(p)));
+}
 
 /** @param {string} what */
 const refusal = (what) =>
@@ -431,17 +442,19 @@ export function guardDecision(input) {
   if ((tool !== "Bash" && tool !== "PowerShell") || typeof cmd !== "string") return { deny: false };
   // quotes and escapes inside a word are invisible to the shell: test-g""ate is test-gate
   const plain = cmd.replace(/["'`^]/g, "");
-  if (/\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*\s--no-verify(?![\w-])/.test(plain)) {
+  // what stands between quotes separates and redirects nothing: rg "a;b", grep "x|y"
+  const commands = cmd.replace(/"[^"\n]*"|'[^'\n]*'/g, (s) => s.replace(/[|;&<>]/g, " ")).replace(/["'`^]/g, "");
+  // git accepts a long option by its first letters
+  if (/\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*\s--no-ver(i|if|ify)?(?![\w-])/.test(plain)) {
     return { deny: true, reason: "test-gate: git push --no-verify skips the verification gate. Run the required checks instead, or tell the user plainly why the push should go out without them." };
   }
   // throwing output away or joining the two streams writes no file
   const quiet = /\d?>>?\s*(\/dev\/null|\$null)(?=$|[\s;|&)])|\d>&\d/gi;
   const inClaudeDir = /\.claude\b/.test(plain);
-  for (const part of plain.split(/&&|\|\||;|\r?\n/)) {
+  for (const part of commands.split(/&&|\|\||;|\r?\n|(?<!>)&(?![>&])/)) {
     const hit = [...GUARDED, ...(inClaudeDir ? [/\bsettings(\.local)?\.json/i] : [])].find((re) => re.test(part));
     if (!hit) continue;
-    // a read-only verb, no redirect, and nothing piped into a shell or an interpreter
-    if (READ_ONLY.test(part) && !/>|\$\(/.test(part.replace(quiet, "")) && !/\|\s*(tee|xargs|sh|bash|node|python3?|powershell|pwsh|set-content|out-file)\b/i.test(part)) continue;
+    if (onlyReads(part, hit, quiet)) continue;
     return {
       deny: true,
       reason: refusal(`this command touches a file that guards the verification (${part.match(hit)?.[0]})`),

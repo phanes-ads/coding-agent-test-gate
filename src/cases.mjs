@@ -19,10 +19,46 @@ function skipString(t, i) {
   return t.length;
 }
 
+/** The text whose brackets were matched last. @type {{text: string, pairs: Map<number, number>}} */
+let matched = { text: "", pairs: new Map() };
+
+/**
+ * Every bracket of a text with the one that closes it (-1: none), found in one pass. A bracket inside a regex often has no
+ * partner; searching for it from each of them again took minutes in a large file.
+ * @param {string} t
+ */
+function pairsOf(t) {
+  if (matched.text === t) return matched.pairs;
+  /** @type {Map<number, number>} */
+  const pairs = new Map();
+  /** @type {number[]} */
+  const open = [];
+  for (let j = 0; j < t.length; j++) {
+    const c = t[j];
+    if (c === '"' || c === "'" || c === "`") j = skipString(t, j) - 1;
+    else if (OPEN.includes(c)) {
+      pairs.set(j, -1);
+      open.push(j);
+    } else if (CLOSE.includes(c)) {
+      const from = open.pop();
+      if (from !== undefined) pairs.set(from, j);
+    }
+  }
+  matched = { text: t, pairs };
+  return pairs;
+}
+
 /** Index of the bracket that closes the one at i, or -1. @param {string} t @param {number} i */
 export function closing(t, i) {
+  let end = t.length;
+  if (t.length > 20000) {
+    const known = pairsOf(t).get(i);
+    if (known !== undefined) return known;
+    // a quote inside a regex can hide a part of the file from the single pass: look from here, but not forever
+    end = Math.min(end, i + 20000);
+  }
   let depth = 0;
-  for (let j = i; j < t.length; j++) {
+  for (let j = i; j < end; j++) {
     const c = t[j];
     if (c === '"' || c === "'" || c === "`") j = skipString(t, j) - 1;
     else if (OPEN.includes(c)) depth++;

@@ -64,9 +64,11 @@ function bodyOf(code, at) {
   const end = params < 0 ? -1 : closing(code, params);
   if (/^\s*(?:async\s+)?def\b/.test(head)) {
     const indent = head.length - head.trimStart().length;
-    const lines = code.slice(end < 0 ? at + head.length : end).split("\n");
-    const stop = lines.findIndex((l, i) => i > 0 && l.trim() && l.length - l.trimStart().length <= indent);
-    return lines.slice(0, stop < 0 ? undefined : stop).join("\n");
+    const from = end < 0 ? at + head.length : end;
+    // to the next line that is not indented deeper than the definition
+    const next = new RegExp(`\\n[ \\t]{0,${indent}}(?=[^ \\t\\r\\n])`, "g");
+    next.lastIndex = from;
+    return code.slice(from, next.exec(code)?.index);
   }
   const arrow = head.indexOf("=>");
   const from = arrow >= 0 && !/\bfunction\b/.test(head) ? at + arrow + 2 : end + 1;

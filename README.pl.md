@@ -114,7 +114,7 @@ W repo jest [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Skopiuj folde
 ## Rozwój
 
 ```sh
-npm test      # 386 testów, node:test, bez zależności
+npm test      # 412 testów, node:test, bez zależności
 ```
 
 ## Licencja

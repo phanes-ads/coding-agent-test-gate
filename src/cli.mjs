@@ -158,7 +158,14 @@ export async function main(argv, io = {}) {
       }
       if (target === "session-start") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
-        const r = runSessionStartHook({ stdinText, checks: args.checks, cwd: root, agent: args.agent, loadConfig });
+        let r;
+        try {
+          r = runSessionStartHook({ stdinText, checks: args.checks, cwd: root, agent: args.agent, loadConfig });
+        } catch (e) {
+          // exit 2 would refuse the user's prompt, also the one that asks to repair the config
+          stderr.write(`test-gate: ${/** @type {Error} */ (e).message}\n`);
+          return 1;
+        }
         if (r.stderr) stderr.write(r.stderr);
         return 0;
       }
@@ -174,6 +181,8 @@ export async function main(argv, io = {}) {
         if (r.stderr) stderr.write(r.stderr);
         return r.ok ? 0 : 1;
       }
+      // the config can ask the hook to run the checks; the installed hook then needs the longer time limit
+      if (target === "install" && args.run === undefined && loadConfig(root).stopGate?.run === true) args.run = true;
       if ((target === "install" || target === "uninstall") && args.positional[2] === "git") {
         const res = target === "install" ? installGitHook({ root, checks: args.checks, command: args.commandName, force: args.force, dryRun: args.dryRun }) : uninstallGitHook({ root });
         stdout.write(JSON.stringify(res) + "\n");
