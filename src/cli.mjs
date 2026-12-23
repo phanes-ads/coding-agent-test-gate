@@ -308,7 +308,7 @@ export async function main(argv, io = {}) {
     const hint = mustMakeSense(config, args.positional, root);
     if (args.before !== undefined) {
       const r = await runBefore({ root: projectRoot, config, check: resolveCheck(config, args.positional), ref: args.before });
-      stdout.write(JSON.stringify({ ...r, meaning: r.failing.length ? "these tests failed in that commit already; the gate does not ask you to repair them" : r.ok ? "everything passed in that commit: what fails now is new" : `the check failed there too (${r.reason}), but names no tests, so nothing can be compared` }) + "\n");
+      stdout.write(JSON.stringify({ ...r, meaning: r.failing.length ? "these tests failed in that commit already. If nothing else fails now, the gate accepts it although the check stays red: finish, and name them to the user" : r.ok ? "everything passed in that commit: what fails now is new" : `the check failed there too (${r.reason}), but names no tests, so nothing can be compared` }) + "\n");
       return r.completed ? 0 : 1;
     }
     const result = await runCheck({
