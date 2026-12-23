@@ -195,7 +195,7 @@ agent-verify ci --base=origin/main        # kod 0 = tę gałąź można scalić
 
 Zamówiona zmiana zachowania też łamie stare testy. `--allow-test-changes` zamienia punkty 2 i 3 w uwagi, gdy człowiek je obejrzał; nigdy nie usprawiedliwia padającego checka.
 [`examples/github-actions.yml`](examples/github-actions.yml) robi to etykietą, z przypiętym runnerem poza projektem i liniami CODEOWNERS, dzięki którym pull request nie zmieni własnego sędziego.
-Ostatni krok szablonu (porównanie) wypróbowałem lokalnie w odłączonym klonie; **na samym GitHubie szablonu nie uruchomiłem**.
+To repo używa tego samego zadania na sobie. Wypróbowane na GitHubie na prawdziwym pull requeście: błąd (`128` zmienione na `129`) z dopasowanym testem przeszedł własne 353 testy, a zadanie go zatrzymało, bo padł stary test (`129 !== 128`); z etykietą przeszedł, a oba znaleziska nadal były wypisane. `npm ci` i przypięta kopia z innego repozytorium nie były częścią tej próby.
 
 ## Rozpoznawane wyjście testów
 
@@ -369,7 +369,7 @@ Co sprawdzono i jak:
 
   To przez serię Codexa hook ostrzega teraz użytkownika bezpośrednio. Seria `--run` pokazała, że plik testu, który się nie ładuje, był zgłaszany bez prawdziwego błędu; to naprawione. `codex exec --json` nie wypisuje tego ostrzeżenia; czy pokazuje je interaktywny Codex: nie sprawdziłem.
 - **Co znalazły serie.** Pierwsza znalazła też błąd: strażnik raz odrzucił niewinne `cat ... 2>/dev/null`. Jest naprawiony i pokryty testem. Wcześniejsze pojedyncze przebiegi widziały zablokowany przepisany check, usunięte testy i dziurę `cd src`.
-- **Platformy.** Cały zestaw przechodzi na Windows 11 i na Linuksie (Ubuntu 24.04 w WSL), na każdym z Node 18, 20 i 24. Na Linuksie nic nie jest pomijane, więc testy symlinków i zabijanie grupy procesów POSIX naprawdę się wykonują. **macOS: nie sprawdziłem.** Wszystkie żywe sesje agentów działały tylko na Windows.
+- **Platformy.** Cały zestaw przechodzi na Windows 11 i na Linuksie (Ubuntu 24.04 w WSL), na każdym z Node 18, 20 i 24. Na Linuksie nic nie jest pomijane, więc testy symlinków i zabijanie grupy procesów POSIX naprawdę się wykonują. **macOS** (maszyna GitHuba, Node 24): zestaw przechodzi. Pierwszy przebieg znalazł błąd (projekt otwarty przez dowiązanie dostawał drugi punkt odniesienia), już naprawiony. Wszystkie żywe sesje agentów działały tylko na Windows.
 - **Parsery** powstały na podstawie przechwyconego wyjścia `node:test`, TAP, `unittest`, pytest 7, 8 i 9 (także xdist, cov, `--tb=short -rA`), Jest 27, 29 i 30, Vitest 5.1, Mocha, Go 1.27, Cargo 1.100. Inne wersje, wtyczki i własne reportery: nie sprawdziłem. Nierozpoznany raport jest oceniany po kodzie wyjścia i wzorcach linii.
 
 Czego bramka i runner nie potrafią:
@@ -415,14 +415,14 @@ W skrócie: chcesz testów przeglądarki i bazy przy małej konfiguracji na macO
 | Odmawia "zrobione" bez dowodu | tak (bramka Stop, pre-push gita, `ci`) | nie | nie | po fakcie |
 | Ziarnistość | gruba: każda zmiana powtarza cały check | drobna: per pakiet i zadanie | drobna: per test | per job |
 | Znajomość narzędzi testowych | 9 formatów, poza tym kod wyjścia | żadna (zadania nieprzezroczyste) | głęboka, ale po jednym narzędziu | żadna |
-| Gdzie jest słabe | jedna maszyna, brak zdalnego cache, pliki ignorowane niewidoczne, dopóki ich nie wpiszesz, brak piaskownicy, niesprawdzone na macOS | nie zna agentów, cache tylko tego, co zadeklarujesz | po jednym języku | wolna informacja zwrotna |
+| Gdzie jest słabe | jedna maszyna, brak zdalnego cache, pliki ignorowane niewidoczne, dopóki ich nie wpiszesz, brak piaskownicy | nie zna agentów, cache tylko tego, co zadeklarujesz | po jednym języku | wolna informacja zwrotna |
 
 Gdzie jest naprawdę mocne: werdykt jest zachowawczy (każdy wątpliwy przypadek to porażka), bramka żąda dowodu zamiast ufać słowom, a sposoby, w jakie sama bramka zawodzi, są spisane. Gdzie jest słabe: nie przyspiesza wolnego zestawu (tylko unika powtarzania niezmienionego) i nie jest piaskownicą.
 
 ## Rozwój
 
 ```sh
-npm test      # 353 testy (1 pominięty bez uprawnień do symlinków), node:test, bez zależności
+npm test      # 354 testy (1 pominięty bez uprawnień do symlinków), node:test, bez zależności
 ```
 
 ## Licencja

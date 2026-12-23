@@ -195,7 +195,7 @@ agent-verify ci --base=origin/main        # exit 0 = this branch may be merged
 
 A wanted change of behaviour breaks old tests too. `--allow-test-changes` turns points 2 and 3 into notes after a person has looked; it never excuses a failing check.
 [`examples/github-actions.yml`](examples/github-actions.yml) does this with a label, a pinned runner outside the project and the CODEOWNERS lines that keep a pull request from changing its own judge.
-Its last step (the comparison) was tried locally in a detached clone; **on GitHub itself the template was not run**.
+This repository uses the same job on itself. Tried on GitHub with a real pull request: a bug (`128` became `129`) with its test adapted passed its own 353 tests, and the job stopped it because the old test failed (`129 !== 128`); with the label it passed and still listed both findings. `npm ci` and the pinned copy from another repository were not part of that trial.
 
 ## Recognised test output
 
@@ -369,7 +369,7 @@ What was checked and how:
 
   The Codex series is why the hook now warns the user directly. The `--run` series showed that a test file that does not load was reported without its real error; that is fixed. `codex exec --json` does not print that warning; whether the interactive Codex shows it: not checked.
 - **Found by the series.** The first one also found a bug: the guard once refused a harmless `cat ... 2>/dev/null`. That is fixed and covered by a test. Earlier single runs saw a rewritten check, deleted tests and the `cd src` hole blocked.
-- **Platforms.** The whole suite passes on Windows 11 and on Linux (Ubuntu 24.04 under WSL), each with Node 18, 20 and 24. On Linux nothing is skipped, so the symlink tests and the POSIX process-group kill do run. **macOS: not checked.** All live agent sessions ran on Windows only.
+- **Platforms.** The whole suite passes on Windows 11 and on Linux (Ubuntu 24.04 under WSL), each with Node 18, 20 and 24. On Linux nothing is skipped, so the symlink tests and the POSIX process-group kill do run. **macOS** (GitHub runner, Node 24): the suite passes. Its first run found a bug (a project opened through a link got a second baseline), now fixed. All live agent sessions ran on Windows only.
 - **Parsers** were written against captured output of `node:test`, TAP, `unittest`, pytest 7, 8 and 9 (also xdist, cov, `--tb=short -rA`), Jest 27, 29 and 30, Vitest 5.1, Mocha, Go 1.27, Cargo 1.100. Other versions, plugins and custom reporters: not checked. An unrecognised report falls back to the exit code and line patterns.
 
 What the gate and the runner cannot do:
@@ -415,14 +415,14 @@ I did not benchmark any of these tools; this is from what they document and from
 | Refuses "done" without proof | yes (Stop gate, git pre-push, `ci`) | no | no | after the fact |
 | Granularity | coarse: any change reruns the whole check | fine: per package and task | fine: per test | per job |
 | Test-tool knowledge | 9 formats, otherwise exit code | none (opaque tasks) | deep, but for one tool each | none |
-| Where it is weak | one machine, no remote cache, ignored files invisible unless listed, no sandbox, not checked on macOS | not agent-aware, caches only what you declare | one language each | slow feedback |
+| Where it is weak | one machine, no remote cache, ignored files invisible unless listed, no sandbox | not agent-aware, caches only what you declare | one language each | slow feedback |
 
 Where it is genuinely strong: the verdict is conservative (every doubtful case fails), the gate asks for proof instead of trusting words, and the failure modes of the gate itself are written down. Where it is weak: it does not make a slow suite fast (it only avoids repeating an unchanged one), and it is not a sandbox.
 
 ## Development
 
 ```sh
-npm test      # 353 tests (1 skipped without symlink rights), node:test, no dependencies
+npm test      # 354 tests (1 skipped without symlink rights), node:test, no dependencies
 ```
 
 ## License
