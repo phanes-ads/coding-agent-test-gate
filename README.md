@@ -175,6 +175,8 @@ The plugin brings an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). With
 npm test      # 627 tests, node:test, no dependencies
 ```
 
+Found a security problem? Please report it privately: [SECURITY.md](SECURITY.md).
+
 ## Who makes this
 
 Building [Phanes](https://getphanes.com), we do not only make commercial things - we also share what may help others. If this repo is useful to you, please leave a star.

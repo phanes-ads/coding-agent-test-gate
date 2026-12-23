@@ -175,6 +175,8 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 npm test      # 627 testów, node:test, bez zależności
 ```
 
+Znalazłeś lukę bezpieczeństwa? Zgłoś ją prywatnie: [SECURITY.md](SECURITY.md) (po angielsku).
+
 ## Kto to robi
 
 Tworząc [Phanesa](https://getphanes.com), nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym. Jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
