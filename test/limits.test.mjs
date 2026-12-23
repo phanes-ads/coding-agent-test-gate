@@ -409,7 +409,10 @@ describe("a shallow clone", { concurrency: 4 }, () => {
     const r = runCli(d, ["ci", `--base=${short}`]);
     assert.equal(r.status, 2, r.stdout);
     assert.match(r.stderr, /both a commit and a branch/);
-    for (const base of [short.toUpperCase(), "0123456789", "refs/remotes/upstream/main"]) assert.equal(runCli(d, ["ci", `--base=${base}`]).status, 2, base);
+    // where file names ignore case this is the branch too, elsewhere it is only the commit: an error, or the real base
+    const upper = runCli(d, ["ci", `--base=${short.toUpperCase()}`]);
+    if (upper.status !== 2) assert.deepEqual([upper.status, upper.json.base], [1, git(from, "rev-parse", "main")]);
+    for (const base of ["0123456789", "refs/remotes/upstream/main"]) assert.equal(runCli(d, ["ci", `--base=${base}`]).status, 2, base);
     // a branch may be called "remotes/origin/main": the full ref is meant
     git(d, "update-ref", "refs/heads/remotes/origin/main", "HEAD");
     assert.equal(runCli(d, ["ci", "--base=remotes/origin/main"]).status, 1);
