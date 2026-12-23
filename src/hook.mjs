@@ -61,13 +61,14 @@ const sessionIdOf = (input) => (typeof input?.session_id === "string" ? input.se
  * `stopGate.checks` mid-session does not drop a check.
  * Without a baseline: a never-run check on a clean tree is fine, everything else is blocked.
  *
- * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string, allowUnsigned?: boolean, peek?: boolean}} args
+ * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string, allowUnsigned?: boolean, peek?: boolean, runs?: boolean}} args
+ *   `runs`: the hook runs the checks itself, so the agent is not told to (its sandbox may not be able to).
  *   `peek`: only look, record nothing and never yield.
  *   `scriptPath`: the running agent-verify script; it is named in the reason so the agent can run the check even when
  *   `agent-verify` is not on its PATH.
  * @returns {{block: boolean, reason?: string, notice?: string, pending: {name: string, why: string}[]}}
  */
-export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath, allowUnsigned = false, peek = false }) {
+export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath, allowUnsigned = false, peek = false, runs = false }) {
   const baseline = readBaseline(root, sessionIdOf(input));
   const required = [...new Set([...checks, ...(baseline?.checks || [])])];
   // Claude Code sets stop_hook_active while it is already continuing because of a stop hook. The gate keeps judging
@@ -151,7 +152,9 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const cmds = pending.map((p) => `agent-verify ${p.name}`).join(" ; ");
     parts.push(
       `the code changed in this session has no valid verification: ${list}. ` +
-        `Run: ${cmds}.${direct} Do not stop until each of them returns "ok": true for the current tree.`,
+        (runs
+          ? "This hook ran it itself and runs it again each time you finish: fix what is listed below, you do not need to run it."
+          : `Run: ${cmds}.${direct} Do not stop until each of them returns "ok": true for the current tree.`),
     );
   }
   if (rewritten.length) {
@@ -174,6 +177,8 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
         `If the user did not ask for this, restore it and fix the code instead. If it is intended, tell the user plainly what you changed in the tests and why; this is reported once.`,
     );
   }
+  // in a sandbox the agent's own run can fail where the hook's passed: say which one counts
+  if (runs && !pending.length && !rewritten.length) parts.push(`This hook ran the required checks itself and they pass (${required.join(", ")}).`);
   // what the agent did to the checks or the tests goes to the user directly: an agent told to answer "done" says only "done"
   const facts = [...rewritten.map((p) => `check ${p.name} was changed: ${p.why}`), ...regressed.map((p) => `fewer passing tests: ${p.name} (${p.why})`), ...weakened];
   const notice = facts.length ? `agent-verify, for you to review: ${facts.join("; ")}` : undefined;
@@ -253,13 +258,14 @@ export async function runStopHook({ stdinText, checks, strict, run = false, cwd,
   // Codex can run the agent's commands in a sandbox that cannot see the key; its hooks run outside of it
   const args = { root, config, checks: names, input, strict: strict || config.stopGate?.strict === true, scriptPath: script, allowUnsigned: agent === "codex" };
   let evidence = "";
-  if (run || config.stopGate?.run === true) {
+  const runs = run || config.stopGate?.run === true;
+  if (runs) {
     for (const { name } of decideStop({ ...args, peek: true }).pending) {
       const r = await runCheck({ root, config, check: resolveCheck(config, [name]) });
       if (!r.ok) evidence += `\n\n${name} failed (${r.reason}). Full log: ${r.logPath}\n` + shortEvidence(r);
     }
   }
-  const decision = decideStop(args);
+  const decision = decideStop({ ...args, runs });
   if (decision.block) decision.reason += evidence;
   const answer = { ...(decision.block ? AGENTS[agent].block(/** @type {string} */ (decision.reason)) : {}), ...(decision.notice && AGENTS[agent].tellsUser ? { systemMessage: decision.notice } : {}) };
   return { stdout: Object.keys(answer).length ? JSON.stringify(answer) + "\n" : "", stderr: "" };

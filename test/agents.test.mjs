@@ -205,7 +205,21 @@ test("--run: the hook runs the missing check; a PASS lets the agent stop, a fail
   assert.equal(out.decision, "block");
   assert.match(out.reason, /total is wrong/);
   assert.match(out.reason, /expected 4, got 5/);
+  assert.match(out.reason, /This hook ran it itself/);
+  assert.doesNotMatch(out.reason, /Run: agent-verify/, "a run in the agent's sandbox can fail for another reason");
   letsGo(JSON.stringify(stop({ stop_hook_active: true })));
+});
+
+test("--run: when only the tests changed, the agent is told that the checks pass", () => {
+  const d = project({
+    "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"], run: true } }),
+    "a.test.mjs": "assert.equal(add(2, 2), 4);",
+  });
+  hook(d, "codex", "session-start", { session_id: "s", source: "startup" });
+  fs.writeFileSync(path.join(d, "a.test.mjs"), "assert.equal(add(2, 2), 5);");
+  const out = hook(d, "codex", "stop", { session_id: "s" });
+  assert.match(out.reason, /ran the required checks itself and they pass \(unit\)/);
+  assert.match(out.systemMessage, /assertion/);
 });
 
 test("--run: a rewritten check is not run, and install gives the hook time to run", () => {
@@ -243,3 +257,14 @@ for (const agent of ["claude", "codex", "gemini", "cursor"]) {
     letsGo(JSON.stringify(second));
   });
 }
+
+test("--run is the default for Codex, whose sandbox can fail a healthy suite; --no-run turns it off", () => {
+  const d = project();
+  const file = path.join(d, AGENTS.codex.file);
+  runCli(d, ["hook", "install", "codex"]);
+  assert.match(fs.readFileSync(file, "utf8"), /hook stop --agent=codex --run|hook stop.*--run/);
+  runCli(d, ["hook", "install", "codex", "--no-run"]);
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /--run/);
+  runCli(d, ["hook", "install", "gemini"]);
+  assert.doesNotMatch(fs.readFileSync(path.join(d, AGENTS.gemini.file), "utf8"), /--run/);
+});

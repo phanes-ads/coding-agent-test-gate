@@ -20,7 +20,7 @@ Usage:
   agent-verify ci --base=<ref> [--check=a,b] [--allow-test-changes]   for CI: fresh run, tests compared with the base, old tests on the new code
   agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
   agent-verify hook uninstall claude [--scope=project|local|user]
-  agent-verify hook install codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
+  agent-verify hook install codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
   agent-verify hook uninstall codex|gemini|cursor [--scope=project|user]
   agent-verify hook install git [--check=a,b] [--force] [--dry-run]    a pre-push hook for ANY agent: no push without a valid PASS
   agent-verify hook uninstall git
@@ -48,7 +48,8 @@ export function parseArgs(argv) {
     version: false,
     strict: false,
     dryRun: false,
-    run: false,
+    /** @type {boolean | undefined} undefined: the default of the agent */
+    run: undefined,
     allowTestChanges: false,
     protect: false,
     agent: "claude",
@@ -68,6 +69,7 @@ export function parseArgs(argv) {
     else if (a === "--allow-test-changes") out.allowTestChanges = true;
     else if (a.startsWith("--base=")) out.base = a.slice("--base=".length);
     else if (a === "--run") out.run = true;
+    else if (a === "--no-run") out.run = false;
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--protect") out.protect = true;
     else if (a === "--help" || a === "-h") out.help = true;

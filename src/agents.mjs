@@ -136,7 +136,8 @@ function strip(settings) {
  * Adds (or updates) the gate in the hook file of Codex, Gemini CLI or Cursor. Everything else in the file stays.
  * @param {{agent: string, scope?: "project"|"user", root: string, home?: string, checks?: string[], command?: string, strict?: boolean, run?: boolean, protect?: boolean, dryRun?: boolean}} args
  */
-export function installAgentHook({ agent, scope = "project", root, home = os.homedir(), checks = [], command = "agent-verify", strict = false, run = false, protect = false, dryRun = false }) {
+export function installAgentHook({ agent, scope = "project", root, home = os.homedir(), checks = [], command = "agent-verify", strict = false, run = agent === "codex", protect = false, dryRun = false }) {
+  // Codex runs the agent's commands in a sandbox where a healthy suite can fail (no access to the temp folder); its hooks run outside
   const a = AGENTS[agent];
   const file = fileOf(agent, scope, root, home);
   const settings = readSettings(file);
