@@ -6,6 +6,7 @@ import path from "node:path";
 import { checkDefinition, commandsOf } from "./baseline.mjs";
 import { CONFIG_FILE, loadConfig, mustBeDefined, requiredChecks, resolveCheck } from "./config.mjs";
 import { connect, notChecked, pullRequest, readApproval, readSettings } from "./github.mjs";
+import { dependencyChanges } from "./deps.mjs";
 import { isTestAsset, namedFiles, snapshot, weakenings } from "./integrity.mjs";
 import { runCheck } from "./run.mjs";
 
@@ -61,6 +62,28 @@ const succeeds = (root, args) => {
     return false;
   }
 };
+
+/**
+ * A clone without the whole history cannot be compared: get what is missing from the remote.
+ * @param {string} root @param {string} base @returns {{base: string, failed: string | null}}
+ */
+function completeHistory(root, base) {
+  const name = base.replace(/^refs\/(remotes\/origin|heads)\//, "").replace(/^origin\//, "");
+  const sha = /^[0-9a-f]{40,64}$/.test(base);
+  const known = [`refs/remotes/${base}`, `refs/heads/${base}`, base].some((r) => succeeds(root, ["rev-parse", "--verify", "--quiet", `${r}^{commit}`]));
+  const shallow = git(root, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
+  if (known && !shallow) return { base, failed: null };
+  // the checkout may have dropped its credentials; the token of the job can read
+  const { GITHUB_TOKEN: token, GITHUB_SERVER_URL: server = "https://github.com" } = process.env;
+  /** @type {Record<string, string>} */
+  const auth = token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `http.${server}/.extraheader`, GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` } : {};
+  try {
+    git(root, ["fetch", "--quiet", "--no-tags", ...(shallow ? ["--unshallow"] : []), "origin", sha ? base : `+refs/heads/${name}:refs/remotes/origin/${name}`], { GIT_TERMINAL_PROMPT: "0", ...auth });
+  } catch {
+    return { base, failed: "the missing history could not be fetched from origin" };
+  }
+  return { base: sha || known ? base : `refs/remotes/origin/${name}`, failed: null };
+}
 
 /** The commit of the base. A branch wins over a tag of the same name: git prefers the tag, and whoever may push can create one. @param {string} root @param {string} base */
 function baseCommit(root, base) {
@@ -147,12 +170,15 @@ async function askGitHub({ root, top, base, prefix, scratch }) {
 export async function runCi({ root, base, checks = [], allowTestChanges = false }) {
   let mergeBase;
   let top;
+  /** @type {string | null} */
+  let failed = null;
   try {
     top = path.resolve(root, git(root, ["rev-parse", "--show-toplevel"]).trim());
+    ({ base, failed } = completeHistory(root, base));
     base = baseCommit(root, base);
     mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
   } catch {
-    throw new Error(`cannot compare with "${base}": not a git repository, an unknown ref, or a shallow clone (in GitHub Actions use actions/checkout with fetch-depth: 0)`);
+    throw new Error(`cannot compare with "${base}": not a git repository, an unknown ref, or a shallow clone${failed ? `; ${failed}` : ""} (in GitHub Actions use actions/checkout with fetch-depth: 0)`);
   }
   const prefix = git(root, ["rev-parse", "--show-prefix"]).trim();
   const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-ci-")));
@@ -219,6 +245,11 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
 
     const commands = commandsOf(baseDefs);
     reviewable.push(...weakenings(snapshot(baseRoot, commands, baseConfig.stopGate?.watch), snapshot(root, commands, baseConfig.stopGate?.watch), "on the base"));
+
+    const inBase = new Set(list(top, ["ls-tree", "-r", "--name-only", "-z", mergeBase]));
+    const text = (/** @type {string} */ dir, /** @type {string} */ f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), "utf8") : null);
+    const tools = dependencyChanges(list(top, ["diff", "--name-only", "--no-renames", "-z", mergeBase]), (f) => (inBase.has(f) ? text(baseTop, f) : null), (f) => text(top, f));
+    reviewable.push(...tools.map((t) => `the tools behind the tests were changed: ${t}`));
 
     if (approval?.lookAgain?.files) {
       // what became weaker since the commit that was approved

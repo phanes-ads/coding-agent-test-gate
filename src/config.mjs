@@ -31,7 +31,7 @@ export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8").repla
  * @property {string} failLine
  * @property {string} format
  * @property {boolean} allowNoTests
- * @property {boolean} redact            Hide secrets (env values named like secrets, known token shapes) in logs and reports.
+ * @property {boolean | "strict"} redact  Hide secrets (env values that are named like secrets or look random, known token shapes) in logs and reports; "strict" also hides unknown random-looking strings.
  * @property {number} outputLimitBytes   Output kept in memory for the analysis; the middle of a bigger output is dropped (the log keeps it).
  * @property {string[]} [redactPatterns]  Extra regexes; every match is hidden in logs and reports.
  * @property {{checks?: string[], strict?: boolean, assertions?: boolean, run?: boolean, watch?: string[]}} [stopGate]  Checks the Stop hook requires a valid PASS for.
@@ -140,7 +140,7 @@ export function validateConfig(user) {
   regex("failLine", user.failLine);
   format("format", user.format);
   bool("allowNoTests", user.allowNoTests);
-  bool("redact", user.redact);
+  if (user.redact !== "strict") bool("redact", user.redact);
   if (user.redactPatterns !== undefined) {
     if (!Array.isArray(user.redactPatterns) || !user.redactPatterns.every((/** @type {any} */ r) => typeof r === "string" && r)) errs.push("redactPatterns must be an array of regexes");
     else

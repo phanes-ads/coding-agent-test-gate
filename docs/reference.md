@@ -37,7 +37,7 @@ Optional file `test-gate.config.json` in the project root. Named checks let an a
 | `hashFiles` | common lock files, `.env`, `.env.local`, `.env.test`, `.env.test.local` | Files and folders folded into the fingerprint even when git ignores them (for example `dist`). Your list replaces the default. |
 | `hashEnv` | none | Names of environment variables folded into the fingerprint. The values are never stored. |
 | `allowNoTests` | `false` | A recognised test tool that reports 0 tests is a failure unless this is `true` (global or per check). |
-| `redact` | `true` | Hide secrets in logs and reports. |
+| `redact` | `true` | Hide secrets in logs and reports: values of variables that are named like secrets or look random (also from `.env*`, `.envrc`, `.dev.vars` and `.npmrc`, up to the top of the repository), passwords in connection strings, and key shapes of known services. `"strict"` also hides random-looking strings (20 or more characters, mixed case and digits) that no variable holds; it can hide a harmless id too. `false` switches it off. |
 | `redactPatterns` | none | Extra regexes; every match is hidden. |
 | `outputLimitBytes` | `67108864` | Output kept in memory for the analysis (head and tail); the log keeps everything. |
 | `checks.<name>.cmd` | required | The shell command. |
@@ -199,12 +199,15 @@ test-gate ci --base=origin/main        # exit 0 = this branch may be merged
 1. **Fresh runs** of every check that the base OR the branch requires. No cache, no signature to trust. A `--check=` name that neither side defines is an error.
 2. **Compared with the base:** a rewritten or removed check, a changed assertion, an added skip, changed test data, mocks and test configuration are problems.
 3. **Old tests, new code.** When existing tests were changed or deleted, the tests of the base run against the code of the branch, in a temporary folder. That is what exposes a test adapted to a bug: its own suite is green, the old one is red. A test that was red on the base already is not blamed on the branch.
+4. **The tools behind the tests.** Old tests run with the packages installed for the branch, so a swapped test tool could turn them green. Another version or source of a test tool, a package with other content under the same version (npm), and a change of where packages come from (`.npmrc`, patches, install hooks) are problems until a person approves. The files of npm, pnpm, yarn, Python, Rust, Go and others are compared as text; nothing is installed.
+
+In a shallow clone, or when the base is missing, the missing history is fetched from `origin`. If that fails, the job ends with an error, never with a pass.
 
 [`examples/github-actions.yml`](../examples/github-actions.yml) is the job for GitHub, with a pinned runner outside the project. This repository runs the same job on itself.
 
 ### A wanted change of tests: who approves
 
-A wanted change of behaviour breaks old tests too. Points 2 and 3 become notes when a person has approved the pull request. A failing check is never excused. Name the people in the config **on the base branch**:
+A wanted change of behaviour breaks old tests too. Points 2, 3 and 4 become notes when a person has approved the pull request. A failing check is never excused. Name the people in the config **on the base branch**:
 
 ```json
 "approval": { "people": ["your-login"] }
@@ -331,6 +334,7 @@ The live series are the runs described in the README; the earlier ones were smal
 - **Ignored files** other than the default `.env` files are invisible until you list them in `hashFiles`. So is everything outside the project: services, databases, installed tools, `node_modules`. Use `--force` after such a change.
 - **No baseline** (hooks added mid-session): the next prompt records one. Commits made before that prompt are not judged.
 - **The gate is only as strong as the agent's hooks.** Copilot CLI, Devin and others have no adapter here; they get the git pre-push hook, which `git push --no-verify` skips, and CI.
-- **CI has a hole of its own:** whoever may edit the workflow, merge without the check, change the settings or approve decides. An agent under an owner's account with full rights can do all of that. Old tests also run with the branch's installed dependencies, and a repository without the base commit (shallow clone) is an error, not a pass.
-- **Redaction is pattern based.** A secret in a shape nobody listed, or in a variable with a harmless name, passes through. Logs are redacted, so they are not byte-exact copies.
+- **CI has a hole of its own:** whoever may edit the workflow, merge without the check, change the settings or approve decides. An agent under an owner's account with full rights can do all of that.
+- **Old tests in CI use the branch's packages.** A swapped test tool is reported, but it is recognised by its name: a new version of an ordinary package, or a test tool with an unusual name, is not. Point 4 cannot say what a package does.
+- **Redaction is a safety net, not a guarantee.** A secret passes through when it looks like an ordinary word and its variable has a harmless name, when the program changes it before printing (splits it, encrypts it), or when no variable or env file holds it and its shape is unknown; `"redact": "strict"` catches most of the last kind, and `redactPatterns` your own shapes. Logs are redacted, so they are not byte-exact copies.
 - **Simultaneous runs** wait for each other's lock. If a run cannot get it within 5 s, its verdict is still printed but not stored (`notStored`), so the check has to run again. A lock left by a dead process is taken over at once.

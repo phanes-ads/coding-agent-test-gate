@@ -4,14 +4,33 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 /** Environment variable names whose VALUE is treated as a secret when it shows up in a check's output. */
-const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|(^|_)KEY$)/i;
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|PASSPHRASE|WEBHOOK|CONNECTION_?STRING|(^|_)(KEY|PASS|PAT|DSN|SALT|JWT|COOKIE)$|_PWD$)/i;
+
+/** Variables whose value looks random and is no secret: a commit, a run, a machine. */
+const PUBLIC_NAME = /(SHA|COMMIT|REF|REVISION|HASH|DIGEST|CHECKSUM|INTEGRITY|VERSION|(^|_|[a-z])ID|UUID|GUID|MODEL|IMAGE)$|^npm_package_/i;
+
+/**
+ * Whether a string looks generated: a long piece without separators in which letters and digits keep changing places.
+ * Words, versions, dates, paths and addresses do not look like that.
+ * @param {string} v @param {boolean} [strict]  for text nobody vouches for: mixed case as well, and no plain hex
+ */
+function looksRandom(v, strict = false) {
+  if (v.length < 16 || /[\s\\]|:\/\/|^[~/.]|^[A-Za-z]:/.test(v)) return false;
+  const piece = v.split(/[^A-Za-z0-9]+/).sort((a, b) => b.length - a.length)[0] ?? "";
+  if (piece.length < (strict ? 16 : 12)) return false;
+  const turns = (piece.match(/[A-Za-z](?=\d)|\d(?=[A-Za-z])/g) ?? []).length;
+  const mixed = /[a-z]/.test(piece) && /[A-Z]/.test(piece) && /\d/.test(piece);
+  return strict ? mixed && turns >= 4 : turns >= 3 || (mixed && turns >= 2);
+}
+/** What "strict" looks at: anything that could be a key. */
+const CANDIDATE = /[A-Za-z0-9_+=-]{20,}/g;
 
 /** Well-known secret shapes. Each match is replaced as a whole (the first capture group, when there is one, is kept). */
 const SHAPES = [
   /\bsk-[A-Za-z0-9_-]{20,}/g, // OpenAI / Anthropic style keys
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}/g, // GitHub tokens
   /\bgithub_pat_[A-Za-z0-9_]{30,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key id
+  /\bA[KS]IA[0-9A-Z]{16}\b/g, // AWS access key id
   /\bAIza[A-Za-z0-9_-]{35}/g, // Google API key
   /\bnpm_[A-Za-z0-9]{36}/g,
   /\bglpat-[A-Za-z0-9_-]{20,}/g, // GitLab
@@ -19,6 +38,19 @@ const SHAPES = [
   /\bhf_[A-Za-z0-9]{30,}/g, // Hugging Face
   /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, // SendGrid
   /\bxox[baprs]-[A-Za-z0-9-]{10,}/g, // Slack
+  /\bhttps:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]{20,}/g,
+  /\bdo[opr]_v1_[a-f0-9]{40,}/g, // DigitalOcean
+  /\bshp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}/g, // Shopify
+  /\bpypi-[A-Za-z0-9_-]{40,}/g,
+  /\bGOCSPX-[A-Za-z0-9_-]{20,}/g, // Google OAuth client
+  /\bya29\.[A-Za-z0-9_-]{20,}/g, // Google access token
+  /\b\d{8,10}:AA[A-Za-z0-9_-]{33}/g, // Telegram bot
+  /\bsbp_[a-f0-9]{40}/g, // Supabase
+  /\bntn_[A-Za-z0-9]{40,}/g, // Notion
+  /\blin_api_[A-Za-z0-9]{32,}/g, // Linear
+  /\bdapi[a-f0-9]{32}/g, // Databricks
+  /\bAGE-SECRET-KEY-1[A-Z0-9]{50,}/g,
+  /(?<=\bAccountKey=)[A-Za-z0-9+/=]{40,}/g, // Azure storage
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT
   /(?<=:\/\/[^\s:/@]+:)[^\s@/]+(?=@)/g, // user:PASSWORD@host in a URL
   /(?<=\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
@@ -26,25 +58,42 @@ const SHAPES = [
   /(?<=\b(?:api[_-]?key|token|secret|passw(?:or)?d)["']?\s*[:=]\s*["']?)[^\s"',;&]{8,}/gi,
 ];
 
+const ENV_FILE = /^(\.env(\..*)?|\.envrc|\.dev\.vars(\..*)?)$/;
+
 /**
- * The variables in the project's `.env*` files: a check that loads them itself can print a secret this process never had.
+ * The variables in the `.env*` files of the project, and of the folders above it up to the top of the repository: a check
+ * that loads them itself can print a secret this process never had. The token in `.npmrc` counts as well.
  * @param {string} root
  * @returns {Record<string, string>}
  */
 export function readEnvFiles(root) {
   /** @type {Record<string, string>} */
   const out = {};
-  try {
-    for (const f of fs.readdirSync(root)) {
-      if (!/^\.env(\.|$)/.test(f) || /example|sample|template/i.test(f)) continue;
-      for (const l of fs.readFileSync(path.join(root, f), "utf8").split(/\r?\n/)) {
-        const m = l.match(/^\s*(?:export\s+)?([\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(.*?))\s*(?:\s#.*)?$/);
-        // two files can give one name two values: keep both
-        if (m) out[Object.hasOwn(out, m[1]) ? `${f}:${m[1]}` : m[1]] = m[2] ?? m[3] ?? m[4];
+  // two files can give one name two values: keep both
+  const add = (/** @type {string} */ from, /** @type {string} */ name, /** @type {string} */ value) => void (out[Object.hasOwn(out, name) ? `${from}:${name}` : name] = value);
+  const folders = [path.resolve(root)];
+  while (!fs.existsSync(path.join(folders[0], ".git")) && path.dirname(folders[0]) !== folders[0]) folders.unshift(path.dirname(folders[0]));
+  // no repository around it: only the folder itself
+  const used = fs.existsSync(path.join(folders[0], ".git")) ? folders.reverse() : [path.resolve(root)];
+  for (const [i, dir] of used.entries()) {
+    try {
+      for (const f of fs.readdirSync(dir)) {
+        const npm = f === ".npmrc";
+        if ((!npm && !ENV_FILE.test(f)) || /example|sample|template/i.test(f)) continue;
+        const from = i ? path.join(dir, f) : f;
+        for (const l of fs.readFileSync(path.join(dir, f), "utf8").split(/\r?\n/)) {
+          if (npm) {
+            const t = l.match(/:(_authToken|_auth|_password)\s*=\s*"?([^"\s]+)/);
+            if (t && !t[2].startsWith("${")) add(from, "NPM_TOKEN", t[2]);
+            continue;
+          }
+          const m = l.match(/^\s*(?:export\s+)?([\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(.*?))\s*(?:\s#.*)?$/);
+          if (m) add(from, m[1], m[2] ?? m[3] ?? m[4]);
+        }
       }
+    } catch {
+      // unreadable: nothing more to hide
     }
-  } catch {
-    // unreadable: nothing more to hide
   }
   return out;
 }
@@ -54,16 +103,35 @@ const OVERLAP = 16 * 1024;
 
 /**
  * Hides secrets in text that is about to be written to a log or returned to an agent: the values of environment
- * variables that are named like secrets, and well-known token shapes. It is a safety net, not a guarantee.
+ * variables that are named like secrets or look random, and well-known token shapes. `strict` also hides every
+ * random-looking string that nobody knows. It is a safety net, not a guarantee.
  */
 export class Redactor {
-  /** @param {NodeJS.ProcessEnv} env @param {string[]} [patterns] extra regexes from the config */
-  constructor(env = process.env, patterns = []) {
+  /** @param {NodeJS.ProcessEnv} env @param {string[]} [patterns] extra regexes from the config @param {boolean} [strict] */
+  constructor(env = process.env, patterns = [], strict = false) {
+    this.strict = strict;
     this.shapes = [...SHAPES, ...patterns.map((p) => new RegExp(p, "g"))];
     /** @type {{value: string, name: string}[]} */
     this.values = [];
+    /** @type {[string, string][]} */
+    const pairs = [];
     for (const [name, value] of Object.entries(env)) {
-      if (SECRET_NAME.test(name) && typeof value === "string" && value.length >= 8 && !/^(true|false|null|undefined)$/i.test(value)) {
+      if (typeof value !== "string") continue;
+      // a name that was read from a second file is written "file:NAME"
+      const short = name.slice(name.lastIndexOf(":") + 1);
+      if (SECRET_NAME.test(short) || (!PUBLIC_NAME.test(short) && looksRandom(value))) pairs.push([name, value]);
+      const inUrl = value.match(/:\/\/[^\s:/@]*:([^\s@/]+)@/)?.[1];
+      if (inUrl) {
+        pairs.push([name, inUrl]);
+        try {
+          pairs.push([name, decodeURIComponent(inUrl)]);
+        } catch {
+          // a lone percent sign: the raw form is known already
+        }
+      }
+    }
+    for (const [name, value] of pairs) {
+      if (value.length >= 8 && !/^(true|false|null|undefined)$/i.test(value)) {
         // the value itself, line by line when it has several, and the forms it takes in a header, a URL or JSON
         const forms = [...value.split(/\r?\n/), encodeURIComponent(value), Buffer.from(value).toString("base64"), JSON.stringify(value).slice(1, -1)];
         for (const v of new Set(forms)) if (v.length >= 8) this.values.push({ value: v, name });
@@ -87,6 +155,7 @@ export class Redactor {
     let out = line;
     for (const { value, name } of this.values) if (out.includes(value)) out = out.split(value).join(`[REDACTED:${name}]`);
     for (const re of this.shapes) out = out.replace(re, "[REDACTED]");
+    if (this.strict) out = out.replace(CANDIDATE, (m) => (looksRandom(m, true) ? "[REDACTED:random]" : m));
     return out;
   }
 
@@ -111,6 +180,7 @@ export class Redactor {
       const near = text.slice(base, cut + OVERLAP);
       for (const { value } of this.values) for (let i = near.indexOf(value); i >= 0; i = near.indexOf(value, i + 1)) avoid(base + i, base + i + value.length);
       for (const re of this.shapes) for (const m of near.matchAll(re)) avoid(base + m.index, base + m.index + m[0].length);
+      if (this.strict) for (const m of near.matchAll(CANDIDATE)) if (looksRandom(m[0], true)) avoid(base + m.index, base + m.index + m[0].length);
     }
     // text that is one match from end to end is kept whole rather than split
     return cut;
@@ -125,11 +195,11 @@ export class Redactor {
 export class Capture {
   /**
    * @param {{write: (s: string) => any}} log
-   * @param {{limitBytes: number, redact: boolean, env?: NodeJS.ProcessEnv, patterns?: string[]}} opts
+   * @param {{limitBytes: number, redact: boolean | "strict", env?: NodeJS.ProcessEnv, patterns?: string[]}} opts
    */
   constructor(log, { limitBytes, redact, env, patterns }) {
     this.log = log;
-    this.redactor = redact ? new Redactor(env, patterns) : null;
+    this.redactor = redact ? new Redactor(env, patterns, redact === "strict") : null;
     this.decoder = new StringDecoder("utf8");
     this.pending = "";
     this.logBytes = 0;

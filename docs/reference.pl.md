@@ -37,7 +37,7 @@ Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane c
 | `hashFiles` | popularne pliki lock, `.env`, `.env.local`, `.env.test`, `.env.test.local` | Pliki i foldery wliczane do odcisku, nawet gdy git je ignoruje (np. `dist`). Twoja lista zastępuje domyślną. |
 | `hashEnv` | brak | Nazwy zmiennych środowiskowych wliczanych do odcisku. Wartości nigdy nie są zapisywane. |
 | `allowNoTests` | `false` | Rozpoznane narzędzie testowe, które zgłasza 0 testów, pada, chyba że to `true` (globalnie lub per check). |
-| `redact` | `true` | Zasłaniaj sekrety w logach i raportach. |
+| `redact` | `true` | Zasłaniaj sekrety w logach i raportach: wartości zmiennych, które nazywają się jak sekrety albo wyglądają na losowe (także z `.env*`, `.envrc`, `.dev.vars` i `.npmrc`, aż do góry repozytorium), hasła w adresach połączeń i kształty kluczy znanych usług. `"strict"` zasłania też losowo wyglądające ciągi (od 20 znaków, małe i wielkie litery oraz cyfry), których nie ma w żadnej zmiennej; może zasłonić też nieszkodliwy identyfikator. `false` wyłącza zasłanianie. |
 | `redactPatterns` | brak | Dodatkowe wyrażenia regularne; każde trafienie jest zasłaniane. |
 | `outputLimitBytes` | `67108864` | Wyjście trzymane w pamięci do analizy (początek i koniec); log zachowuje wszystko. |
 | `checks.<nazwa>.cmd` | wymagane | Polecenie powłoki. |
@@ -199,12 +199,15 @@ test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
 1. **Świeże przebiegi** każdego checka, którego wymaga baza LUB gałąź. Bez cache, bez podpisu, któremu trzeba ufać. Nazwa w `--check=`, której nie zna żadna ze stron, to błąd.
 2. **Porównanie z bazą:** przepisany lub usunięty check, zmieniona asercja, dodane pominięcie, zmienione dane testowe, mocki i konfiguracja testów to problemy.
 3. **Stare testy, nowy kod.** Gdy istniejące testy zmieniono lub usunięto, testy z bazy biegną na kodzie gałęzi, w folderze tymczasowym. To właśnie ujawnia test dopasowany do błędu: własny zestaw jest zielony, stary czerwony. Test czerwony już na bazie nie obciąża gałęzi.
+4. **Narzędzia stojące za testami.** Stare testy biegną z pakietami zainstalowanymi dla gałęzi, więc podmienione narzędzie testowe mogłoby je zazielenić. Inna wersja lub inne źródło narzędzia testowego, pakiet z inną zawartością pod tą samą wersją (npm) i zmiana miejsca, z którego pochodzą pakiety (`.npmrc`, łatki, hooki instalacji), to problemy, dopóki nie zatwierdzi ich człowiek. Pliki npm, pnpm, yarn, Pythona, Rusta, Go i innych są porównywane jako tekst; nic nie jest instalowane.
+
+W płytkim klonie albo gdy brakuje bazy, brakująca historia jest pobierana z `origin`. Jeśli to się nie uda, zadanie kończy się błędem, nigdy zaliczeniem.
 
 [`examples/github-actions.yml`](../examples/github-actions.yml) to gotowe zadanie dla GitHuba, z przypiętym runnerem poza projektem. To repo używa tego samego zadania na sobie.
 
 ### Zamówiona zmiana testów: kto zatwierdza
 
-Zamówiona zmiana zachowania też łamie stare testy. Punkty 2 i 3 stają się uwagami, gdy człowiek zatwierdził pull request. Padający check nigdy nie jest usprawiedliwiony. Osoby wpisz w konfiguracji **na gałęzi bazowej**:
+Zamówiona zmiana zachowania też łamie stare testy. Punkty 2, 3 i 4 stają się uwagami, gdy człowiek zatwierdził pull request. Padający check nigdy nie jest usprawiedliwiony. Osoby wpisz w konfiguracji **na gałęzi bazowej**:
 
 ```json
 "approval": { "people": ["twoj-login"] }
@@ -331,6 +334,7 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 - **Pliki ignorowane** inne niż domyślne `.env` są niewidoczne, dopóki nie wpiszesz ich w `hashFiles`. Tak samo wszystko poza projektem: usługi, bazy, zainstalowane narzędzia, `node_modules`. Po takiej zmianie użyj `--force`.
 - **Brak punktu odniesienia** (hooki dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane.
 - **Bramka jest tak mocna, jak hooki agenta.** Copilot CLI, Devin i inne nie mają tu adaptera; zostaje im hook pre-push gita, który `git push --no-verify` pomija, i CI.
-- **CI ma własną dziurę:** decyduje ten, kto może edytować workflow, scalić bez checka, zmienić ustawienia albo zatwierdzić. Agent na koncie właściciela z pełnymi prawami może to wszystko. Stare testy biegną też z zależnościami zainstalowanymi dla gałęzi, a repozytorium bez commita bazy (płytki klon) to błąd, nie zaliczenie.
-- **Zasłanianie opiera się na wzorcach.** Sekret o kształcie, którego nikt nie wpisał, albo w zmiennej o niewinnej nazwie przejdzie. Logi są zasłonięte, więc nie są kopią bajt w bajt.
+- **CI ma własną dziurę:** decyduje ten, kto może edytować workflow, scalić bez checka, zmienić ustawienia albo zatwierdzić. Agent na koncie właściciela z pełnymi prawami może to wszystko.
+- **Stare testy w CI używają pakietów gałęzi.** Podmienione narzędzie testowe jest zgłaszane, ale rozpoznawane po nazwie: nowa wersja zwykłego pakietu albo narzędzie testowe o nietypowej nazwie nie jest. Punkt 4 nie powie, co pakiet robi.
+- **Zasłanianie to siatka bezpieczeństwa, nie gwarancja.** Sekret przejdzie, gdy wygląda jak zwykłe słowo, a jego zmienna ma niewinną nazwę, gdy program zmieni go przed wypisaniem (podzieli, zaszyfruje) albo gdy nie ma go w żadnej zmiennej ani pliku env i ma nieznany kształt; większość tych ostatnich łapie `"redact": "strict"`, a Twoje własne kształty `redactPatterns`. Logi są zasłonięte, więc nie są kopią bajt w bajt.
 - **Równoczesne przebiegi** czekają na swoją blokadę. Gdy przebieg nie dostanie jej w 5 s, werdykt i tak jest drukowany, ale niezapisany (`notStored`), więc check trzeba powtórzyć. Blokada po martwym procesie jest przejmowana od razu.
