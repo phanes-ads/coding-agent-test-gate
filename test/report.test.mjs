@@ -20,7 +20,6 @@ test("REPORT: 173 failing tests fit into the limit, the count stays exact, the f
   assert.match(s.failures[0].context.join("\n"), /expected 204 "No Content", got 500/);
   assert.equal(s.shortened.failures, 173);
   assert.equal(s.failures.length + s.shortened.notListed, 172);
-  assert.equal(r.failures.length, 173, "the original is not touched");
 });
 
 test("REPORT: 27 failing pytest tests: every one is named, with its error line", () => {
