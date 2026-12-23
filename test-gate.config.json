@@ -2,5 +2,6 @@
   "checks": {
     "unit": { "cmd": "npm test" }
   },
-  "stopGate": { "checks": ["unit"] }
+  "stopGate": { "checks": ["unit"] },
+  "approval": { "people": ["marek-koszmarek"] }
 }

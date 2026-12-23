@@ -1,0 +1,3 @@
+# The files that decide what the gate checks and who may approve changed tests.
+/.github/               @marek-koszmarek
+/test-gate.config.json  @marek-koszmarek
