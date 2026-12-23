@@ -346,3 +346,18 @@ test("CLI: an invalid scope is a usage error", () => {
   const d = project({ git: false });
   assert.equal(runCli(d, ["hook", "install", "claude", "--scope=nope"]).status, 2);
 });
+
+test("a project reached through a link has the same baseline (found on macOS, where /var is a link)", () => {
+  const d = withConfig();
+  const link = d + "-link";
+  fs.symlinkSync(d, link, "junction");
+  try {
+    assert.equal(baselinePath(link), baselinePath(d));
+    runCli(d, ["hook", "session-start", "--check=unit"], JSON.stringify({ cwd: link, source: "startup" }));
+    edit(d);
+    commitAll(d);
+    assert.equal(JSON.parse(runCli(d, ["hook", "stop", "--check=unit"], JSON.stringify({ cwd: d })).stdout).decision, "block");
+  } finally {
+    fs.unlinkSync(link);
+  }
+});

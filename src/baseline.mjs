@@ -37,7 +37,14 @@ export { stateDir };
 
 /** @param {string} root @param {string | undefined} sessionId */
 export function baselinePath(root, sessionId) {
-  const key = crypto.createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 16);
+  // one project, one key: the same folder can be named through a link (macOS: /var is /private/var) or in another case
+  let real = path.resolve(root);
+  try {
+    real = fs.realpathSync.native(real);
+  } catch {
+    // not there: the name is all we have
+  }
+  const key = crypto.createHash("sha256").update(real).digest("hex").slice(0, 16);
   const sid = String(sessionId || "default").replace(/[^\w.-]/g, "_").slice(0, 80);
   return path.join(stateDir(), "baselines", `${key}-${sid}.json`);
 }
