@@ -17,10 +17,13 @@
 #   /test-gate.config.json     @your-login
 # and require a review from code owners in the rules of the branch.
 #
+# Your main branch has another name? Change "main" in all three places.
 # Do not put an "if:" on the job: GitHub reports a skipped job as passed.
 name: test-gate
 on:
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited] # edited: the target branch was changed
   pull_request_review:
     types: [submitted, edited, dismissed]
 permissions:
@@ -30,6 +33,10 @@ jobs:
   test-gate:
     runs-on: ubuntu-latest
     steps:
+      # The result belongs to the commit, not to the pull request: green against another branch would count for main as well.
+      - env:
+          TARGET: ${{ github.event.pull_request.base.ref }}
+        run: '[ "$TARGET" = main ] || { echo "this job judges only pull requests into main"; exit 1; }'
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the comparison needs the base commit
@@ -48,6 +55,5 @@ jobs:
       - run: mv .coding-agent-test-gate "$RUNNER_TEMP/coding-agent-test-gate"
       - name: Verify against the base branch
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          GITHUB_TOKEN: ${{ github.token }} # can only read; the tests of the branch do not get it
-        run: node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" ci "--base=$BASE"
+          GITHUB_TOKEN: ${{ github.token }} # can only read, and is not handed to the tests of the branch
+        run: node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" ci --base=origin/main

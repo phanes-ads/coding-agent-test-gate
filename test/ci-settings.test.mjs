@@ -53,7 +53,7 @@ describe("settings around the check", { concurrency: 4 }, () => {
   });
 
   test("settings: a classic protection that can be read counts", async () => {
-    const protection = { required_pull_request_reviews: { require_code_owner_reviews: true, dismiss_stale_reviews: false, require_last_push_approval: true }, enforce_admins: { enabled: false } };
+    const protection = { required_pull_request_reviews: { require_code_owner_reviews: true, dismiss_stale_reviews: true, require_last_push_approval: false }, enforce_admins: { enabled: false } };
     const { s, text } = await states(world({ "/repos/o/r/rules/branches/main": [], "/repos/o/r/branches/main": { protected: true, protection: { enabled: true, required_status_checks: { contexts: ["test-gate"], checks: [{ context: "test-gate", app_id: 15368 }] } } }, "/repos/o/r/branches/main/protection": protection }));
     assert.deepEqual([s["source of the check"], s["code owner review"], s["approval after a push"], s["who may bypass the rules"]], ["ok", "ok", "ok", "weak"], text);
   });
@@ -103,6 +103,35 @@ describe("settings around the check", { concurrency: 4 }, () => {
       assert.match(code, /pull-requests: read/, f);
       assert.doesNotMatch(code, /: write|pull_request_target/, f);
       assert.match(code, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/, f);
+    }
+  });
+
+  test("settings: the approval of the last push alone keeps the old approval of a workflow", async () => {
+    const rule = { type: "pull_request", parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: false, require_last_push_approval: true } };
+    const r = await states(world({ "/repos/o/r/rules/branches/main": [RULES[0], rule] }));
+    assert.equal(r.s["approval after a push"], "weak");
+  });
+
+  test("settings: a new workflow counts under both endings, and only owners from the list are good owners", async () => {
+    const wf = { ".github/workflows/test-gate.yml": "name: x\n" };
+    const files = async (text) => (await states(world(), { ...wf, ".github/CODEOWNERS": text }));
+    assert.equal((await files("*.yml @owner\n/test-gate.config.json @owner\n/.github/CODEOWNERS @owner\n")).s["protected files"], "weak");
+    const agent = await files("* @agent\n");
+    assert.equal(agent.s["protected files"], "weak");
+    assert.match(agent.text, /@agent/);
+    assert.equal((await files("* @owner @agent\n")).s["protected files"], "weak", "one owner is enough to approve");
+    assert.equal((await files("* @org/team\n")).s["protected files"], "not checked");
+    assert.equal((await files("* @OWNER\n")).s["protected files"], "ok");
+  });
+
+  test("workflows: only a pull request into main can be judged green, also after its target was changed", () => {
+    const here = path.resolve(path.dirname(BIN), "..");
+    for (const f of ["examples/github-actions.yml", ".github/workflows/test-gate.yml"]) {
+      const code = fs.readFileSync(path.join(here, f), "utf8").replace(/^\s*#.*$/gm, "");
+      assert.match(code, /pull_request:\s+branches: \[main\]\s+types: \[opened, synchronize, reopened, edited\]/, f);
+      assert.match(code, /TARGET: \$\{\{ github\.event\.pull_request\.base\.ref \}\}\s+run: .*\[ "\$TARGET" = main \]/, f);
+      assert.match(code, /--base=origin\/main/, f);
+      assert.doesNotMatch(code, /base\.sha/, f);
     }
   });
 });

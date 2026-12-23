@@ -214,11 +214,12 @@ Zgoda liczy się tylko wtedy, gdy wszystko to jest prawdą:
 
 - to zatwierdzająca recenzja na GitHubie **dokładnie tego commita, który jest oceniany**. Nowy push ją unieważnia, a raport podaje pliki zmienione od tamtej pory i to, co stało się słabsze (`approval.lookAgain`);
 - pochodzi od osoby z listy, która nie otworzyła tego pull requesta, i jest jej ostatnim słowem: recenzja wycofana lub zastąpiona się nie liczy, a starsza zgoda nie wraca;
-- żadna inna osoba z listy nie zażądała zmian;
-- lista pochodzi z końca gałęzi bazowej. Gałąź, która zmienia listę, jest oceniana według starej, a zmiana jest zgłaszana;
+- żadna inna osoba z listy nie zażądała zmian. Gdy to żądanie wycofa ktoś spoza listy, nadal obowiązuje;
+- została udzielona dla tej gałęzi docelowej: po zmianie celu pull request trzeba zatwierdzić ponownie;
+- lista pochodzi z gałęzi docelowej z chwili uruchomienia zadania. Gałąź, która zmienia listę, jest oceniana według starej, a zmiana jest zgłaszana. Pierwsza lista jest tylko ogłaszana w logu: wpisz ją samodzielnie;
 - GitHub odpowiedział w całości. Brak tokenu, błąd albo ucięta lista oznaczają brak zgody.
 
-Zadanie rusza ponownie, gdy recenzja zostanie wysłana, zmieniona lub wycofana. Jeśli obok nowego wyniku zostaje stary czerwony, użyj "Re-run jobs": recenzje są za każdym razem czytane od nowa. Kolejka scalania nie ma pull requesta w swoim zdarzeniu, więc zgody nie są tam czytane.
+Zadanie rusza ponownie, gdy recenzja zostanie wysłana, zmieniona lub wycofana. Jeśli obok nowego wyniku zostaje stary czerwony, użyj "Re-run jobs": recenzje są za każdym razem czytane od nowa. Jeśli wcześniejszy krok zadania zmieni śledzone pliki (`npm install` zamiast `npm ci`), zgoda się nie liczy, a raport podaje te pliki. Kolejka scalania nie ma pull requesta w swoim zdarzeniu, więc zgody nie są tam czytane.
 
 **Pracujesz w pojedynkę?** GitHub nikomu nie pozwala zatwierdzić własnego pull requesta, więc otwartego z Twojego konta nie zatwierdzisz. Dobre wyjście to konto dla agenta: on otwiera pull request, Ty go zatwierdzasz. Słabsze trzeba włączyć:
 
@@ -239,20 +240,22 @@ Na GitHubie zadanie sprawdza też ustawienia, które pozwalają pull requestowi 
 |---|---|
 | `required check` | bez niego pull request można scalić, gdy zadanie jest czerwone |
 | `source of the check` | check o tej nazwie może zgłosić każdy z prawem zapisu, chyba że jego źródłem jest GitHub Actions |
-| `protected files` | pliki workflow, `test-gate.config.json` i CODEOWNERS muszą mieć właściciela w CODEOWNERS |
+| `protected files` | pliki workflow, `test-gate.config.json` i CODEOWNERS muszą mieć właścicieli w CODEOWNERS, i to tylko osoby z `approval.people`: do zatwierdzenia wystarczy jeden właściciel |
 | `code owner review` | CODEOWNERS tylko prosi o przegląd; konieczny robi go dopiero reguła gałęzi |
-| `approval after a push` | inaczej GitHub zachowuje starą zgodę na zmieniony workflow |
+| `approval after a push` | bez unieważniania starych zatwierdzeń GitHub zachowuje starą zgodę na zmieniony workflow |
 | `who may bypass the rules` | zadanie nie może odczytać listy wyjątków w regułach: sprawdź ją samodzielnie |
 
 Każde ma wynik `ok`, `weak` albo `not checked`. Czego token zadania nie może odczytać, to `not checked`, nigdy `ok`: klasyczna ochrona gałęzi wymaga praw administracyjnych, a prywatne repozytorium w darmowym planie w ogóle nie ma reguł gałęzi.
 Jeśli check nazywa się inaczej niż id zadania, ustaw `approval.checkName`.
+
+Wynik należy do commita, a nie do pull requesta. Zielony wobec innej gałęzi liczyłby się więc także dla `main`, dlatego przykład ocenia tylko pull requesty do `main` i rusza ponownie po zmianie celu. Zachowaj jedno i drugie, jeśli go zmieniasz.
 
 ### Osobne konto dla agenta
 
 Agent, który pracuje na koncie właściciela z pełnymi prawami, obejdzie wszystko powyżej: może tym kontem zatwierdzić, scalić albo wyłączyć reguły. Daj mu więc tożsamość, która może proponować i nic więcej.
 
 1. **Załóż drugie konto na GitHubie** dla agenta. GitHub pozwala na jedno darmowe konto maszynowe na osobę; to Ty akceptujesz regulamin i za nie odpowiadasz. Nie dawaj agentowi swojego hasła, sesji przeglądarki ani tokenu.
-2. **Zaproś je z rolą Write**, nie Maintain ani Admin. W organizacji dodaj je jako członka: token fine-grained nie działa dla współpracowników spoza organizacji ani dla repozytorium na koncie innej osoby.
+2. **Zaproś je z rolą Write**, nie Maintain ani Admin (repozytorium na koncie osobistym zna tylko "collaborator", który może zapisywać). W organizacji dodaj je jako członka: token fine-grained nie działa dla współpracowników spoza organizacji ani dla repozytorium na koncie innej osoby.
 3. **Utwórz na tym koncie token fine-grained**, tylko dla tego repozytorium: *Contents* odczyt i zapis, *Pull requests* odczyt i zapis. *Workflows* i *Administration* zostaw bez dostępu. Taki token wypycha gałęzie i otwiera pull requesty, ale nie doda ani nie zmieni workflow. Jeśli możliwy jest tylko token klasyczny, wybierz `repo` bez `workflow`.
 4. **Na maszynie agenta używaj tylko tego tokenu**, do `git push` i do `gh`. Wyloguj tam swoje konto i sprawdź to przez `gh auth status`.
 5. **Wpisz siebie na listę** (`approval.people`) i do `.github/CODEOWNERS`, nigdy agenta:
@@ -260,8 +263,8 @@ Agent, który pracuje na koncie właściciela z pełnymi prawami, obejdzie wszys
    /.github/               @twoj-login
    /test-gate.config.json  @twoj-login
    ```
-6. **Utwórz ruleset dla `main`** (Settings, Rules, Rulesets): wymagaj pull requesta z 1 zatwierdzeniem, przeglądu właścicieli kodu, unieważniania starych zatwierdzeń i checka `test-gate` ze źródłem GitHub Actions; zablokuj force push. Listę wyjątków (bypass) zostaw pustą.
-7. **Utwórz drugi ruleset dla `main`** tylko z *Restrict updates* i sobą na liście wyjątków. *Contents: write* obejmuje scalanie, więc bez tego agent mógłby scalić to, co zatwierdzisz.
+6. **Utwórz ruleset dla `main`** (Settings, Rules, Rulesets): wymagaj pull requesta z 1 zatwierdzeniem, przeglądu właścicieli kodu, unieważniania starych zatwierdzeń i checka `test-gate` ze źródłem GitHub Actions; zablokuj force push. Listę wyjątków (bypass) zostaw pustą, jeśli Twoje pull requesty może zatwierdzić druga osoba. Jeśli jesteś jedyną, nikt nie zatwierdzi Twoich: wpisz na listę *Repository admin* z opcją *For pull requests only*. Cena: Twoje konto może wtedy scalać bez przeglądu, więc agent nie może go nigdy dostać.
+7. **Utwórz drugi ruleset dla `main`** tylko z *Restrict updates* i *Repository admin* na liście wyjątków (GitHub przyjmuje tam role, zespoły i aplikacje). *Contents: write* obejmuje scalanie, więc bez tego agent mógłby scalić to, co zatwierdzisz.
 8. **Wypróbuj to** z konta agenta: push do `main`, scalenie, zatwierdzenie własnego pull requesta i zmieniony plik w `.github/workflows` muszą zostać odrzucone.
 
 Co zostaje otwarte:

@@ -214,11 +214,12 @@ An approval counts only when all of this is true:
 
 - it is an approving GitHub review of **exactly the commit being judged**. A new push voids it, and the report lists the files changed since then and what became weaker (`approval.lookAgain`);
 - it comes from a person on the list who did not open the pull request, and it is that person's last word: a withdrawn or replaced review does not count, and an older approval does not come back;
-- no other person on the list has requested changes;
-- the list is the one on the tip of the base branch. A branch that changes the list is judged by the old one, and the change is reported;
+- no other person on the list has requested changes. When somebody who is not on the list dismisses that request, it still stands;
+- it was given for this target branch: after a change of the target the pull request has to be approved again;
+- the list is the one on the target branch at the time of the job. A branch that changes the list is judged by the old one, and the change is reported. The very first list is only announced in the log: write it yourself;
 - GitHub answered completely. No token, an error or a cut-off list means no approval.
 
-The job runs again when a review is submitted, edited or dismissed. If the earlier red result stays next to the new one, use "Re-run jobs": the reviews are read again each time. A merge queue has no pull request in its event, so approvals are not read there.
+The job runs again when a review is submitted, edited or dismissed. If the earlier red result stays next to the new one, use "Re-run jobs": the reviews are read again each time. If an earlier step of the job changes tracked files (`npm install` instead of `npm ci`), the approval does not count and the report names the files. A merge queue has no pull request in its event, so approvals are not read there.
 
 **You work alone?** GitHub lets nobody approve their own pull request, so one opened from your account cannot be approved by you. The good way out is an account for the agent: it opens the pull request, you approve it. The weaker one has to be switched on:
 
@@ -239,20 +240,22 @@ On GitHub the job also looks at the settings that let a pull request go around i
 |---|---|
 | `required check` | without it a pull request can be merged while the job is red |
 | `source of the check` | anyone with write access can report a check of that name, unless its source is GitHub Actions |
-| `protected files` | the workflows, `test-gate.config.json` and CODEOWNERS need an owner in CODEOWNERS |
+| `protected files` | the workflows, `test-gate.config.json` and CODEOWNERS need owners in CODEOWNERS, and only people from `approval.people`: one owner is enough to approve |
 | `code owner review` | CODEOWNERS only asks for a review; the branch rule makes it necessary |
-| `approval after a push` | otherwise GitHub keeps an old approval of a changed workflow |
+| `approval after a push` | without the dismissal of stale approvals GitHub keeps an old approval of a changed workflow |
 | `who may bypass the rules` | a job cannot read the bypass list of a ruleset: look yourself |
 
 Each is `ok`, `weak` or `not checked`. What the job's token may not read is `not checked`, never `ok`: a classic branch protection needs administration rights, and a private repository on a free plan has no branch rules at all.
 If the check has another name than the id of its job, set `approval.checkName`.
+
+A result belongs to a commit, not to a pull request. Green against another branch would therefore count for `main` too, so the example judges only pull requests into `main` and runs again when the target is changed. Keep both if you edit it.
 
 ### A separate account for the agent
 
 An agent that works under the owner's account with full rights gets around everything above: it can approve with that account, merge, or switch the rules off. So give it an identity that can propose and nothing more.
 
 1. **Create a second GitHub account** for the agent. GitHub allows one free machine account per person; you accept the terms and answer for it. Do not give the agent your own password, browser session or token.
-2. **Invite it with the role Write**, not Maintain or Admin. In an organisation, make it a member: a fine-grained token does not work for outside collaborators, nor for a repository that belongs to another person's account.
+2. **Invite it with the role Write**, not Maintain or Admin (a repository of a personal account knows only "collaborator", which can write). In an organisation, make it a member: a fine-grained token does not work for outside collaborators, nor for a repository that belongs to another person's account.
 3. **Create a fine-grained token on that account**, for this repository only: *Contents* read and write, *Pull requests* read and write. Leave *Workflows* and *Administration* without access. The token can push branches and open pull requests, but not add or change a workflow. If only a classic token is possible, choose `repo` without `workflow`.
 4. **On the agent's machine use only this token**, for `git push` and for `gh`. Log your own account out there, and check with `gh auth status`.
 5. **Put yourself on the list** (`approval.people`) and in `.github/CODEOWNERS`, never the agent:
@@ -260,8 +263,8 @@ An agent that works under the owner's account with full rights gets around every
    /.github/               @your-login
    /test-gate.config.json  @your-login
    ```
-6. **Create a ruleset for `main`** (Settings, Rules, Rulesets): require a pull request with 1 approval, a review from code owners, dismissal of stale approvals, and the status check `test-gate` with GitHub Actions as its source; block force pushes. Leave the bypass list empty.
-7. **Create a second ruleset for `main`** with *Restrict updates* only and yourself on its bypass list. *Contents: write* includes merging, so without it the agent could merge what you have approved.
+6. **Create a ruleset for `main`** (Settings, Rules, Rulesets): require a pull request with 1 approval, a review from code owners, dismissal of stale approvals, and the status check `test-gate` with GitHub Actions as its source; block force pushes. Leave the bypass list empty if a second person can approve your own pull requests. If you are the only one, nobody can approve yours: put *Repository admin* on the list, set to *For pull requests only*. The price: your account can then merge without a review, so the agent must never have it.
+7. **Create a second ruleset for `main`** with *Restrict updates* only and *Repository admin* on its bypass list (GitHub takes roles, teams and apps there). *Contents: write* includes merging, so without it the agent could merge what you have approved.
 8. **Try it** from the agent's account: a push to `main`, a merge, an approval of its own pull request and a changed file in `.github/workflows` must all be refused.
 
 What stays open:

@@ -34,16 +34,25 @@ export function ownersOf(content, file) {
 }
 
 /**
- * Why a pull request could change its own judge without an owner's review; null when it cannot.
+ * Whether a pull request could change its own judge without the review of a person who may approve.
  * @param {string[]} files  the files of the base @param {(file: string) => string | null} read @param {string} config
+ * @param {string[]} [people]  who may approve; without the list any owner is good
+ * @returns {{problem?: string, unsure?: string}}
  */
-export function ownerProblem(files, read, config) {
+export function judgeOwners(files, read, config, people) {
   const place = PLACES.find((p) => files.includes(p));
   const content = place && read(place);
-  if (!place || !content) return "the base has no CODEOWNERS file: a pull request can change the workflow and the gate's config without a special review";
-  if (Buffer.byteLength(content) > 3 * 1024 * 1024) return "CODEOWNERS is larger than 3 MB, GitHub does not load it";
+  if (!place || !content) return { problem: "the base has no CODEOWNERS file: a pull request can change the workflow and the gate's config without a special review" };
+  if (Buffer.byteLength(content) > 3 * 1024 * 1024) return { problem: "CODEOWNERS is larger than 3 MB, GitHub does not load it" };
   // a workflow that does not exist yet could report the same check; a CODEOWNERS in an earlier place would replace this one
-  const judged = [".github/workflows/any-new-file.yml", ...files.filter((f) => f.startsWith(".github/workflows/")), config, ...PLACES.slice(0, PLACES.indexOf(place) + 1)];
+  const judged = [".github/workflows/any-new-file.yml", ".github/workflows/any-new-file.yaml", ...files.filter((f) => f.startsWith(".github/workflows/")), config, ...PLACES.slice(0, PLACES.indexOf(place) + 1)];
   const free = judged.filter((f) => !ownersOf(content, f).length);
-  return free.length ? `no owner in ${place} for: ${free.slice(0, 6).join(", ")}` : null;
+  if (free.length) return { problem: `no owner in ${place} for: ${free.slice(0, 6).join(", ")}` };
+  if (!people) return {};
+  // one owner is enough to approve, so each of them has to be a person who may
+  const good = new Set(people.map((p) => `@${p.toLowerCase()}`));
+  const others = [...new Set(judged.flatMap((f) => ownersOf(content, f)))].filter((o) => !good.has(o.toLowerCase()));
+  const persons = others.filter((o) => /^@[^/]+$/.test(o));
+  if (persons.length) return { problem: `${persons.join(", ")} may approve changes of the judge, but is not in approval.people` };
+  return others.length ? { unsure: `a job cannot read who stands behind ${others.join(", ")}` } : {};
 }

@@ -33,11 +33,13 @@ let clock = 0;
 export const review = (state, commit_id, login = "owner", more = {}) => ({ id: ++clock, state, commit_id, user: login && { login, type: "User" }, body: "", submitted_at: new Date(1.8e12 + clock * 1000).toISOString(), ...more });
 
 /** Runs `test-gate ci` like a GitHub job, against a fake API. `api` maps a path to an answer or to a function. */
-export async function ci({ d, head }, { reviews = [], author = "agent", api = {}, env = {}, args = [], live = head, event } = {}) {
+export async function ci({ d, head }, { reviews = [], events = [], author = "agent", api = {}, env = {}, args = [], live = head, event } = {}) {
   const asked = [];
   const routes = {
     "/repos/o/r/pulls/7": { number: 7, user: { login: author, type: "User" }, head: { sha: live }, base: { ref: "main" } },
     "/repos/o/r/pulls/7/reviews": reviews,
+    "/repos/o/r/issues/7/events": events,
+    "/repos/o/r/contents/test-gate.config.json": { sha: git(d, "rev-parse", "base:test-gate.config.json") },
     ...api,
   };
   const server = http.createServer((q, s) => {
@@ -67,6 +69,8 @@ export async function ci({ d, head }, { reviews = [], author = "agent", api = {}
   const line = out.trim().split("\n").pop();
   return { status, json: line.startsWith("{") ? JSON.parse(line) : null, err, asked };
 }
+/** An event of the pull request's history, at the time of the clock. */
+export const happened = (event, login = "agent", more = {}) => ({ id: ++clock, event, actor: { login }, created_at: new Date(1.8e12 + clock * 1000).toISOString(), ...more });
 export const refused = (r, why) => {
   assert.equal(r.status, 1, r.err);
   assert.equal(r.json.approval.granted, false);

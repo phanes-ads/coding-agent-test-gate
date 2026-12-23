@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { cfg, ci, commit, git, LIST, pull, put, refused, review, T } from "./github-mock.mjs";
+import { cfg, ci, commit, git, happened, LIST, pull, put, refused, review, T } from "./github-mock.mjs";
 
 // each case waits for a process of its own, so several run at the same time
 describe("approval of a pull request", { concurrency: 4 }, () => {
@@ -22,14 +22,14 @@ describe("approval of a pull request", { concurrency: 4 }, () => {
   test("approval: a new push voids it, and the report names what to look at again", async () => {
     const p = pull();
     const old = p.head;
-    put(p.d, "test/m.test.mjs", T(0).replace("test(", "test.skip("));
+    put(p.d, "test/m.test.mjs", T(0).replace(/assert\.equal.*0\)/, "assert.ok(add)"));
     p.head = commit(p.d);
     const r = await ci(p, { reviews: [review("APPROVED", old)] });
     refused(r, /older commit/);
     const again = r.json.approval.lookAgain;
     assert.equal(again.approved, old);
     assert.deepEqual(again.files, ["test/m.test.mjs"]);
-    assert.match(again.findings.join(), /skip/);
+    assert.match(again.findings.join(), /assertion.*on the approved commit/);
     assert.match(r.err, /test\/m\.test\.mjs/, "also readable in the log");
   });
 
@@ -111,7 +111,7 @@ describe("approval of a pull request", { concurrency: 4 }, () => {
     const p = pull();
     refused(await ci(p, { reviews: [review("APPROVED", p.head)], live: "c".repeat(40) }), /newer commit/);
     put(p.d, "src/m.mjs", "export const add = (a, b) => a - b; // changed by an earlier step\n");
-    refused(await ci(p, { reviews: [review("APPROVED", p.head)] }), /changed after the checkout/);
+    refused(await ci(p, { reviews: [review("APPROVED", p.head)] }), /after the checkout.*src\/m\.mjs/);
   });
 
   test("approval: no data and every API error mean no approval", async () => {
@@ -192,5 +192,60 @@ describe("approval of a pull request", { concurrency: 4 }, () => {
     await bad({ people: ["org/team"] }, /approval\.people/);
     await bad({ persons: ["owner"] }, /unknown key/);
     await bad({ people: ["owner"], allowAuthorComment: "yes" }, /allowAuthorComment/);
+  });
+
+  test("approval: given while the pull request pointed at another branch, it does not count", async () => {
+    const p = pull();
+    const early = review("APPROVED", p.head);
+    refused(await ci(p, { reviews: [early], events: [happened("base_ref_changed")] }), /target branch was changed after/);
+    refused(await ci(p, { reviews: [review("APPROVED", p.head)], events: [happened("automatic_base_change_succeeded")] }), /target branch was changed after/);
+    const change = happened("base_ref_changed");
+    assert.equal((await ci(p, { reviews: [review("APPROVED", p.head)], events: [change, happened("labeled")] })).status, 0);
+    refused(await ci(p, { reviews: [review("APPROVED", p.head)], api: { "/repos/o/r/issues/7/events": (_, s) => (s.writeHead(500), s.end()) } }), /500/);
+  });
+
+  test("approval: a --base that is behind the target branch cannot bring an old list back", async () => {
+    const p = pull({ approval: { people: ["former"] } });
+    const reviews = [review("APPROVED", p.head, "former")];
+    assert.equal((await ci(p, { reviews })).status, 0);
+    refused(await ci(p, { reviews, api: { "/repos/o/r/contents/test-gate.config.json": { sha: "e".repeat(40) } } }), /changed on main/);
+    refused(await ci(p, { reviews, api: { "/repos/o/r/contents/test-gate.config.json": undefined } }), /404/);
+  });
+
+  test("approval: a branch that is only behind did not change the list", async () => {
+    const p = pull({ change: { "test/m.test.mjs": `${T(4)}// more\n`, "src/m.mjs": "export const add = (a, b) => b + a;\n" } });
+    git(p.d, "checkout", "-q", "base");
+    put(p.d, "test-gate.config.json", cfg({ people: ["owner", "second"] }));
+    commit(p.d);
+    git(p.d, "checkout", "-q", "-");
+    const r = await ci(p);
+    assert.equal(r.status, 0, JSON.stringify(r.json.problems));
+  });
+
+  test("approval: a request for changes that somebody else dismissed still stands", async () => {
+    const p = pull({ approval: { people: ["owner", "second"] } });
+    const against = review("DISMISSED", "b".repeat(40), "second");
+    const by = (login, state = "changes_requested") => [happened("review_dismissed", login, { dismissed_review: { state, review_id: against.id } })];
+    const reviews = [against, review("APPROVED", p.head)];
+    refused(await ci(p, { reviews, events: by("agent") }), /second.*dismissed by agent/);
+    refused(await ci(p, { reviews, events: [] }), /second/);
+    assert.equal((await ci(p, { reviews, events: by("second") })).status, 0);
+    assert.equal((await ci(p, { reviews, events: by("owner") })).status, 0);
+    // an approval that a push made stale is not an objection
+    assert.equal((await ci(p, { reviews, events: by("agent", "approved") })).status, 0);
+  });
+
+  test("approval: the first list is not a finding, but it is said loudly", async () => {
+    const p = pull({ approval: null, change: { "test-gate.config.json": cfg({ people: ["agent2"] }), "test/m.test.mjs": T(4), "src/m.mjs": "export const add = (a, b) => b + a;\n" } });
+    const r = await ci(p);
+    assert.equal(r.status, 0);
+    assert.match(r.err, /WHO MAY APPROVE.*agent2/i);
+    assert.match(r.err, /check these names/);
+  });
+
+  test("approval: without a list the tests do not get the token either", async () => {
+    const p = pull({ approval: null, change: { "test/m.test.mjs": T(4) + `test("no token", () => assert.equal(process.env.GITHUB_TOKEN, undefined));\n`, "src/m.mjs": "export const add = (a, b) => b + a;\n" } });
+    const r = await ci(p, { args: ["--allow-test-changes"] });
+    assert.equal(r.status, 0, JSON.stringify(r.json));
   });
 });

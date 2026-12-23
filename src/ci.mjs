@@ -73,13 +73,14 @@ async function askGitHub({ root, top, base, prefix, scratch }) {
   if (rules || (env.GITHUB_TOKEN && env.GITHUB_REPOSITORY)) {
     try {
       const github = connect(env);
-      settings = await readSettings({ github, checkName: rules?.checkName ?? env.GITHUB_JOB ?? "", files, read, config: prefix + CONFIG_FILE });
-      if (rules) approval = await readApproval({ github, rules });
+      settings = await readSettings({ github, checkName: rules?.checkName ?? env.GITHUB_JOB ?? "", people: rules?.people, files, read, config: prefix + CONFIG_FILE });
+      if (rules) approval = await readApproval({ github, rules, config: prefix + CONFIG_FILE, blob: git(top, ["rev-parse", `${base}:${prefix}${CONFIG_FILE}`]).trim() });
       if (approval) {
         // the judged files must be the approved commit, or GitHub's merge of it into the base
         const [head, ...parents] = git(root, ["rev-list", "--parents", "-n1", "HEAD"]).trim().split(" ");
         if (head !== github.head && !(parents.length === 2 && parents[1] === github.head)) approval = { granted: false, reason: `the commit that is checked out (${head.slice(0, 12)}) is not the pull request's (${github.head.slice(0, 12)})` };
-        else if (approval.granted && list(top, ["diff", "--name-only", "-z", "HEAD"]).length) approval = { granted: false, reason: "files were changed after the checkout, so this is not what was approved" };
+        const changed = list(top, ["diff", "--name-only", "-z", "HEAD"]);
+        if (approval.granted && changed.length) approval = { granted: false, reason: `an earlier step of the job changed files after the checkout, so this is not what was approved: ${changed.slice(0, 5).join(", ")}` };
         if (approval.older !== undefined) approval.lookAgain = { approved: approval.older, files: null, findings: null };
         const old = approval.older;
         if (old && /^[0-9a-f]{40,64}$/.test(old)) {
@@ -97,11 +98,9 @@ async function askGitHub({ root, top, base, prefix, scratch }) {
       if (approval) approval = { granted: false, reason: why };
     }
   }
-  if (rules) {
-    // the code of the branch has no business with it
-    delete env.GITHUB_TOKEN;
-    delete env.GH_TOKEN;
-  }
+  // the code of the branch has no business with it
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
   return { rules, approval, settings };
 }
 
@@ -161,9 +160,11 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     }
     /** @type {string[]} */
     const notes = [];
-    if (JSON.stringify(config.approval) !== JSON.stringify(rules)) {
-      const change = `who may approve was changed: was ${JSON.stringify(rules ?? null)}, now ${JSON.stringify(config.approval ?? null)}`;
-      (rules ? reviewable : notes).push(change);
+    const now = JSON.stringify(config.approval);
+    // a branch that is only behind still has the list it started with
+    if (now !== JSON.stringify(rules) && now !== JSON.stringify(baseConfig.approval)) {
+      if (rules) reviewable.push(`who may approve was changed: was ${JSON.stringify(rules)}, now ${now ?? "nobody"}`);
+      else notes.push(`WHO MAY APPROVE is written here for the first time: ${now}. It rules every later pull request, so check these names`);
     }
     if (rules && allowTestChanges) notes.push("--allow-test-changes is ignored: the base names the people who may approve, and this option is not bound to a commit");
     /** @type {any[]} */

@@ -2,6 +2,8 @@
 name: test-gate
 on:
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited] # edited: the target branch was changed
   pull_request_review:
     types: [submitted, edited, dismissed]
 permissions:
@@ -12,6 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # The result belongs to the commit, not to the pull request: green against another branch would count for main as well.
+      - env:
+          TARGET: ${{ github.event.pull_request.base.ref }}
+        run: '[ "$TARGET" = main ] || { echo "this job judges only pull requests into main"; exit 1; }'
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the comparison needs the base commit
@@ -22,12 +28,11 @@ jobs:
       # The runner of the BASE is the judge, so a pull request cannot change it.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: main
           path: .coding-agent-test-gate
           persist-credentials: false
       - run: mv .coding-agent-test-gate "$RUNNER_TEMP/coding-agent-test-gate"
       - name: Verify against the base branch
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" ci "--base=$BASE"
+        run: node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" ci --base=origin/main
