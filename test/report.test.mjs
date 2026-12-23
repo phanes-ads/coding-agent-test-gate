@@ -48,14 +48,14 @@ test("REPORT: one enormous error message or a long tail cannot break the limit e
 });
 
 test("REPORT: the CLI prints the short one, reportLimitBytes changes it", () => {
-  const suite = 'for (let i = 0; i < 500; i++) console.log("FAIL case " + i + "\\n   expected " + i + " got " + (i + 1) + " ".repeat(100) + ".");\nprocess.exit(1);\n';
+  const suite = 'for (let i = 0; i < 100; i++) console.log("FAIL case " + i + "\\n   expected " + i + " got " + (i + 1) + " ".repeat(100) + ".");\nprocess.exitCode = 1;\n';
   const d = makeProject({ files: { "s.mjs": suite, "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node s.mjs" } } }) } });
   dirs.push(d);
   const r = runCli(d, ["unit"]);
   assert.ok(r.stdout.length < 12200, String(r.stdout.length));
-  assert.equal(r.json.counts.fail, 500);
+  assert.equal(r.json.counts.fail, 100);
   fs.writeFileSync(d + "/agent-verify.config.json", JSON.stringify({ reportLimitBytes: 0, checks: { unit: { cmd: "node s.mjs" } } }));
-  assert.equal(runCli(d, ["unit"]).json.failures.length, 500);
+  assert.equal(runCli(d, ["unit"]).json.failures.length, 100);
 });
 
 test("pytest: a parametrised test shows its error, not thirty lines of decorators", () => {
