@@ -207,7 +207,7 @@ test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
 
    Porównywane jako tekst, bez instalowania: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Inne menedżery pakietów (Mix, pub, SwiftPM, sbt) nie są porównywane.
 
-W płytkim klonie albo gdy brakuje bazy, brakująca historia jest pobierana z `origin`. Jeśli to się nie uda, zadanie kończy się błędem, nigdy zaliczeniem. Gałąź zawsze wygrywa z tagiem o tej samej nazwie; żeby porównać z tagiem, który nazywa się jak gałąź, napisz `refs/tags/<nazwa>`.
+W płytkim klonie albo gdy brakuje bazy, brakująca historia jest pobierana z `origin`. Jeśli to się nie uda, zadanie kończy się błędem, nigdy zaliczeniem. Gałąź wygrywa z tagiem o tej samej nazwie, a `origin/main` to tylko gałąź `main` z `origin`; dla taga napisz `refs/tags/<nazwa>`. Krótki commit, który jest też nazwą gałęzi lub taga, to błąd.
 
 [`examples/github-actions.yml`](../examples/github-actions.yml) to gotowe zadanie dla GitHuba, z przypiętym runnerem poza projektem. To repo używa tego samego zadania na sobie.
 
@@ -341,7 +341,7 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 - **Brak punktu odniesienia** (hooki dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane.
 - **Bramka jest tak mocna, jak hooki agenta.** Copilot CLI, Devin i inne nie mają tu adaptera; zostaje im hook pre-push gita, który `git push --no-verify` pomija, i CI.
 - **CI ma własną dziurę:** decyduje ten, kto może edytować workflow, scalić bez checka, zmienić ustawienia albo zatwierdzić. Agent na koncie właściciela z pełnymi prawami może to wszystko.
-- **Stare testy w CI używają pakietów gałęzi.** Narzędzie testowe jest rozpoznawane po nazwie. Nowa wersja zwykłego pakietu, narzędzie o nietypowej nazwie, biblioteka, od której narzędzie zależy, ani plik, który wczytuje skrypt z hooka instalacji, nie są zgłaszane.
+- **Stare testy w CI używają pakietów gałęzi.** Narzędzie testowe jest rozpoznawane po nazwie. Nowa wersja zwykłego pakietu, narzędzie o nietypowej nazwie, biblioteka, od której narzędzie zależy, plik, który wczytuje skrypt z hooka instalacji albo czyta narzędzie budujące (`rollup.config.js`), ani hook, który woła skrypty z innego folderu (`npm --prefix`), nie są zgłaszane. Porównanie czyta typowe zapisy każdego menedżera pakietów; nietypowy zapis tej samej zmiany może przejść.
 - **To, co działa przed sędzią, może mu przeszkodzić.** Hook instalacji z gałęzi działa w tym samym zadaniu, przed `test-gate ci`. Jeśli projekt na to pozwala, instaluj bez hooków (`npm ci --ignore-scripts`).
 - **Zasłanianie to siatka bezpieczeństwa, nie gwarancja.** Przejdzie:
   - sekret z samych liter albo taki, który nie wygląda na losowy, w zmiennej o niewinnej nazwie. W naszym pomiarze przeszło też około 9% losowych wartości o 16 znakach, dłuższe rzadziej;

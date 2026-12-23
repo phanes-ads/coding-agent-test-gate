@@ -10,11 +10,16 @@ const TOOLS =
   "testify|gomock|ginkgo|gomega|gotestsum|rstest|proptest|mockall|insta|nextest|xunit|nunit|moq|test\\.sdk|mstest|fluentassertions";
 const TOOL = new RegExp(`(?:^|[^a-z0-9])(?:${TOOLS})(?![a-z0-9])`, "i");
 const EXACT = new RegExp(`^(?:(?:${TOOLS})|@(?:${TOOLS})/.+)$`, "i");
-/** Type declarations do not run. "junitVersion" names a tool as well as "junit-version". @param {string} s */
-const isTool = (s) => {
-  const t = s.replace(/@types\/[\w.-]+/g, "");
-  return TOOL.test(t) || TOOL.test(t.replace(/([a-z0-9])(?=[A-Z])/g, "$1 "));
+/**
+ * Type declarations do not run, and a hash can spell anything.
+ * @param {string} s @param {boolean} [camel] "junitVersion" names a tool too
+ */
+const isTool = (s, camel = false) => {
+  const t = s.replace(/@types\/[\w.-]+/g, "").replace(/\b(h1:|sha\d{3}[-:=]|md5[-:=])[A-Za-z0-9+/=]+/g, "");
+  return TOOL.test(t) || (camel && TOOL.test(t.replace(/([a-z0-9])(?=[A-Z])/g, "$1 ")));
 };
+/** Files in which people name the version of a tool in a variable. */
+const CAMEL = /(\.properties|\.gradle(\.kts)?|\.toml|\.xml|\.props|\.targets)$/;
 
 /** Files that decide where packages come from, or change them after the installation. */
 const SOURCE = /(^|\/)(\.npmrc|\.yarnrc(\.yml)?|\.yarn\/releases\/[^/]+|\.pnpmfile\.[cm]?js|bunfig\.toml|pip\.conf|NuGet\.config|\.cargo\/config(\.toml)?|(patches|\.yarn\/patches)\/[^/]+\.patch)$/i;
@@ -28,12 +33,12 @@ const PACKAGE_JSON = /(^|\/)package\.json$/;
 const TSCONFIG = /(^|\/)[jt]sconfig[\w.-]*\.json$/;
 
 /** A folder that Python searches first belongs to a project: the top of the repository, or a folder with one of these. */
-const PROJECT = /(^|\/)(pyproject\.toml|setup\.(py|cfg)|requirements[\w.-]*\.txt|tox\.ini|Pipfile|test-gate\.config\.json)$/;
+const PROJECT = /(^|\/)(pyproject\.toml|setup\.(py|cfg)|requirements[\w.-]*\.txt|requirements\/[^/]+\.txt|manage\.py|tox\.ini|Pipfile|test-gate\.config\.json)$/;
 const PYTHON = /^(?:(.*)\/)?(?:(?:pytest|_pytest|unittest|hypothesis|nose2?|tox|nox|coverage)(?:\/__init__)?|(sitecustomize|usercustomize))\.py$/;
 
 /** Tells whether the runtime finds a file before, or instead of, the installed tool. @param {string[]} all the files of the repository @returns {(f: string) => boolean} */
 function covering(all) {
-  const projects = new Set(["", ...all.filter((f) => PROJECT.test(f)).map((f) => f.split("/").slice(0, -1).join("/"))]);
+  const projects = new Set(["", ...all.filter((f) => PROJECT.test(f)).map((f) => f.replace(PROJECT, ""))]);
   return (f) => {
     if (/(^|\/)node_modules(\/|$)/.test(f)) return true;
     if (/(^|\/)vendor\//.test(f)) return !/(^|\/)modules\.txt$/.test(f) && isTool(f);
@@ -43,7 +48,7 @@ function covering(all) {
 }
 
 /** A line or a section that says where packages come from. */
-const ORIGIN = /^\s*(-i\b|-f\b|--(index-url|extra-index-url|find-links|trusted-host)|(extra-)?index-url\b|find-links\b|source\s*\(?\s*["']|remote:|replace\b|repositories\b|maven\s*[{(]|distributionUrl|url\s*[=(]|<(repository|pluginRepository)>|<testFailureIgnore>|ignoreFailures\b)|\b(PIP|UV)_\w*(INDEX|FIND_LINKS)/i;
+const ORIGIN = /^\s*(-i\b|-f\b|--(index-url|extra-index-url|find-links|trusted-host)|(extra-)?index-url\b|find-links\b|source\s*\(?\s*["']|remote:|replace\b|repositories\b|maven\s*[{(]|distributionUrl|url\s*[=("']|<(repository|pluginRepository)>|ignoreFailures\b)|<testFailureIgnore>|\b(PIP|UV)_\w*(INDEX|FIND_LINKS)/i;
 const ORIGIN_SECTION = /^\[\[?[^\]]*\b(sources?|index|patch|registr\w*|replace)\b/i;
 
 /** Whether a file is compared here at all. @param {string} f */
@@ -70,24 +75,44 @@ const ENDINGS = [".js", ".cjs", ".mjs", ".ts", ".cts", ".mts", ".json"];
 /** Scripts that a package manager starts by itself. */
 const HOOKS = ["preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare", "prepublish", "dependencies", "pnpm:devPreinstall"];
 
-/** What a hook runs, with the scripts it calls written out. @param {Record<string, string> | undefined} scripts @param {string} name @param {number} [depth] @returns {string} */
-function hookCommand(scripts, name, depth = 0) {
-  const cmd = String((scripts && Object.hasOwn(scripts, name) && scripts[name]) || "");
-  if (depth > 4) return cmd;
-  return cmd.replace(/\b(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?:-\S+\s+)*([\w:.-]+)/g, (all, called) => (scripts && Object.hasOwn(scripts, called) && called !== name ? ["pre", "", "post"].map((x) => hookCommand(scripts, x + called, depth + 1)).filter(Boolean).join(" && ") : all));
+/** What a hook runs, with the scripts it calls written out, each once. @param {Record<string, string> | undefined} scripts @param {string} name @param {Set<string>} [seen] @returns {string} */
+function hookCommand(scripts, name, seen = new Set()) {
+  if (!scripts || !Object.hasOwn(scripts, name) || seen.has(name)) return "";
+  seen.add(name);
+  return String(scripts[name]).replace(/\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?:-\S+\s+)*|node\s+--run[\s=])([\w:.-]+)/g, (all, called) =>
+    Object.hasOwn(scripts, called) && !seen.has(called) ? ["pre", "", "post"].map((x) => hookCommand(scripts, x + called, seen)).filter(Boolean).join(" && ") : all,
+  );
 }
 
-/** The paths a command names, seen from the top of the repository. @param {string} cmd @param {string} dir */
-function pathsOf(cmd, dir) {
+const LAUNCHER = /^(node|nodejs|tsx|ts-node|bun|deno|sh|bash|zsh|dash|python[\d.]*|py|php|ruby|pwsh|powershell)(\.exe)?$/;
+
+/**
+ * The files a command runs, seen from the top of the repository. What a build tool reads is no such file: a library
+ * whose hook builds it would need an approval for every change.
+ * @param {string} cmd @param {string} dir
+ */
+function runBy(cmd, dir) {
+  /** @type {string[]} */
   const out = [];
   let at = dir;
-  for (const part of cmd.split(/&&|\|\||[;|\n]/)) {
-    const words = part.trim().split(/[\s"'=]+/).filter(Boolean);
-    if (words[0] === "cd" && words[1]) {
-      at = path.posix.join(at, words[1]);
-      continue;
-    }
-    for (const w of words) out.push(path.posix.normalize(path.posix.join(at || ".", w.replace(/\\/g, "/"))));
+  const add = (/** @type {string | undefined} */ w) => void (w && out.push(path.posix.join(at || ".", w.replace(/\\/g, "/")).replace(/\/$/, "")));
+  for (const part of cmd.split(/[;|&\n()]+/)) {
+    const words = part.trim().split(/\s+/).map((w) => w.replace(/^["']|["']$/g, ""));
+    while (words.length && /^(npx|bunx|cross-env|env|exec|\w+=.*)$/.test(words[0])) words.shift();
+    const [first = "", ...rest] = words;
+    if (first === "cd") {
+      if (rest[0]) at = path.posix.join(at || ".", rest[0]);
+    } else if (LAUNCHER.test(first)) {
+      for (let i = 0; i < rest.length; i++) {
+        const [, flag, value] = rest[i].match(/^(-r|--require|--import|--loader|--experimental-loader|-File)(?:=(.*))?$/i) ?? [];
+        if (flag) add(value ?? rest[++i]);
+        else if (/^(-e|-p|-c|-m|--eval|--print|-Command)$/.test(rest[i])) break;
+        else if (!rest[i].startsWith("-") && rest[i] !== "run") {
+          add(rest[i]);
+          break;
+        }
+      }
+    } else if (/[/\\]/.test(first)) add(first);
   }
   return out;
 }
@@ -170,20 +195,23 @@ function tomlParts(text) {
   for (const section of text.split(/^(?=[ \t]*\[)/m).map((x) => x.trim())) {
     const head = section.split("\n")[0];
     if ((ORIGIN_SECTION.test(head) && !/hatch/.test(head)) || (/dependenc|packages/i.test(head) && isTool(head))) out.push(section);
-    else out.push(...toolLines(section));
+    else out.push(...toolLines(section, ".toml"));
   }
   return out;
 }
 
-/** @param {string} text @param {boolean} [setup] a setup.py, where "url" is the home page of the project */
-function toolLines(text, setup = false) {
+/** @param {string} text @param {string} [file] */
+function toolLines(text, file = "") {
+  const camel = CAMEL.test(file);
+  // there "url" is the home page of the project
+  const setup = /setup\.(py|cfg)$/.test(file);
   const joined = text.replace(/\\\n\s*/g, " ");
   // Maven writes one dependency over several lines
   const blocks = joined.match(/<(dependency|plugin|repository|pluginRepository)>[\s\S]{0,4000}?<\/\1>/g) ?? [];
   // conda lists its sources below one key
   blocks.push(...(joined.match(/^channels:.*(\n\s*-.*)*/m)?.slice(0, 1) ?? []));
   const rest = joined.split("\n").map((l) => l.trim());
-  return [...blocks.filter((b) => /^(<repo|<pluginRepo|channels:)/.test(b) || isTool(b)).map((b) => b.replace(/\s+/g, " ")), ...rest.filter((l) => l && !/^(#|\/\/)/.test(l) && !/^<(artifactId|groupId|repository|pluginRepository)>/.test(l) && (isTool(l) || (ORIGIN.test(l) && !(setup && /^url/.test(l)))))];
+  return [...blocks.filter((b) => /^(<repo|<pluginRepo|channels:)/.test(b) || isTool(b, camel)).map((b) => b.replace(/\s+/g, " ")), ...rest.filter((l) => l && !/^(#|\/\/)/.test(l) && !/^<(artifactId|groupId|repository|pluginRepository)>/.test(l) && (isTool(l, camel) || (ORIGIN.test(l) && !(setup && /^url/.test(l)))))];
 }
 
 /**
@@ -216,7 +244,7 @@ export function dependencyChanges(files, before, after, all = files) {
       // a changed one that cannot be read is reported below
     }
     for (const k of HOOKS)
-      for (const p of new Set(pathsOf(hookCommand(scripts, k), path.posix.dirname(f))))
+      for (const p of new Set(runBy(hookCommand(scripts, k), path.posix.dirname(f))))
         for (const end of ["", ...ENDINGS, ...ENDINGS.map((e) => `/index${e}`)]) if (code.has(p + end)) out.push(`${p + end}: the install hook ${k} of ${f} starts it`);
   }
 
@@ -245,7 +273,7 @@ export function dependencyChanges(files, before, after, all = files) {
         const blocks = (/** @type {string} */ t) => t.split(/\n\s*\n/).map((b) => b.trim()).filter((b) => isTool(head(b)));
         found = parts(blocks(was), blocks(now), head);
       } else {
-        const read = TOML.test(f) ? tomlParts : (/** @type {string} */ t) => toolLines(t, /setup\.(py|cfg)$/.test(f));
+        const read = TOML.test(f) ? tomlParts : (/** @type {string} */ t) => toolLines(t, f);
         found = parts(read(was), read(now), (l) => l.split("\n")[0].slice(0, 120));
       }
     } catch {

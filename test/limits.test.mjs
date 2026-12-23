@@ -264,6 +264,46 @@ describe("the tools behind the tests", () => {
     assert.ok(Date.now() - start < 6000, `${Date.now() - start} ms`);
   });
 
+  test("a build in a hook is no alarm, the file it runs is", () => {
+    const pkg = (prepare, more = {}) => ({ "package.json": J({ scripts: { prepare, ...more } }) });
+    for (const [cmd, file] of [["tsup src/index.ts", "src/index.ts"], ["babel src --out-dir lib", "src/index.js"], ["esbuild src/index.js --bundle", "src/index.js"], ["rollup -c rollup.config.js", "rollup.config.js"], ["tsc -p tsconfig.build.json", "tsconfig.build.json"]]) {
+      const p = pkg("npm run build", { build: cmd });
+      assert.deepEqual(diff({ ...p, [file]: "a" }, { ...p, [file]: "b" }), [], cmd);
+    }
+    for (const [cmd, file] of [["(cd tools && node s.js)", "tools/s.js"], ["node --run setup", "a.js"], ["node ./tools/", "tools/index.js"], ["node -r ./hook.js x.js", "hook.js"], ["node --import=./hook.mjs x.js", "hook.mjs"], ["CI=1 npx tsx s.ts", "s.ts"], ["./s.sh", "s.sh"], ["bash s.sh", "s.sh"]]) {
+      const p = pkg(cmd, { setup: "node a.js" });
+      assert.equal(diff({ ...p, [file]: "a" }, { ...p, [file]: "b" }).length, 1, cmd);
+    }
+    const start = Date.now();
+    diff({}, pkg("npm run a", { a: "npm run b && ".repeat(30) + "x", b: "npm run a && ".repeat(30) + "x" }));
+    assert.ok(Date.now() - start < 1500);
+  });
+
+  test("a hash that happens to contain the name of a tool is no tool", () => {
+    const sum = (h) => `github.com/a/b v1.0.0 h1:${h}=\n`;
+    assert.deepEqual(diff({ "go.sum": sum("x9Tap+C8/Ava+aaaa") }, { "go.sum": sum("y9Tap+C8/Jest+bbb") }), []);
+    const bun = (h) => `{\n    "z": ["z@1", "", {}, "sha512-${h}=="],\n}\n`;
+    assert.deepEqual(diff({ "bun.lock": bun("q9Tap+C8/Ava+a") }, { "bun.lock": bun("w9Tap+C8/Ava+b") }), []);
+    assert.equal(diff({ "go.sum": "github.com/stretchr/testify v1 h1:a=\n" }, { "go.sum": "github.com/stretchr/testify v1 h1:b=\n" }).length, 1);
+  });
+
+  test("one line of a Gradle source or a Maven switch, and a Django project", () => {
+    assert.equal(diff({ "build.gradle": 'maven {\n  url "https://a"\n}\n' }, { "build.gradle": 'maven {\n  url "https://b"\n}\n' }).length, 1);
+    assert.equal(diff({ "pom.xml": "<a/>\n" }, { "pom.xml": "<configuration><testFailureIgnore>true</testFailureIgnore></configuration>\n" }).length, 1);
+    for (const f of ["backend/requirements/dev.txt", "backend/manage.py"]) assert.equal(diff({ [f]: "" }, { [f]: "", "backend/pytest.py": "x" }).length, 1, f);
+  });
+
+  test("ci: a submodule in place of the installed tools is reported", () => {
+    const d = project({ "test-gate.config.json": `{"checks":{"unit":{"cmd":"node pass.mjs"}}}`, ".gitignore": ".agent-logs/\n" });
+    git(d, "branch", "base");
+    fs.mkdirSync(path.join(d, "test/node_modules"), { recursive: true });
+    git(d, "update-index", "--add", "--cacheinfo", `160000,${git(d, "rev-parse", "HEAD")},test/node_modules`);
+    git(d, "commit", "-qm", "x");
+    const r = runCli(d, ["ci", "--base=base"]);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.json.problems.join(), /in place of/);
+  });
+
   test("ci: a swapped test tool is a finding that a person can accept", () => {
     const pkg = (v) => J({ type: "module", scripts: { test: "node pass.mjs" }, devDependencies: { vitest: v } });
     const d = project({ "package.json": pkg("1.0.0"), "test-gate.config.json": J({ checks: { unit: { cmd: "npm test" } } }), ".gitignore": ".agent-logs/\n" });
@@ -336,10 +376,42 @@ describe("a shallow clone", { concurrency: 4 }, () => {
       assert.equal(r.status, 1, `${base}: ${r.stdout} ${r.stderr}`);
       assert.match(r.json.problems.join(), /assertion/);
     }
+    // an expression starts from the branch as well
+    for (const base of ["main~0", "origin/main~0"]) assert.equal(runCli(full, ["ci", `--base=${base}`]).status, 1, base);
     // origin cannot say whether there is such a branch: no guess
     git(full, "update-ref", "-d", "refs/remotes/origin/main");
     git(full, "remote", "set-url", "origin", pathToFileURL(path.join(full, "gone")).href);
     assert.equal(runCli(full, ["ci", "--base=main"]).status, 2);
+    git(full, "remote", "rename", "origin", "elsewhere");
+    assert.equal(runCli(full, ["ci", "--base=main"]).status, 2, "a tag has to be named as one");
+  });
+
+  test("a branch of the change that is called like the base, or like a commit, is not the base", () => {
+    const from = origin();
+    git(from, "checkout", "-q", "main");
+    put(from, "a.test.mjs", "assert.equal(1, 1);\n");
+    git(from, "add", "-A");
+    git(from, "commit", "-qm", "base");
+    const short = git(from, "rev-parse", "--short=10", "HEAD");
+    git(from, "checkout", "-q", "-B", "origin/main");
+    put(from, "a.test.mjs", "\n");
+    git(from, "commit", "-qam", "weaker");
+    git(from, "branch", short);
+    // only the branch of the job is fetched, with its whole history
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-own-"));
+    dirs.push(d);
+    git(d, "init", "-q");
+    git(d, "remote", "add", "origin", pathToFileURL(from).href);
+    for (const b of ["origin/main", short]) git(d, "fetch", "-q", "origin", `+refs/heads/${b}:refs/remotes/origin/${b}`);
+    git(d, "checkout", "-q", "--detach", "refs/remotes/origin/origin/main");
+    assert.equal(runCli(d, ["ci", "--base=origin/main"]).status, 1);
+    const r = runCli(d, ["ci", `--base=${short}`]);
+    assert.equal(r.status, 2, r.stdout);
+    assert.match(r.stderr, /both a commit and a branch/);
+    const single = fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-own-"));
+    dirs.push(single);
+    git(single, "clone", "-q", "--single-branch", "--branch=origin/main", pathToFileURL(from).href, ".");
+    assert.equal(runCli(single, ["ci", "--base=origin/main"]).status, 1);
   });
 
   test("a base that is known, in a clone whose history stays cut, is an error too", () => {

@@ -69,12 +69,14 @@ const succeeds = (root, args) => {
  * Finds the base, and gets what is missing of it from the remote: a clone without the whole history cannot be compared.
  * A branch always wins over a tag of the same name, also when only the remote has the branch: whoever may push can create
  * a tag, and git itself would prefer it.
- * @param {string} root @param {string} base @returns {string} the commit
+ * @param {string} root @param {string} wanted @returns {string} the commit
  */
-function findBase(root, base) {
+function findBase(root, wanted) {
+  // "main~2" is two commits before the branch main, not before a tag of that name
+  const [, base, suffix] = /** @type {RegExpMatchArray} */ (wanted.match(/^([^~^]*)(.*)$/s));
   const isShallow = () => git(root, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
   const exists = (/** @type {string} */ ref) => succeeds(root, ["show-ref", "--verify", "--quiet", ref]);
-  const commit = (/** @type {string} */ ref) => git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).trim();
+  const commit = (/** @type {string} */ ref) => git(root, ["rev-parse", "--verify", "--quiet", `${ref}${suffix}^{commit}`]).trim();
   // the checkout may have dropped its credentials; the token of the job can read
   const { GITHUB_TOKEN: token, GITHUB_SERVER_URL: server = "https://github.com" } = process.env;
   const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
@@ -84,43 +86,51 @@ function findBase(root, base) {
   const auth = token
     ? { GIT_CONFIG_COUNT: String(n + 2), [`GIT_CONFIG_KEY_${n}`]: header, [`GIT_CONFIG_VALUE_${n}`]: "", [`GIT_CONFIG_KEY_${n + 1}`]: header, [`GIT_CONFIG_VALUE_${n + 1}`]: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` }
     : {};
+  const isRemote = (/** @type {string} */ r) => Boolean(r) && succeeds(root, ["remote", "get-url", r]);
+  const first = base.split("/")[0];
+  const remote = base.includes("/") && isRemote(first) ? first : "origin";
   const ask = (/** @type {string[]} */ ...args) => {
     try {
       return git(root, args, { GIT_TERMINAL_PROMPT: "0", ...auth });
     } catch {
-      throw new Error("the missing history could not be fetched from origin");
+      throw new Error(`the missing history could not be fetched from ${remote}`);
     }
   };
   if (isShallow()) {
-    ask("fetch", "--quiet", "--no-tags", "--unshallow", "origin");
+    ask("fetch", "--quiet", "--no-tags", "--unshallow", remote);
     // a history that stays cut could give an older common commit, and with it weaker tests as the measure
-    if (isShallow()) throw new Error("the history of origin itself is cut");
+    if (isShallow()) throw new Error(`the history of ${remote} itself is cut`);
   }
   // git reads 40 hex digits as a commit, whatever refs are called like that
   if (/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(base)) {
-    if (!succeeds(root, ["cat-file", "-e", `${base}^{commit}`])) ask("fetch", "--quiet", "--no-tags", "origin", base);
+    if (!succeeds(root, ["cat-file", "-e", `${base}^{commit}`])) ask("fetch", "--quiet", "--no-tags", remote, base);
     return commit(base);
   }
   if (base.startsWith("refs/tags/")) {
-    if (!exists(base)) ask("fetch", "--quiet", "--no-tags", "origin", `${base}:${base}`);
+    if (!exists(base)) ask("fetch", "--quiet", "--no-tags", remote, `${base}:${base}`);
     return commit(base);
   }
-  const local = (base.startsWith("refs/") ? [base] : [`refs/remotes/${base}`, `refs/heads/${base}`, `refs/remotes/origin/${base}`]).find(exists);
+  if (base === "HEAD" || base === "@") return commit("HEAD");
+  // "origin/main" is the branch main of origin and nothing else: a change can bring a branch that is called "origin/main"
+  const own = remote === first;
+  const local = (base.startsWith("refs/") ? [base] : own ? [`refs/remotes/${base}`] : [`refs/remotes/${base}`, `refs/heads/${base}`, `refs/remotes/origin/${base}`]).find(exists);
+  if (/^[0-9a-f]{4,63}$/.test(base)) {
+    const commits = git(root, ["rev-parse", `--disambiguate=${base}`]).split("\n").filter((o) => o && git(root, ["cat-file", "-t", o]).trim() === "commit");
+    if (commits.length && (local || exists(`refs/tags/${base}`))) throw new Error(`"${base}" is both a commit and a branch or a tag: write the whole commit or the whole ref`);
+    if (commits.length === 1) return commit(commits[0]);
+  }
   if (local) return commit(local);
-  const name = base.replace(/^refs\/(remotes\/origin|heads)\//, "").replace(/^origin\//, "");
-  const tag = exists(`refs/tags/${base}`);
-  // an expression such as HEAD~3, or a short commit: no tag is involved
-  if (!tag && !base.startsWith("refs/") && succeeds(root, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`])) return commit(base);
-  if (!succeeds(root, ["remote", "get-url", "origin"])) {
-    if (tag) return commit(`refs/tags/${base}`);
-    throw new Error("unknown ref");
+  // an expression that names no ref, such as :/text
+  if (!base) return commit("");
+  if (!isRemote(remote)) throw new Error(exists(`refs/tags/${base}`) ? `there is no branch ${base}; for the tag write refs/tags/${base}` : `there is no branch ${base}`);
+  const full = base.startsWith("refs/");
+  const name = full ? base.replace(/^refs\/(remotes\/origin|heads)\//, "") : own ? base.slice(first.length + 1) : base;
+  if (ask("ls-remote", "--heads", remote, `refs/heads/${name}`).trim()) {
+    ask("fetch", "--quiet", "--no-tags", remote, `+refs/heads/${name}:refs/remotes/${remote}/${name}`);
+    return commit(`refs/remotes/${remote}/${name}`);
   }
-  if (ask("ls-remote", "--heads", "origin", `refs/heads/${name}`).trim()) {
-    ask("fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${name}:refs/remotes/origin/${name}`);
-    return commit(`refs/remotes/origin/${name}`);
-  }
-  if (base !== name) throw new Error(`origin has no branch ${name}`);
-  if (!tag) ask("fetch", "--quiet", "--no-tags", "origin", `refs/tags/${base}:refs/tags/${base}`);
+  if (full || own) throw new Error(`${remote} has no branch ${name}`);
+  if (!exists(`refs/tags/${base}`)) ask("fetch", "--quiet", "--no-tags", remote, `refs/tags/${base}:refs/tags/${base}`);
   return commit(`refs/tags/${base}`);
 }
 
@@ -263,6 +273,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     const text = (/** @type {string} */ dir, /** @type {string} */ f) => {
       const stat = fs.lstatSync(path.join(dir, f), { throwIfNoEntry: false });
       if (stat?.isSymbolicLink()) return `link to ${fs.readlinkSync(path.join(dir, f))}`;
+      if (stat?.isDirectory()) return "submodule";
       return stat?.isFile() ? fs.readFileSync(path.join(dir, f), "utf8") : null;
     };
     const tools = dependencyChanges(list(top, ["diff", "--name-only", "--no-renames", "-z", mergeBase]), (f) => (inBase.has(f) ? text(baseTop, f) : null), (f) => text(top, f), list(top, ["ls-files", "-z"]));
