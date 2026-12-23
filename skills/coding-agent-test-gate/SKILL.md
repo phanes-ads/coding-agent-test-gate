@@ -52,6 +52,13 @@ test, lint, build or smoke run, so that raw output never floods your context and
 
 ## Set it up in a project
 
+**With the Claude Code plugin.** You have it when this skill is called `coding-agent-test-gate:coding-agent-test-gate` (with the prefix). The Stop gate and the guard are then installed and active,
+although no settings file shows them: do not say that a hook is missing and do not offer `hook install claude`. `test-gate` is a command in your Bash tool. Run `test-gate init --check=unit` at the project root, with the check that proves the code is good and takes a few minutes at most
+(run `test-gate init` alone when there is only one). If it finds nothing, write `test-gate.config.json` by hand as in step 2. Do step 5, run the check once and show the user the file. Tell them: the Stop gate is ON for this project (the plugin brings it, nothing else has to be installed),
+it judges fully from the next session on, and from now on only they can change the file. Skip steps 1 and 4.
+
+**Without the plugin:**
+
 1. Install: clone the repository and run `npm link` inside it (Node 18 or newer), or call `node bin/test-gate.mjs` directly.
 2. Run `test-gate init` at the project root: it writes `test-gate.config.json` from what the project declares (package.json scripts, pytest, Go, Cargo).
    Or write it by hand (optional - raw commands work without it):

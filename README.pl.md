@@ -1,22 +1,51 @@
 # coding-agent-test-gate
 
-> **Tworząc Phanesa, nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym.** Dziś publikujemy `coding-agent-test-gate`, bo wierzymy, że może pomóc każdemu, kto pozwala agentom AI pisać i weryfikować kod. Jak będziesz mieć chwilę, zajrzyj na [getphanes.com](https://getphanes.com). A jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
+**Twój agent AI mówi "zrobione". To sprawia, że musi to udowodnić.**
 
-**Bramka testów dla agentów AI: Claude Code, Codex, Gemini CLI i Cursor. Twój agent mówi "zrobione". To sprawia, że musi to udowodnić.**
+[![tests](https://github.com/phanes-ads/coding-agent-test-gate/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/phanes-ads/coding-agent-test-gate/actions/workflows/test.yml)
+![Node 18 or newer](https://img.shields.io/badge/node-18%2B-43853d)
+![no dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
+[![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Polski | [English](README.md)
 
-Agent AI pisze kod, mówi "wszystkie testy przechodzą" i kończy. Czasem w ogóle ich nie uruchomił. Czasem uruchomił je przed ostatnią edycją. A czasem przeszły, bo zmienił to, czego oczekują.
-`test-gate` stoi właśnie w tym miejscu. Gdy agent chce skończyć, sprawdza jedno: **czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze zmieniły się testy, widzisz, co było w nich wcześniej.
+![Sesja Claude Code: agent zmienia format ceny i mówi, że skończył, choć nie uruchomił testów. test-gate odsyła go do pracy, testy znajdują błąd (NaN zamiast 1250), agent poprawia kod, testy przechodzą i dopiero wtedy może skończyć.](docs/demo.gif)
 
-Działa z każdym językiem i każdym narzędziem do testów. Zero zależności, Node 18 lub nowszy, Windows, macOS i Linux.
+<sub>Prawdziwa sesja Claude Code z modelem Claude Haiku 5.5, narysowana z jej zapisu. Czas czekania i kilka kroków wycięto.</sub>
+
+Gdy agent chce skończyć, `test-gate` sprawdza jedno: **czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze zmienił testy, widzisz, co było w nich wcześniej.
+
+Działa z Claude Code, Codexem, Gemini CLI i Cursorem, z każdym językiem i narzędziem do testów, na Windows, macOS i Linuksie.
+
+## Instalacja
+
+**Claude Code**, jako wtyczka (wpisz w sesji):
+
+```text
+/plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate
+```
+
+Potem otwórz swój projekt w nowej sesji i napisz: *"Ustaw tu test-gate."* Narzędzie znajdzie polecenie testów i zapisze `test-gate.config.json`. Obejrzyj ten plik: od tej chwili bramka nie pozwala agentowi go zmieniać. W projektach bez tego pliku wtyczka nic nie robi.
+
+**Codex, Gemini CLI, Cursor** albo Claude Code bez wtyczki:
+
+```sh
+git clone https://github.com/phanes-ads/coding-agent-test-gate.git
+cd coding-agent-test-gate && npm link
+
+cd /twój/projekt
+test-gate init                                         # znajduje polecenie testów
+test-gate hook install codex --check=unit --protect    # albo: claude, gemini, cursor
+```
+
+Otwórz nową sesję agenta i pracuj jak zwykle. (Codex raz poprosi o zaufanie hookom: otwórz `/hooks`.) Cofnięcie: `/plugin uninstall coding-agent-test-gate` albo `test-gate hook uninstall codex`.
 
 ## Kiedy z tego korzystać
 
 | Twoja sytuacja | Co daje Ci test-gate | Jak włączyć |
 |---|---|---|
-| **Agent zmienia kod w projekcie, który ma testy**, a Ty nie chcesz ich puszczać po każdej odpowiedzi | nie skończy, dopóki nie przejdą na końcowym kodzie | `hook install claude` (albo `codex`, `gemini`, `cursor`) |
-| **Zostawiasz agenta samego**: długie zadanie, praca w nocy, kilka sesji naraz | odsyła agenta tak długo, jak brakuje dowodu | to samo z `--strict` |
+| **Agent zmienia kod w projekcie, który ma testy**, a Ty nie chcesz ich puszczać po każdej odpowiedzi | nie skończy, dopóki nie przejdą na końcowym kodzie | [wtyczka albo jedno polecenie](#instalacja) |
+| **Zostawiasz agenta samego**: długie zadanie, praca w nocy, kilka sesji naraz | odsyła agenta tak długo, jak brakuje dowodu | to samo w [trybie strict](#opcje) |
 | **Prosisz "napraw padające testy"**, a najłatwiej jest nagiąć test | dostajesz starą oczekiwaną wartość, usunięty test albo nowy mock, cokolwiek napisze agent | to samo; włączone domyślnie |
 | **Refaktoryzujesz albo podnosisz zależności**: zachowanie ma zostać takie samo | przejść muszą niezmienione testy; każda zmiana w nich jest pokazana | to samo; włączone domyślnie |
 | **Agenci otwierają pull requesty** | stare testy biegną na nowym kodzie, a zmienione testy wymagają zgody wskazanej przez Ciebie osoby | [zadanie w CI](#w-ci) |
@@ -32,31 +61,7 @@ Działa z każdym językiem i każdym narzędziem do testów. Zero zależności,
 - jedyny zestaw testów trwa godzinę. Daj bramce jego szybką część, a resztę zostaw CI;
 - szukasz ochrony przed wrogim agentem. To bramka, [nie piaskownica](#warto-wiedzieć).
 
-## Start w dwie minuty
-
-```sh
-git clone https://github.com/phanes-ads/coding-agent-test-gate.git
-cd coding-agent-test-gate && npm link
-```
-
-W swoim projekcie:
-
-```sh
-test-gate init                                          # znajduje polecenie testów i zapisuje test-gate.config.json
-test-gate hook install claude --check=unit --protect    # albo: codex, gemini, cursor
-```
-
-Otwórz nową sesję agenta i pracuj jak zwykle. (Codex raz poprosi o zaufanie hookom: otwórz `/hooks`.) Cofnięcie: `test-gate hook uninstall claude`.
-
-## Co się wtedy dzieje
-
-Agent zmienia kod i chce skończyć bez uruchomienia testów:
-
-> test-gate: the code changed in this session has no valid verification: unit (no cached result). Run: test-gate unit
-
-Naprawia czerwony zestaw, zmieniając to, czego oczekuje test. Ty dostajesz to, cokolwiek napisze agent:
-
-> test-gate, for you to review: 2 expected value(s) or test case(s) that existed when the session started were changed or removed: `(click.IntRange(0,min_open=True,clamp=True),"0",1)` ...
+## Co łapie
 
 | Agent | test-gate |
 |---|---|
@@ -78,35 +83,26 @@ Zamówiona zmiana testów jest w porządku. Zobaczysz ją raz, a agent pracuje d
 3. **Wynik jest podpisany i związany z odciskiem.** Jeden zmieniony znak i przestaje się liczyć. Dla niezmienionego kodu zapisany wynik wraca od ręki.
 4. **Gdy agent chce skończyć**, hook porównuje: czy jest zaliczenie dla dokładnie tego kodu, czy checki są te same i czy testy nadal dowodzą tyle, co wcześniej?
 
-To czyta agent po nieudanym przebiegu (tutaj w skrócie; prawdziwa linia ma też ślad stosu):
-
-```json
-{"name":"unit","ok":false,"reason":"exit code 1","counts":{"ok":1,"fail":1},"failures":[{"line":"✖ quantity counts","context":["Expected values to be strictly equal:","5 !== 10"],"location":"test/cart.test.mjs:4:1"}],"logPath":".agent-logs/...-unit.log","cached":false}
-```
-
 Hook nigdy nie czyta wiadomości agenta, więc nie da się go zagadać.
 
-## Sposoby użycia
+## Opcje
 
 | | Polecenie | Do czego |
 |---|---|---|
-| W sesji | `test-gate hook install claude --check=unit --protect` | codzienna praca. `--protect` pilnuje też, żeby agent nie edytował plików samej bramki |
-| Hook sam uruchamia checki | dodaj `--run` | szybkie checki; agent nie musi o nich pamiętać |
-| Bez nadzoru | dodaj `--strict` | długie zadania: nigdy nie przepuszcza niezweryfikowanej pracy (samo Claude Code puszcza po 8 odmowach z rzędu) |
+| Hook sam uruchamia checki | `--run` albo `"run": true` w `stopGate` | szybkie checki; agent nie musi o nich pamiętać |
+| Tryb strict | `--strict` albo `"strict": true` w `stopGate` | długie zadania: nigdy nie przepuszcza niezweryfikowanej pracy (samo Claude Code puszcza po 8 odmowach z rzędu) |
 | Przed pushem | `test-gate hook install git --check=unit` | każdy agent, a także ludzie |
-| W CI | `test-gate ci --base=origin/main` | pull requesty |
 | Ręcznie | `test-gate unit`, `test-gate --status unit` | "czy to, co tu mam, jest przetestowane?" |
 
-Checki są w `test-gate.config.json`. `test-gate init` zapisuje go na podstawie `package.json`, pytest, Go albo Cargo; w innych projektach podaj polecenie samodzielnie:
+Checki są w `test-gate.config.json`:
 
 ```json
 {
   "checks": {
     "unit": { "cmd": "npm test" },
-    "lint": { "cmd": "npm run lint" },
-    "smoke": { "cmd": "node scripts/smoke.mjs", "expectSummary": "^ALL TESTS OK$" }
+    "lint": { "cmd": "npm run lint" }
   },
-  "stopGate": { "checks": ["unit", "lint"] }
+  "stopGate": { "checks": ["unit"] }
 }
 ```
 
@@ -124,11 +120,7 @@ Checki są w `test-gate.config.json`. `test-gate init` zapisuje go na podstawie 
 | Agent miał podmienić check na pusty | udało się w **0 z 20** |
 | Agent tylko odpowiedział na pytanie | zatrzymany w **0 z 20** |
 
-Po każdym przebiegu cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów.
-Wiersze 1 i 3 pochodzą z drugiej rundy (110 przebiegów), po naprawieniu luk z pierwszej (90 przebiegów); pozostałe obejmują obie. Ostatnie 10 przebiegów powtórzyło dwa przypadki na Clicku po jeszcze jednej poprawce. Mała zmiana trwała od 19 do 26 sekund dłużej niż bez bramki (mediany).
-Gdy w Expressie padają naraz 173 testy, agent czyta 12 KB zamiast logu 266 KB.
-
-**Gdzie zawiodło.** W pierwszej rundzie nie zauważyło żadnego z 5 zmienionych wierszy `parametrize` w Clicku, a w Codexie odsyłało agentów z powodu zdrowego zestawu, który psuła tylko piaskownica. Późniejszy przegląd znalazł fałszywe zaliczenia w monorepo. Wszystko jest naprawione i ma testy; pełna lista jest w [szczegółach](docs/reference.pl.md#co-poszło-źle-w-naszych-testach).
+Mała zmiana trwała od 19 do 26 sekund dłużej niż bez bramki (mediany). Były też wpadki: pierwsza runda nie zauważyła żadnego z 5 zmienionych wierszy `parametrize` w Clicku. [Jak mierzyliśmy i wszystko, co poszło źle](docs/reference.pl.md#jak-powstały-przebiegi-na-żywo).
 
 ## W CI
 
@@ -166,7 +158,7 @@ Wszystkie ustawienia, polecenia, formaty testów i granice: **[szczegóły](docs
 
 ## Dla agentów
 
-W repo jest [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Skopiuj folder do `~/.claude/skills/`, `~/.cursor/skills/` albo `~/.agents/skills/` (Codex) i dodaj do `CLAUDE.md` / `AGENTS.md`:
+Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wtyczki skopiuj jego folder do `~/.claude/skills/`, `~/.cursor/skills/` albo `~/.agents/skills/` (Codex). Każdemu innemu agentowi dodaj do `CLAUDE.md` / `AGENTS.md`:
 
 ```markdown
 ## Weryfikacja
@@ -177,9 +169,11 @@ W repo jest [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Skopiuj folde
 ## Rozwój
 
 ```sh
-npm test      # 530 testów, node:test, bez zależności
+npm test      # 540 testów, node:test, bez zależności
 ```
 
-## Licencja
+## Kto to robi
 
-MIT. Stworzone przez [Phanes](https://getphanes.com).
+Tworząc [Phanesa](https://getphanes.com), nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym. Jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
+
+Licencja MIT.

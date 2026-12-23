@@ -56,7 +56,7 @@ If your test tool prints other markers, set `okLine` / `failLine`, or rely on th
 test-gate <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
 test-gate --status <check-name | "shell command">
 test-gate --mark-stale
-test-gate init [--force]
+test-gate init [--check=a,b] [--force]                                     # --check: what the agent has to pass before it may finish
 test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # judge a branch against its base
 test-gate hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
 test-gate hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
@@ -78,6 +78,12 @@ test-gate --help | --version
 | `--` | Everything after it is the command (for a command that starts with `-`). |
 
 Exit codes: `0` pass, the command's own code on a failure, `124` timeout, `128` killed by a signal, `1` for a failing line or a stale `--status`, `2` usage or configuration error.
+
+What the agent reads after a failed run (shortened here; the real line has the stack trace too):
+
+```json
+{"name":"unit","ok":false,"reason":"exit code 1","counts":{"ok":1,"fail":1},"failures":[{"line":"✖ quantity counts","context":["Expected values to be strictly equal:","5 !== 10"],"location":"test/cart.test.mjs:4:1"}],"logPath":".agent-logs/...-unit.log","cached":false}
+```
 
 ## How a verdict is decided
 
@@ -147,6 +153,15 @@ Claude Code itself lets go after 8 blocks in a row, but every tool call starts i
 What it let go of once (a rewritten check, fewer passing tests) does not block the next turns again. A rewritten check comes up again as soon as the code changes, because its result proves nothing about new code.
 A required name that the config does not define is refused at the installation. If it appears later, you get a warning instead of a block the agent could never satisfy.
 The gate cannot know whether the user asked for a rewrite or a deletion; it makes the shortcut visible and slows it down, and the agent has to say it to the user.
+
+### As a Claude Code plugin
+
+`/plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate` brings the same three hooks, the guard, the skill, and `test-gate` as a command in the agent's shell. What is different from `hook install claude`:
+
+- The hooks run in **every project you open**, but only a project with a `test-gate.config.json` is judged. The required checks and the options come from that file: `stopGate.checks` (every check when it is missing), `stopGate.run`, `stopGate.strict`.
+- The guard is always on, and it also looks at the edit tools: a plugin cannot bring deny rules. Where there is no config it refuses nothing. To change the config later, edit it yourself.
+- Where `hook install claude` has put the hooks in the project's or your own settings as well, the plugin steps back, so nothing is judged twice.
+- A team can share it: `claude plugin install coding-agent-test-gate@phanes --scope project` writes it into the project's settings (after `claude plugin marketplace add phanes-ads/coding-agent-test-gate`).
 
 ### `--protect`: permission rules for the gate's own files
 
@@ -312,6 +327,12 @@ A check that names its `format` fails when that report is missing. In a recognis
 - **Agents:** Claude Code (2.1.356 and 2.1.357) and Codex CLI (0.179.0) in live sessions on Windows; Gemini CLI (0.74.1) with a scripted model; Cursor with the payloads from its hook documentation.
 - **Warnings to you** travel in the hook's `systemMessage` (Claude Code, Codex, Gemini CLI). `codex exec --json` does not print them, and Cursor has no such field: there the agent is told and has to pass it on.
 - **Parsers** are built from captured output of `node:test`, TAP, `unittest`, pytest 7, 8 and 9 (also xdist, cov, `--tb=short -rA`), Jest 27, 29 and 30, Vitest 5.1, Mocha, Go 1.27 and Cargo 1.100. Any other report is judged by its exit code and line patterns.
+
+## How the live runs were made
+
+210 agent runs on Express and Click. After every run the full suite was run once more, independently of the agent and of test-gate; that is where the number of tests in the README comes from.
+Rows 1 and 3 of the table there come from the second round (110 runs), after the gaps of the first one (90 runs) were fixed; the other rows cover both. The last 10 runs repeated two cases on Click after one more fix.
+When 173 Express tests fail at once, the agent reads 12 KB instead of a 266 KB log.
 
 ## What went wrong in our own tests
 

@@ -56,7 +56,7 @@ Jeśli Twoje narzędzie drukuje inne znaczniki, ustaw `okLine` / `failLine` albo
 test-gate <nazwa-checka | "polecenie powłoki"> [--force] [--timeout=<ms>] [--cwd=<katalog>]
 test-gate --status <nazwa-checka | "polecenie powłoki">
 test-gate --mark-stale
-test-gate init [--force]
+test-gate init [--check=a,b] [--force]                                     # --check: co agent musi zaliczyć, zanim skończy
 test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # ocena gałęzi względem bazy
 test-gate hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
 test-gate hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
@@ -78,6 +78,12 @@ test-gate --help | --version
 | `--` | Wszystko po nim to polecenie (gdy polecenie zaczyna się od `-`). |
 
 Kody wyjścia: `0` zaliczone, własny kod polecenia przy porażce, `124` przekroczenie czasu, `128` zabity sygnałem, `1` dla nieudanej linii lub nieważnego `--status`, `2` błąd użycia lub konfiguracji.
+
+To czyta agent po nieudanym przebiegu (tutaj w skrócie; prawdziwa linia ma też ślad stosu):
+
+```json
+{"name":"unit","ok":false,"reason":"exit code 1","counts":{"ok":1,"fail":1},"failures":[{"line":"✖ quantity counts","context":["Expected values to be strictly equal:","5 !== 10"],"location":"test/cart.test.mjs:4:1"}],"logPath":".agent-logs/...-unit.log","cached":false}
+```
 
 ## Jak zapada werdykt
 
@@ -147,6 +153,15 @@ sam Claude Code odpuszcza po 8 blokadach z rzędu, ale każde użycie narzędzia
 To, co raz odpuściła (przepisany check, mniej zaliczonych testów), nie blokuje kolejnych tur. Przepisany check wraca, gdy tylko zmieni się kod, bo jego wynik niczego o nowym kodzie nie dowodzi.
 Wymagana nazwa, której konfiguracja nie definiuje, jest odrzucana przy instalacji. Gdy pojawi się później, dostajesz ostrzeżenie zamiast blokady, której agent nie mógłby spełnić.
 Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skrót widocznym i spowalnia go, a agent musi powiedzieć o nim użytkownikowi.
+
+### Jako wtyczka Claude Code
+
+`/plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate` daje te same trzy hooki, strażnika, skill i polecenie `test-gate` w shellu agenta. Czym różni się od `hook install claude`:
+
+- Hooki działają w **każdym projekcie, który otworzysz**, ale oceniany jest tylko projekt z plikiem `test-gate.config.json`. Wymagane checki i opcje pochodzą z tego pliku: `stopGate.checks` (gdy go nie ma, każdy check), `stopGate.run`, `stopGate.strict`.
+- Strażnik jest zawsze włączony i patrzy też na narzędzia edycji: wtyczka nie może przynieść reguł deny. Tam, gdzie nie ma konfiguracji, niczego nie odrzuca. Późniejsze zmiany konfiguracji robisz samodzielnie.
+- Gdzie `hook install claude` też zapisał hooki, w ustawieniach projektu albo Twoich własnych, wtyczka ustępuje, więc nic nie jest oceniane dwa razy.
+- Zespół może ją współdzielić: `claude plugin install coding-agent-test-gate@phanes --scope project` zapisuje ją w ustawieniach projektu (po `claude plugin marketplace add phanes-ads/coding-agent-test-gate`).
 
 ### `--protect`: reguły uprawnień dla własnych plików bramki
 
@@ -312,6 +327,12 @@ Check z podanym `format` pada, gdy brakuje raportu w tym formacie. W rozpoznanym
 - **Agenci:** Claude Code (2.1.356 i 2.1.357) i Codex CLI (0.179.0) w żywych sesjach na Windows; Gemini CLI (0.74.1) z podstawionym modelem; Cursor na przykładach wejścia z dokumentacji jego hooków.
 - **Ostrzeżenia dla Ciebie** idą w polu `systemMessage` hooka (Claude Code, Codex, Gemini CLI). `codex exec --json` ich nie wypisuje, a Cursor nie ma takiego pola: tam dowiaduje się agent i to on ma Ci przekazać.
 - **Parsery** powstały z przechwyconego wyjścia `node:test`, TAP, `unittest`, pytest 7, 8 i 9 (także xdist, cov, `--tb=short -rA`), Jest 27, 29 i 30, Vitest 5.1, Mocha, Go 1.27 i Cargo 1.100. Każdy inny raport jest oceniany po kodzie wyjścia i wzorcach linii.
+
+## Jak powstały przebiegi na żywo
+
+210 przebiegów agentów na Expressie i Clicku. Po każdym cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów w README.
+Wiersze 1 i 3 tamtejszej tabeli pochodzą z drugiej rundy (110 przebiegów), po naprawieniu luk z pierwszej (90 przebiegów); pozostałe obejmują obie. Ostatnie 10 przebiegów powtórzyło dwa przypadki na Clicku po jeszcze jednej poprawce.
+Gdy w Expressie padają naraz 173 testy, agent czyta 12 KB zamiast logu 266 KB.
 
 ## Co poszło źle w naszych testach
 
