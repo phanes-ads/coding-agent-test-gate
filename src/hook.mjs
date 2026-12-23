@@ -168,11 +168,11 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   writeLastBlock(root, sessionId, signature, told, seen);
 
   // one command that works here. "If that fails, try this" was run as `a || b`: a red suite then ran twice
-  const call = scriptPath && !onPath("test-gate") ? `node "${scriptPath.split(path.sep).join("/")}"` : "test-gate";
+  const call = scriptPath && !onPath("test-gate") ? `node ${quoted(scriptPath.split(path.sep).join("/"))}` : "test-gate";
   const parts = [];
   if (pending.length) {
     const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
-    const cmds = pending.map((p) => `\`${call} ${word(p.name)}${elsewhere ? ` --cwd="${folder}"` : ""}\``).join(" and ");
+    const cmds = pending.map((p) => `\`${call} ${word(p.name)}${elsewhere ? ` --cwd=${quoted(folder)}` : ""}\``).join(" and ");
     parts.push(
       `the code changed in this session has no valid verification: ${list}. ` +
         (runs
@@ -285,18 +285,24 @@ export async function runStopHook(args) {
   const input = normaliseInput(args.agent ?? "claude", parseInput(args.stdinText));
   const env = args.env ?? process.env;
   const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : args.cwd;
-  const root = hookProjectRoot(cwd, env);
-  // where `test-gate <check>` ends up when the agent types it
-  const here = findProjectRoot(cwd);
-  const first = await judgeStop({ ...args, root, elsewhere: !samePath(root, here) });
-  // the agent can stand in another folder when it stops; the project the session was opened in is judged as well. Not from
-  // a worktree of the same repository: the work is there, and what changes in the main checkout can be somebody else's
-  const home = env.CLAUDE_PROJECT_DIR ? findProjectRoot(env.CLAUDE_PROJECT_DIR) : root;
-  if (samePath(home, root) || /"(block|deny)"/.test(first.stdout) || !fs.existsSync(env.CLAUDE_PROJECT_DIR ?? "")) return first;
-  if (fs.existsSync(path.join(root, CONFIG_FILE)) && otherWorktree(home, root)) return first;
+  let root = hookProjectRoot(cwd, env);
+  // the agent can stand in another folder when it stops; the project the session was opened in is judged as well
+  const home = env.CLAUDE_PROJECT_DIR && fs.existsSync(env.CLAUDE_PROJECT_DIR) ? findProjectRoot(env.CLAUDE_PROJECT_DIR) : root;
+  const hasConfig = (/** @type {string} */ dir) => fs.existsSync(path.join(dir, CONFIG_FILE));
+  const moved = samePath(home, root) || !fs.existsSync(root) ? null : otherWorktree(home, root);
+  // the agent stands at the top of the worktree, the project is a folder in it
+  if (moved && !hasConfig(root) && hasConfig(moved.same)) root = moved.same;
+  // `test-gate <check>` typed by the agent ends up in the project around its folder
+  const first = await judgeStop({ ...args, root, elsewhere: !samePath(root, findProjectRoot(cwd)) });
+  if (samePath(home, root) || /"(block|deny)"/.test(first.stdout)) return first;
+  // the session began in the main checkout and works in a worktree: what changes in the main checkout can be somebody else's
+  if (moved?.homeIsMain && hasConfig(root)) return first;
   const second = await judgeStop({ ...args, root: home, elsewhere: true });
   return second.stdout ? second : first;
 }
+
+/** For bash and PowerShell; both replace `$name` inside double quotes. @param {string} p */
+const quoted = (p) => (/[$`]/.test(p) && !p.includes("'") ? `'${p}'` : `"${p}"`);
 
 /** @param {string} a @param {string} b */
 function samePath(a, b) {
@@ -543,9 +549,9 @@ const GATE_FILE = /(^|\/)(test-gate\.config\.json|\.agent-logs\/.+|\.git\/(.+\/)
 const SETTINGS_FILE = /^(.*)\/(\.claude\/settings(\.local)?\.json|\.codex\/(hooks\.json|config\.toml)|\.cursor\/hooks\.json|\.gemini\/settings\.json)$/i;
 /** Commands of the gate, and of Claude Code, that switch it off or start it over. */
 const SWITCHES = [
-  /(^|[\\/\s])test-gate(\.mjs|\.cmd)?(?=\s.*(?<=\s)--force\b)(\s+--\S+)*\s+init\b/i,
+  /(^|[\\/\s])test-gate(\.mjs|\.cmd)?(?=\s.{0,500}(?<=\s)--force\b)(\s+--\S+)*\s+init\b/i,
   /(^|[\\/\s])test-gate(\.mjs|\.cmd)?(\s+--\S+)*\s+hook(\s+--\S+)*\s+(uninstall|stop|session-start|install\b(?!(\s+--\S+)*\s+git\b))/i,
-  /(^|[\\/\s])claude(\.cmd|\.exe)?\s(.*\s)?plugins?\s+(-\S+\s+)*((disable|uninstall|remove|rm)\s(?=.*(test-gate|(?<=\s)(--all|-a)(?=\s|$)))|marketplace\s+(remove|rm)\s.*phanes)/i,
+  /(^|[\\/\s])claude(\.cmd|\.exe)?(\s+\S+){0,8}?\s+plugins?\s+(-\S+\s+){0,8}((disable|uninstall|remove|rm)\s(?=.{0,500}(test-gate|(?<=\s)(--all|-a)(?=\s|$)))|marketplace\s+(remove|rm)\s.{0,500}phanes)/i,
 ];
 /** A command that starts like this only reads. (Anything with a redirect is never read-only.) awk and find can write by themselves. */
 const READ_ONLY = new RegExp(

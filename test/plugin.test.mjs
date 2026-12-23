@@ -246,7 +246,7 @@ test("the project of the session is judged also when the agent stands in another
 /** Runs the command that the gate printed, exactly as printed, where the agent stands. */
 const obey = (p, cwd, reason) => {
   const [, script, rest] = reason.match(/`(?:node "([^"]+)"|test-gate) ([^`]+)`/);
-  const args = rest.match(/"[^"]*"|[^\s"]+(?:"[^"]*")?/g).map((a) => a.replace(/"/g, ""));
+  const args = rest.match(/[^\s"']*(?:"[^"]*"|'[^']*')|[^\s"']+/g).map((a) => a.replace(/["']/g, ""));
   return spawnSync(process.execPath, [script ?? path.join(repo, "bin/test-gate.mjs"), ...args], { cwd, env: p.env, encoding: "utf8" });
 };
 
@@ -286,6 +286,62 @@ test("an agent in a worktree is not asked to prove what somebody changed in the 
   const { reason } = JSON.parse(fire(p, "Stop", { cwd: wt }));
   assert.equal(JSON.parse(obey(p, wt, reason).stdout).ok, true);
   assert.equal(fire(p, "Stop", { cwd: wt, stop_hook_active: true }), "");
+});
+
+test("a session opened in a worktree is judged wherever the agent stands when it stops", (t) => {
+  const p = project(t);
+  repository(p);
+  const [own, other] = ["own", "other"].map((name) => path.join(p.root, "..", name));
+  git(p.root, "worktree", "add", "-q", "-b", "own", own);
+  git(p.root, "worktree", "add", "-q", "-b", "other", other);
+  const main = p.root;
+  Object.assign(p, { root: own });
+  p.env.CLAUDE_PROJECT_DIR = own;
+  fire(p, "SessionStart", { source: "startup" });
+  change(p);
+  for (const cwd of [own, main, other]) {
+    const out = fire(p, "Stop", { cwd });
+    assert.equal(JSON.parse(out || "{}").decision, "block", cwd);
+    assert.ok(cwd === own || out.includes("/own"), "it names the worktree that was changed");
+  }
+});
+
+test("a worktree of a monorepo: the same folder is judged, although the agent stands at its top", (t) => {
+  const p = project(t);
+  const pkg = path.join(p.root, "pkg");
+  fs.mkdirSync(pkg);
+  for (const f of ["test-gate.config.json", "a.js"]) fs.renameSync(path.join(p.root, f), path.join(pkg, f));
+  repository(p);
+  p.env.CLAUDE_PROJECT_DIR = pkg;
+  fire(p, "SessionStart", { source: "startup", cwd: pkg });
+  const wt = path.join(p.root, "..", "wt");
+  git(p.root, "worktree", "add", "-q", wt);
+  assert.equal(fire(p, "Stop", { cwd: wt }), "", "nothing was changed there");
+  fs.writeFileSync(path.join(wt, "pkg", "a.js"), "2\n");
+  const out = fire(p, "Stop", { cwd: wt });
+  assert.equal(JSON.parse(out || "{}").decision, "block");
+  assert.equal(JSON.parse(obey(p, wt, JSON.parse(out).reason).stdout).ok, true);
+  assert.equal(fire(p, "Stop", { cwd: wt, stop_hook_active: true }), "");
+});
+
+test("the printed command keeps a dollar sign in the path of the project", (t) => {
+  const p = project(t);
+  const root = path.join(p.root, "..", "pay $5 app");
+  fs.renameSync(p.root, root);
+  p.root = root;
+  p.env.CLAUDE_PROJECT_DIR = root;
+  const other = path.join(root, "..", "other");
+  fs.mkdirSync(other);
+  fire(p, "SessionStart", { source: "startup" });
+  change(p);
+  assert.match(JSON.parse(fire(p, "Stop", { cwd: other })).reason, / --cwd='[^'`]*pay \$5 app'`/);
+});
+
+test("guard: a very long command is judged at once", () => {
+  const start = Date.now();
+  guard("claude plugin remove ".repeat(3000));
+  guard("test-gate --force ".repeat(3000));
+  assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
 });
 
 test("a session opened above the projects says that nothing is judged", (t) => {

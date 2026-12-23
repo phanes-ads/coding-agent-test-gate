@@ -114,11 +114,18 @@ export function repositoryOf(root) {
   }
 }
 
-/** Are these two different worktrees of one repository? @param {string} a @param {string} b */
-export function otherWorktree(a, b) {
-  const top = (/** @type {string} */ dir) => git(dir, ["rev-parse", "--show-toplevel"]).toString().trim();
-  const repo = repositoryOf(a);
-  return repo !== null && repo === repositoryOf(b) && top(a) !== top(b);
+/**
+ * For a folder in another worktree of the repository of `home`: the folder there that corresponds to `home`, and whether
+ * `home` is in the main checkout. Null when they are not in two worktrees of one repository.
+ * @param {string} home @param {string} dir @returns {{same: string, homeIsMain: boolean} | null}
+ */
+export function otherWorktree(home, dir) {
+  const repo = repositoryOf(home);
+  if (repo === null || repo !== repositoryOf(dir)) return null;
+  const ask = (/** @type {string} */ at, /** @type {string} */ what) => git(at, ["rev-parse", what]).toString().trim();
+  const top = ask(dir, "--show-toplevel");
+  if (top === ask(home, "--show-toplevel")) return null;
+  return { same: path.join(path.resolve(top), ask(home, "--show-prefix")), homeIsMain: fs.realpathSync.native(path.resolve(home, ask(home, "--git-dir"))) === repo };
 }
 
 /** The folders below `root` that have a file of this name (tracked, or new and not ignored). @param {string} root @param {string} name @returns {string[]} */
