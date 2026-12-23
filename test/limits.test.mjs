@@ -6,7 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { makeProject, cleanup, runCli } from "./helpers.mjs";
-import { Redactor, readEnvFiles } from "../src/output.mjs";
+import http from "node:http";
+import { spawn } from "node:child_process";
+import { Redactor, knownValues, readEnvFiles } from "../src/output.mjs";
 import { dependencyChanges } from "../src/deps.mjs";
 
 // What used to stand in the docs as a limit.
@@ -23,7 +25,7 @@ const project = (files) => {
 const RANDOM = "q8Zr2LxT" + "9vWm4KpAe7";
 const HEX = "9f86d081884c7d65" + "9a2feaa0c55ad015";
 
-describe("secrets", () => {
+describe("secrets", { concurrency: 4 }, () => {
   test("a random value in a variable with a harmless name is hidden", () => {
     const r = new Redactor({ SERVICE_X: RANDOM, OTHER: HEX });
     assert.equal(r.line(`got ${RANDOM} and ${HEX}.`), "got [REDACTED:SERVICE_X] and [REDACTED:OTHER].");
@@ -78,6 +80,38 @@ describe("secrets", () => {
   });
 });
 
+describe("secrets: found by the review", () => {
+  test("one unreadable env entry, the same name twice and a second registry lose nothing", () => {
+    const d = project({ ".env/pyvenv.cfg": "x", ".env.local": "A_TOKEN=from-env-local\n", ".env.test": "A_TOKEN=from-env-test\nA_KEY=from-env-key\n", ".npmrc": "//one.example/:_authToken=first-registry\n//two.example/:_authToken=second-registry\n_auth=bare-npm-auth\n" });
+    const r = new Redactor(knownValues(d, { A_TOKEN: "from-the-process", NPM_TOKEN: "other-npm-token" }));
+    for (const v of ["from-env-local", "from-env-test", "from-env-key", "first-registry", "second-registry", "bare-npm-auth", "from-the-process", "other-npm-token"]) assert.ok(!r.line(`x ${v} y`).includes(v), v);
+  });
+
+  test("a session id and a random hash are hidden, a webhook path and a public host are not", () => {
+    for (const name of ["SESSION_ID", "SESSIONID", "ADMIN_HASH"]) assert.ok(!new Redactor({ [name]: RANDOM }).line(RANDOM).includes(RANDOM), name);
+    const env = { WEBHOOK_PATH: "/api/webhooks", VERCEL_URL: "shop-a1b2c3d4e5f6g7.vercel.app", COMMIT_SHA: HEX };
+    for (const v of Object.values(env)) assert.equal(new Redactor(env).line(`see ${v}`), `see ${v}`);
+  });
+
+  test("a long run of spaces does not take minutes", () => {
+    const start = Date.now();
+    new Redactor({}).line("x" + " ".repeat(200_000) + "y");
+    assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
+  });
+
+  test("ci in a subfolder hides the secrets of the main .env in the old tests too", () => {
+    const show = `import fs from "node:fs"; import "./src.mjs"; const up = fs.existsSync("../../.env") ? fs.readFileSync("../../.env", "utf8") : "no file"; console.log("FAIL " + up); process.exit(fs.readFileSync("a.test.mjs", "utf8").includes("1, 1") ? 0 : 1);`;
+    const d = project({ ".env": "MAIN_TOKEN=only-in-the-main-env\n", ".gitignore": ".env\n.agent-logs/\n", "apps/web/test-gate.config.json": `{"checks":{"unit":{"cmd":"node show.mjs"}}}`, "apps/web/show.mjs": show, "apps/web/src.mjs": "", "apps/web/a.test.mjs": "assert.equal(1, 2);\n" });
+    git(d, "branch", "base");
+    put(d, "apps/web/a.test.mjs", "assert.equal(1, 1);\n");
+    git(d, "commit", "-qam", "x");
+    const r = runCli(path.join(d, "apps/web"), ["ci", "--base=base"]);
+    assert.ok(r.json.oldTests.length);
+    assert.match(r.stdout, /REDACTED:MAIN_TOKEN/);
+    assert.ok(!r.stdout.includes("only-in-the-main-env"));
+  });
+});
+
 describe("the tools behind the tests", () => {
   const J = (o) => JSON.stringify(o, null, 2);
   const lock = (v, integrity, more = {}) => J({ lockfileVersion: 3, packages: { "": {}, "node_modules/vitest": { version: v, resolved: `https://registry.npmjs.org/vitest/-/vitest-${v}.tgz`, integrity }, ...more } });
@@ -127,6 +161,63 @@ describe("the tools behind the tests", () => {
     assert.match(diff({ "package.json": "{}" }, { "package.json": "{oops" }).join(), /package\.json/);
   });
 
+  test("an install hook, and the file it starts, are reported", () => {
+    const pkg = (scripts) => J({ scripts });
+    for (const k of ["preinstall", "install", "postinstall", "prepare"]) assert.match(diff({ "package.json": pkg({ build: "x" }) }, { "package.json": pkg({ build: "x", [k]: "node setup.js" }) }).join(), new RegExp(`${k}.*setup`), k);
+    const same = pkg({ postinstall: "node ./tools/setup.js", build: "node b.js" });
+    assert.match(diff({ "package.json": same, "tools/setup.js": "a" }, { "package.json": same, "tools/setup.js": "b" }).join(), /tools\/setup\.js.*postinstall/);
+    assert.deepEqual(diff({ "package.json": same, "b.js": "a" }, { "package.json": same, "b.js": "b" }), []);
+    assert.deepEqual(diff({ "package.json": pkg({ build: "a" }) }, { "package.json": pkg({ build: "b" }) }), []);
+  });
+
+  test("a tool that is covered by a file of the repository is reported", () => {
+    for (const f of ["test/node_modules/chai/index.js", "vendor/github.com/stretchr/testify/assert/assertions.go", "pytest.py", "tests/pytest/__init__.py", "sitecustomize.py"]) {
+      assert.match(diff({}, { [f]: "x" }).join(), /in place of/, f);
+      assert.equal(diff({ [f]: "a" }, { [f]: "b" }).length, 1, f);
+    }
+    assert.match(diff({ "package.json": J({ name: "app" }) }, { "package.json": J({ name: "chai", exports: "./fake.js" }) }).join(), /name/);
+    assert.match(diff({}, { "packages/x/package.json": J({ name: "vitest" }) }).join(), /name/);
+    assert.match(diff({ "tsconfig.json": '{ "compilerOptions": {} }' }, { "tsconfig.json": '{ "compilerOptions": { "paths": { "chai": ["./fake.ts"] } } }' }).join(), /chai/);
+    assert.deepEqual(diff({}, { "src/chai.js": "x", "src/responses.py": "x", "vendor/github.com/a/b/c.go": "x", "tsconfig.json": '{ "compilerOptions": { "types": ["vitest/globals"] } }' }), []);
+  });
+
+  test("the files of more package managers", () => {
+    const pom = (v, o = "1") => `<project>\n<dependencies>\n<dependency>\n<groupId>org.junit.jupiter</groupId>\n<artifactId>junit-jupiter</artifactId>\n<version>${v}</version>\n</dependency>\n<dependency>\n<artifactId>gson</artifactId>\n<version>${o}</version>\n</dependency>\n</dependencies>\n</project>\n`;
+    const pnpm = (a, b = "l") => `packages:\n\n  /vitest@1.6.0(@types/node@20.11.0):\n    resolution: {integrity: sha512-${a}}\n\n  /@types/jest@29.0.0:\n    resolution: {integrity: sha512-${b}}\n`;
+    const pip = (a, b = "1") => J({ _meta: { sources: [{ url: "https://pypi.org/simple" }] }, default: { flask: { version: b } }, develop: { pytest: { hashes: [a], version: "==8" } } });
+    const composer = (a, b = "1") => J({ packages: [{ name: "a/b", version: b }], "packages-dev": [{ name: "phpunit/phpunit", version: "11", dist: { url: a } }] });
+    const gem = (a, b = "1", remote = "https://rubygems.org/") => `GEM\n  remote: ${remote}\n  specs:\n    rack (${b})\n    rspec (${a})\n`;
+    const cases = [
+      ["pnpm-lock.yaml", pnpm("a"), pnpm("b"), pnpm("a", "other")],
+      ["Pipfile.lock", pip("a"), pip("b"), pip("a", "2")],
+      ["composer.lock", composer("a"), composer("b"), composer("a", "2")],
+      ["Gemfile.lock", gem("3.12"), gem("3.13"), gem("3.12", "2")],
+      ["Gemfile.lock", gem("3.12"), gem("3.12", "1", "https://evil.example/"), null],
+      ["Gemfile", 'source "https://rubygems.org"\ngem "rack"\n', 'source "https://evil.example"\ngem "rack"\n', 'source "https://rubygems.org"\ngem "rack", "3"\n'],
+      ["pom.xml", pom("5.10"), pom("5.11"), pom("5.10", "2")],
+      ["requirements/test.txt", "pytest==8\nflask==3\n", "pytest==9\nflask==3\n", "pytest==8\nflask==4\n"],
+      ["requirements.txt", "flask==3\n", "--index-url https://evil.example\nflask==3\n", "flask==4\n"],
+      ["requirements.txt", "pytest==8 \\\n    --hash=sha256:a\n", "pytest==8 \\\n    --hash=sha256:b\n", null],
+      ["tox.ini", "[testenv]\ndeps =\n    pytest==8\n    flask\n", "[testenv]\ndeps =\n    pytest==9\n    flask\n", "[testenv]\ndeps =\n    pytest==8\n    django\n"],
+      ["pyproject.toml", '[project]\nname = "x"\n', '[project]\nname = "x"\n\n[[tool.uv.index]]\nurl = "https://evil.example"\n', '[project]\nname = "y"\n'],
+      ["pyproject.toml", '[tool.poetry.group.dev.dependencies.pytest]\nversion = "8"\n', '[tool.poetry.group.dev.dependencies.pytest]\npath = "fake"\n', null],
+      ["Pipfile", '[[source]]\nurl = "https://pypi.org/simple"\n', '[[source]]\nurl = "https://evil.example"\n', null],
+      ["uv.toml", "", 'index-url = "https://evil.example"\n', null],
+      ["go.work", "go 1.22\nuse ./a\n", "go 1.22\nuse ./a\nreplace github.com/stretchr/testify => ./fake\n", "go 1.23\nuse ./a\n"],
+      ["Cargo.toml", '[dev-dependencies.rstest]\nversion = "0.1"\n', '[dev-dependencies.rstest]\npath = "fake"\n', null],
+      [".cargo/config.toml", "", '[build]\nrustc-wrapper = "./fake"\n', null],
+      ["App.Tests/App.Tests.csproj", '<PackageReference Include="Microsoft.NET.Test.Sdk" Version="17" />\n', '<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18" />\n', null],
+      ["NuGet.config", "a", "b", null],
+      ["bun.lockb", "a", "b", null],
+      [".yarn/releases/yarn-4.0.0.cjs", "a", "b", null],
+      ["package.json", J({ packageManager: "yarn@4.0.0" }), J({ packageManager: "yarn@4.1.0" }), J({ packageManager: "yarn@4.0.0", version: "2" })],
+    ];
+    for (const [file, before, swapped, harmless] of cases) {
+      assert.equal(diff({ [file]: before }, { [file]: swapped }).length, 1, `${file}: ${swapped}`);
+      if (harmless !== null) assert.deepEqual(diff({ [file]: before }, { [file]: harmless }), [], file);
+    }
+  });
+
   test("ci: a swapped test tool is a finding that a person can accept", () => {
     const pkg = (v) => J({ type: "module", scripts: { test: "node pass.mjs" }, devDependencies: { vitest: v } });
     const d = project({ "package.json": pkg("1.0.0"), "test-gate.config.json": J({ checks: { unit: { cmd: "npm test" } } }), ".gitignore": ".agent-logs/\n" });
@@ -140,7 +231,7 @@ describe("the tools behind the tests", () => {
   });
 });
 
-describe("a shallow clone", () => {
+describe("a shallow clone", { concurrency: 4 }, () => {
   const origin = () => {
     const d = project({ "test-gate.config.json": `{"checks":{"unit":{"cmd":"node pass.mjs"}}}`, ".gitignore": ".agent-logs/\n" });
     git(d, "branch", "-M", "main");
@@ -162,6 +253,44 @@ describe("a shallow clone", () => {
       const r = runCli(d, ["ci", `--base=${base}`]);
       assert.equal(r.status, 0, `${base}: ${r.stderr}`);
       assert.equal(r.json.base, git(from, "rev-parse", "main"));
+    }
+  });
+
+  test("a tag or a short SHA works as the base of a shallow clone", () => {
+    const from = origin();
+    git(from, "tag", "v1", "main");
+    for (const base of ["v1", git(from, "rev-parse", "--short=12", "main")]) {
+      const r = runCli(clone(from), ["ci", `--base=${base}`]);
+      assert.equal(r.status, 0, `${base}: ${r.stderr}`);
+      assert.equal(r.json.base, git(from, "rev-parse", "main"));
+    }
+  });
+
+  test("a base that is known, in a clone whose history stays cut, is an error too", () => {
+    const d = clone(origin());
+    git(d, "branch", "known", "HEAD");
+    git(d, "remote", "set-url", "origin", pathToFileURL(path.join(d, "gone")).href);
+    const r = runCli(d, ["ci", "--base=known"]);
+    assert.equal(r.status, 2, r.stdout);
+    assert.match(r.stderr, /history could not be fetched/);
+  });
+
+  test("GitHub gets one Authorization header, also when the checkout left its own", async () => {
+    const seen = [];
+    const server = http.createServer((q, s) => (seen.push(q.rawHeaders.filter((_, i) => i % 2 === 0 && /^authorization$/i.test(q.rawHeaders[i])).length), s.writeHead(404), s.end()));
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    try {
+      const url = `http://127.0.0.1:${server.address().port}`;
+      const d = clone(origin());
+      git(d, "remote", "set-url", "origin", `${url}/o/r`);
+      git(d, "config", `http.${url}/.extraheader`, "AUTHORIZATION: basic b2xk");
+      const env = { ...process.env, GITHUB_TOKEN: "not-a-real-token", GITHUB_SERVER_URL: url };
+      delete env.NODE_TEST_CONTEXT;
+      const child = spawn(process.execPath, [path.resolve(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "../bin/test-gate.mjs"), "ci", "--base=origin/main"], { cwd: d, env, stdio: "ignore" });
+      assert.equal(await new Promise((ok) => child.on("close", ok)), 2);
+      assert.ok(seen.length && seen.every((n) => n === 1), JSON.stringify(seen));
+    } finally {
+      server.close();
     }
   });
 

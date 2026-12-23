@@ -17,7 +17,9 @@ const DEPENDENCIES = new Set(["node_modules", ".venv", "venv", "vendor"]);
 function git(cwd, args, extra) {
   const env = { ...process.env, ...extra };
   for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX", ...(extra ? [] : ["GIT_INDEX_FILE"])]) if (!extra?.[k]) delete env[k];
-  return execFileSync("git", args, { cwd, env, maxBuffer: 256 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).toString();
+  // earlier steps of the job may have left hooks: they get neither a chance to run nor the token
+  delete env.GITHUB_TOKEN;
+  return execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, env, maxBuffer: 256 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).toString();
 }
 
 /** @param {string} root @param {string[]} args */
@@ -68,21 +70,35 @@ const succeeds = (root, args) => {
  * @param {string} root @param {string} base @returns {{base: string, failed: string | null}}
  */
 function completeHistory(root, base) {
-  const name = base.replace(/^refs\/(remotes\/origin|heads)\//, "").replace(/^origin\//, "");
-  const sha = /^[0-9a-f]{40,64}$/.test(base);
-  const known = [`refs/remotes/${base}`, `refs/heads/${base}`, base].some((r) => succeeds(root, ["rev-parse", "--verify", "--quiet", `${r}^{commit}`]));
-  const shallow = git(root, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
-  if (known && !shallow) return { base, failed: null };
+  const isShallow = () => git(root, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
+  const isKnown = () => [`refs/remotes/${base}`, `refs/heads/${base}`, base].some((r) => succeeds(root, ["rev-parse", "--verify", "--quiet", `${r}^{commit}`]));
+  if (isKnown() && !isShallow()) return { base, failed: null };
   // the checkout may have dropped its credentials; the token of the job can read
   const { GITHUB_TOKEN: token, GITHUB_SERVER_URL: server = "https://github.com" } = process.env;
+  const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  const header = `http.${server}/.extraheader`;
+  // the empty value drops the header that the checkout may have left: GitHub refuses a request with two of them
   /** @type {Record<string, string>} */
-  const auth = token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `http.${server}/.extraheader`, GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` } : {};
-  try {
-    git(root, ["fetch", "--quiet", "--no-tags", ...(shallow ? ["--unshallow"] : []), "origin", sha ? base : `+refs/heads/${name}:refs/remotes/origin/${name}`], { GIT_TERMINAL_PROMPT: "0", ...auth });
-  } catch {
-    return { base, failed: "the missing history could not be fetched from origin" };
-  }
-  return { base: sha || known ? base : `refs/remotes/origin/${name}`, failed: null };
+  const auth = token
+    ? { GIT_CONFIG_COUNT: String(n + 2), [`GIT_CONFIG_KEY_${n}`]: header, [`GIT_CONFIG_VALUE_${n}`]: "", [`GIT_CONFIG_KEY_${n + 1}`]: header, [`GIT_CONFIG_VALUE_${n + 1}`]: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` }
+    : {};
+  const fetch = (/** @type {string[]} */ ...args) => {
+    try {
+      git(root, ["fetch", "--quiet", "--no-tags", ...args], { GIT_TERMINAL_PROMPT: "0", ...auth });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const failed = "the missing history could not be fetched from origin";
+  // a history that stays cut could give an older common commit, and with it weaker tests as the measure
+  if (isShallow() && (!fetch("--unshallow", "origin") || isShallow())) return { base, failed };
+  if (isKnown()) return { base, failed: null };
+  if (/^[0-9a-f]{40,64}$/.test(base)) return { base, failed: fetch("origin", base) ? null : failed };
+  const name = base.replace(/^refs\/(remotes\/origin|heads|tags)\//, "").replace(/^origin\//, "");
+  if (!base.startsWith("refs/tags/") && fetch("origin", `+refs/heads/${name}:refs/remotes/origin/${name}`)) return { base: `refs/remotes/origin/${name}`, failed: null };
+  if (/^(refs\/tags\/|(?!origin\/|refs\/))/.test(base) && fetch("origin", `refs/tags/${name}:refs/tags/${name}`)) return { base: `refs/tags/${name}`, failed: null };
+  return { base, failed };
 }
 
 /** The commit of the base. A branch wins over a tag of the same name: git prefers the tag, and whoever may push can create one. @param {string} root @param {string} base */
@@ -175,6 +191,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
   try {
     top = path.resolve(root, git(root, ["rev-parse", "--show-toplevel"]).trim());
     ({ base, failed } = completeHistory(root, base));
+    if (failed) throw new Error(failed);
     base = baseCommit(root, base);
     mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
   } catch {
@@ -226,6 +243,12 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
       else notes.push(`WHO MAY APPROVE is written here for the first time: ${now}. It rules every later pull request, so check these names`);
     }
     if (rules && allowTestChanges) notes.push("--allow-test-changes is ignored: the base names the people who may approve, and this option is not bound to a commit");
+    // read before any code of the branch runs
+    const inBase = new Set(list(top, ["ls-tree", "-r", "--name-only", "-z", mergeBase]));
+    const text = (/** @type {string} */ dir, /** @type {string} */ f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), "utf8") : null);
+    const tools = dependencyChanges(list(top, ["diff", "--name-only", "--no-renames", "-z", mergeBase]), (f) => (inBase.has(f) ? text(baseTop, f) : null), (f) => text(top, f));
+    reviewable.push(...tools.map((t) => `the tools behind the tests were changed: ${t}`));
+
     /** @type {any[]} */
     const results = [];
     for (const n of names) {
@@ -245,11 +268,6 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
 
     const commands = commandsOf(baseDefs);
     reviewable.push(...weakenings(snapshot(baseRoot, commands, baseConfig.stopGate?.watch), snapshot(root, commands, baseConfig.stopGate?.watch), "on the base"));
-
-    const inBase = new Set(list(top, ["ls-tree", "-r", "--name-only", "-z", mergeBase]));
-    const text = (/** @type {string} */ dir, /** @type {string} */ f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), "utf8") : null);
-    const tools = dependencyChanges(list(top, ["diff", "--name-only", "--no-renames", "-z", mergeBase]), (f) => (inBase.has(f) ? text(baseTop, f) : null), (f) => text(top, f));
-    reviewable.push(...tools.map((t) => `the tools behind the tests were changed: ${t}`));
 
     if (approval?.lookAgain?.files) {
       // what became weaker since the commit that was approved
@@ -282,13 +300,13 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
       oldTests = [];
       for (const n of Object.keys(baseDefs)) {
         const check = resolveCheck(baseConfig, [n]);
-        const r = await runCheck({ root: path.join(mixed, prefix), config: baseConfig, check, force: true });
+        const r = await runCheck({ root: path.join(mixed, prefix), config: baseConfig, check, force: true, secretsFrom: root });
         /** @type {any} */
         const entry = short(r);
         if (!r.ok) {
           if (!baseReady) bringIgnored(top, baseTop, links);
           baseReady = true;
-          const before = await runCheck({ root: baseRoot, config: baseConfig, check, force: true });
+          const before = await runCheck({ root: baseRoot, config: baseConfig, check, force: true, secretsFrom: root });
           const known = new Set(before.failures.map((/** @type {any} */ f) => label(f.line)));
           // already red before the change, and nothing new broke
           if (!before.ok && r.failures.every((/** @type {any} */ f) => known.has(label(f.line)))) entry.alreadyFailing = true;

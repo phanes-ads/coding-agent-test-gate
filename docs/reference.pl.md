@@ -199,11 +199,15 @@ test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
 1. **Świeże przebiegi** każdego checka, którego wymaga baza LUB gałąź. Bez cache, bez podpisu, któremu trzeba ufać. Nazwa w `--check=`, której nie zna żadna ze stron, to błąd.
 2. **Porównanie z bazą:** przepisany lub usunięty check, zmieniona asercja, dodane pominięcie, zmienione dane testowe, mocki i konfiguracja testów to problemy.
 3. **Stare testy, nowy kod.** Gdy istniejące testy zmieniono lub usunięto, testy z bazy biegną na kodzie gałęzi, w folderze tymczasowym. To właśnie ujawnia test dopasowany do błędu: własny zestaw jest zielony, stary czerwony. Test czerwony już na bazie nie obciąża gałęzi.
-4. **Narzędzia stojące za testami.** Stare testy biegną z pakietami zainstalowanymi dla gałęzi, więc podmienione narzędzie testowe mogłoby je zazielenić. Inna wersja lub inne źródło narzędzia testowego, pakiet z inną zawartością pod tą samą wersją (npm) i zmiana miejsca, z którego pochodzą pakiety (`.npmrc`, łatki, hooki instalacji), to problemy, dopóki nie zatwierdzi ich człowiek. Pliki npm, pnpm, yarn, Pythona, Rusta, Go i innych są porównywane jako tekst; nic nie jest instalowane.
+4. **Narzędzia stojące za testami.** Stare testy biegną z pakietami zainstalowanymi dla gałęzi, więc podmienione narzędzie testowe mogłoby je zazielenić. To są problemy, dopóki nie zatwierdzi ich człowiek:
+   - inna wersja lub inne źródło narzędzia testowego oraz pakiet z inną zawartością pod tą samą wersją (npm);
+   - zmiana miejsca, z którego pochodzą pakiety: rejestry, indeksy, `.npmrc`, łatki;
+   - hook instalacji w `package.json` (`postinstall`, `prepare` i podobne) oraz zmieniony plik, który taki hook wymienia;
+   - plik z repozytorium używany zamiast zainstalowanego narzędzia: zacommitowany `node_modules`, `pytest.py`, pakiet o nazwie narzędzia testowego.
+
+   Porównywane jako tekst, bez instalowania: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Inne menedżery pakietów (Mix, pub, SwiftPM, sbt) nie są porównywane.
 
 W płytkim klonie albo gdy brakuje bazy, brakująca historia jest pobierana z `origin`. Jeśli to się nie uda, zadanie kończy się błędem, nigdy zaliczeniem.
-
-[`examples/github-actions.yml`](../examples/github-actions.yml) to gotowe zadanie dla GitHuba, z przypiętym runnerem poza projektem. To repo używa tego samego zadania na sobie.
 
 ### Zamówiona zmiana testów: kto zatwierdza
 
@@ -335,6 +339,13 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 - **Brak punktu odniesienia** (hooki dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane.
 - **Bramka jest tak mocna, jak hooki agenta.** Copilot CLI, Devin i inne nie mają tu adaptera; zostaje im hook pre-push gita, który `git push --no-verify` pomija, i CI.
 - **CI ma własną dziurę:** decyduje ten, kto może edytować workflow, scalić bez checka, zmienić ustawienia albo zatwierdzić. Agent na koncie właściciela z pełnymi prawami może to wszystko.
-- **Stare testy w CI używają pakietów gałęzi.** Podmienione narzędzie testowe jest zgłaszane, ale rozpoznawane po nazwie: nowa wersja zwykłego pakietu albo narzędzie testowe o nietypowej nazwie nie jest. Punkt 4 nie powie, co pakiet robi.
-- **Zasłanianie to siatka bezpieczeństwa, nie gwarancja.** Sekret przejdzie, gdy wygląda jak zwykłe słowo, a jego zmienna ma niewinną nazwę, gdy program zmieni go przed wypisaniem (podzieli, zaszyfruje) albo gdy nie ma go w żadnej zmiennej ani pliku env i ma nieznany kształt; większość tych ostatnich łapie `"redact": "strict"`, a Twoje własne kształty `redactPatterns`. Logi są zasłonięte, więc nie są kopią bajt w bajt.
+- **Stare testy w CI używają pakietów gałęzi.** Narzędzie testowe jest rozpoznawane po nazwie. Nowa wersja zwykłego pakietu, narzędzie o nietypowej nazwie, biblioteka, od której narzędzie zależy, ani skrypt, do którego hook instalacji dociera przez inny skrypt, nie są zgłaszane.
+- **To, co działa przed sędzią, może mu przeszkodzić.** Hook instalacji z gałęzi działa w tym samym zadaniu, przed `test-gate ci`. Jeśli projekt na to pozwala, instaluj bez hooków (`npm ci --ignore-scripts`).
+- **Zasłanianie to siatka bezpieczeństwa, nie gwarancja.** Przejdzie:
+  - sekret z samych liter albo taki, który nie wygląda na losowy, w zmiennej o niewinnej nazwie. W naszym pomiarze przeszło też około 9% losowych wartości o 16 znakach, dłuższe rzadziej;
+  - wartość zmiennej, której nazwa jest zwykle publiczna (kończy się na `_ID`, `SHA`, `VERSION`, `URL`, `HOST` i podobne); identyfikator sesji jest zasłaniany;
+  - sekret, który program zmienia przed wypisaniem (dzieli, szyfruje);
+  - sekret o nieznanym kształcie, którego nie ma w żadnej zmiennej ani pliku env. `"redact": "strict"` zasłania większość takich od 32 znaków z małymi i wielkimi literami, ale nie zasłania ciągów hex, UUID ani samych liter: wyglądają jak commity i identyfikatory. Własne kształty dopisz do `redactPatterns`.
+
+  Logi są zasłonięte, więc nie są kopią bajt w bajt.
 - **Równoczesne przebiegi** czekają na swoją blokadę. Gdy przebieg nie dostanie jej w 5 s, werdykt i tak jest drukowany, ale niezapisany (`notStored`), więc check trzeba powtórzyć. Blokada po martwym procesie jest przejmowana od razu.

@@ -4,10 +4,10 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 /** Environment variable names whose VALUE is treated as a secret when it shows up in a check's output. */
-const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|PASSPHRASE|WEBHOOK|CONNECTION_?STRING|(^|_)(KEY|PASS|PAT|DSN|SALT|JWT|COOKIE)$|_PWD$)/i;
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|PASSPHRASE|WEBHOOK(?!_?(PATH|ROUTE|PORT))|CONNECTION_?STRING|(^|_)(KEY|PASS|PAT|DSN|SALT|JWT|COOKIE)$|_PWD$)/i;
 
 /** Variables whose value looks random and is no secret: a commit, a run, a machine. */
-const PUBLIC_NAME = /(SHA|COMMIT|REF|REVISION|HASH|DIGEST|CHECKSUM|INTEGRITY|VERSION|(^|_|[a-z])ID|UUID|GUID|MODEL|IMAGE)$|^npm_package_/i;
+const PUBLIC_NAME = /(SHA|COMMIT|REF|REVISION|DIGEST|CHECKSUM|INTEGRITY|VERSION|(^|_|[a-z])ID|UUID|GUID|MODEL|IMAGE|URL|HOST|HOSTNAME|DOMAIN)$|^npm_package_/i;
 
 /**
  * Whether a string looks generated: a long piece without separators in which letters and digits keep changing places.
@@ -53,11 +53,13 @@ const SHAPES = [
   /(?<=\bAccountKey=)[A-Za-z0-9+/=]{40,}/g, // Azure storage
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT
   /(?<=:\/\/[^\s:/@]+:)[^\s@/]+(?=@)/g, // user:PASSWORD@host in a URL
-  /(?<=\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
-  /(?<=\bauthorization\s*[:=]\s*(?:basic\s+)?["']?)[A-Za-z0-9._~+/=-]{8,}/gi,
-  /(?<=\b(?:api[_-]?key|token|secret|passw(?:or)?d)["']?\s*[:=]\s*["']?)[^\s"',;&]{8,}/gi,
+  /(?<=\bBearer\s{1,8})[A-Za-z0-9._~+/=-]{8,}/gi,
+  /(?<=\bauthorization\s{0,8}[:=]\s{0,8}(?:basic\s{1,8})?["']?)[A-Za-z0-9._~+/=-]{8,}/gi,
+  /(?<=\b(?:api[_-]?key|token|secret|passw(?:or)?d)["']?\s{0,8}[:=]\s{0,8}["']?)[^\s"',;&]{8,}/gi,
 ];
 
+/** A session is a secret although its name ends like a public one. */
+const NOT_PUBLIC = /SESSION_?ID$/i;
 const ENV_FILE = /^(\.env(\..*)?|\.envrc|\.dev\.vars(\..*)?)$/;
 
 /**
@@ -70,31 +72,54 @@ export function readEnvFiles(root) {
   /** @type {Record<string, string>} */
   const out = {};
   // two files can give one name two values: keep both
-  const add = (/** @type {string} */ from, /** @type {string} */ name, /** @type {string} */ value) => void (out[Object.hasOwn(out, name) ? `${from}:${name}` : name] = value);
+  const add = (/** @type {string} */ from, /** @type {string} */ name, /** @type {string} */ value) => {
+    let key = name;
+    for (let n = 1; Object.hasOwn(out, key) && out[key] !== value; n++) key = `${from}:${n}:${name}`;
+    out[key] = value;
+  };
   const folders = [path.resolve(root)];
   while (!fs.existsSync(path.join(folders[0], ".git")) && path.dirname(folders[0]) !== folders[0]) folders.unshift(path.dirname(folders[0]));
   // no repository around it: only the folder itself
   const used = fs.existsSync(path.join(folders[0], ".git")) ? folders.reverse() : [path.resolve(root)];
   for (const [i, dir] of used.entries()) {
+    /** @type {string[]} */
+    let names = [];
     try {
-      for (const f of fs.readdirSync(dir)) {
-        const npm = f === ".npmrc";
-        if ((!npm && !ENV_FILE.test(f)) || /example|sample|template/i.test(f)) continue;
-        const from = i ? path.join(dir, f) : f;
-        for (const l of fs.readFileSync(path.join(dir, f), "utf8").split(/\r?\n/)) {
-          if (npm) {
-            const t = l.match(/:(_authToken|_auth|_password)\s*=\s*"?([^"\s]+)/);
-            if (t && !t[2].startsWith("${")) add(from, "NPM_TOKEN", t[2]);
-            continue;
-          }
-          const m = l.match(/^\s*(?:export\s+)?([\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(.*?))\s*(?:\s#.*)?$/);
-          if (m) add(from, m[1], m[2] ?? m[3] ?? m[4]);
-        }
-      }
+      names = fs.readdirSync(dir);
     } catch {
-      // unreadable: nothing more to hide
+      // unreadable: nothing more to hide here
+    }
+    for (const f of names) {
+      const npm = f === ".npmrc";
+      if ((!npm && !ENV_FILE.test(f)) || /example|sample|template/i.test(f)) continue;
+      let text = "";
+      try {
+        text = fs.readFileSync(path.join(dir, f), "utf8");
+      } catch {
+        continue; // ".env" can be a folder: a virtual environment of Python
+      }
+      const from = i ? path.join(dir, f) : f;
+      for (const l of text.split(/\r?\n/)) {
+        if (npm) {
+          const t = l.match(/(?:^\s*|:)(_authToken|_auth|_password)\s*=\s*"?([^"\s]+)/);
+          if (t && !t[2].startsWith("${")) add(from, "NPM_TOKEN", t[2]);
+          continue;
+        }
+        const m = l.match(/^\s*(?:export\s+)?([\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(.*?))\s*(?:\s#.*)?$/);
+        if (m) add(from, m[1], m[2] ?? m[3] ?? m[4]);
+      }
     }
   }
+  return out;
+}
+
+/**
+ * Every value a check could print: the environment, and what the files say when they say something else.
+ * @param {string} root @param {NodeJS.ProcessEnv} env @returns {NodeJS.ProcessEnv}
+ */
+export function knownValues(root, env) {
+  const out = { ...env };
+  for (const [name, value] of Object.entries(readEnvFiles(root))) out[Object.hasOwn(env, name) && env[name] !== value ? `file:${name}` : name] = value;
   return out;
 }
 
@@ -119,7 +144,7 @@ export class Redactor {
       if (typeof value !== "string") continue;
       // a name that was read from a second file is written "file:NAME"
       const short = name.slice(name.lastIndexOf(":") + 1);
-      if (SECRET_NAME.test(short) || (!PUBLIC_NAME.test(short) && looksRandom(value))) pairs.push([name, value]);
+      if (SECRET_NAME.test(short) || ((!PUBLIC_NAME.test(short) || NOT_PUBLIC.test(short)) && looksRandom(value))) pairs.push([name, value]);
       const inUrl = value.match(/:\/\/[^\s:/@]*:([^\s@/]+)@/)?.[1];
       if (inUrl) {
         pairs.push([name, inUrl]);

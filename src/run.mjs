@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import { analyze } from "./analyze.mjs";
 import { computeTreeHash } from "./hash.mjs";
 import { withLock } from "./lock.mjs";
-import { Capture, readEnvFiles } from "./output.mjs";
+import { Capture, knownValues } from "./output.mjs";
 import { sign, verify } from "./seal.mjs";
 
 // setTimeout stores its delay in 32 bits; a longer one fires at once, which would turn a generous limit into an instant timeout
@@ -84,11 +84,12 @@ function paths(config, root) {
 /**
  * Runs one check and returns its verdict. The same tree + the same command returns the cached verdict
  * (`cached: true`) unless `force` is set.
- * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}, force?: boolean, timeoutMs?: number, by?: string}} args
+ * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}, force?: boolean, timeoutMs?: number, by?: string, secretsFrom?: string}} args
  *   `by`: who runs it ("hook"), when that is not the agent or a person in their own shell.
+ *   `secretsFrom`: the project whose env files name the secrets, when `root` is only a copy of it.
  * @returns {Promise<any>}
  */
-export async function runCheck({ root, config, check, force = false, timeoutMs, by }) {
+export async function runCheck({ root, config, check, force = false, timeoutMs, by, secretsFrom = root }) {
   // a mistyped --cwd must be an error, not a freshly created folder in which the command then "passes"
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`working directory does not exist: ${root}`);
   const { logsDir, lastPath } = paths(config, root);
@@ -106,7 +107,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
   // Windows forbids some characters in file names; a colon would even open an NTFS alternate data stream.
   const logFile = path.join(logsDir, `${ts}-${check.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")}.log`);
   const logStream = fs.createWriteStream(logFile);
-  const capture = new Capture(logStream, { limitBytes: config.outputLimitBytes, redact: config.redact, env: { ...readEnvFiles(root), ...process.env }, patterns: config.redactPatterns });
+  const capture = new Capture(logStream, { limitBytes: config.outputLimitBytes, redact: config.redact, env: knownValues(secretsFrom, process.env), patterns: config.redactPatterns });
   const started = Date.now();
   const win = process.platform === "win32";
   const child = spawn(check.cmd, {
