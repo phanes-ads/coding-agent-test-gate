@@ -277,4 +277,19 @@ describe("approval of a pull request", { concurrency: 4 }, () => {
     // an accepted change of tests does not excuse it
     assert.equal((await ci(p, { args: ["--allow-test-changes"] })).status, 1);
   });
+
+  test("approval: a dropped connection or one bad answer is asked again, a refusal is not", async () => {
+    const p = pull();
+    const all = [review("APPROVED", p.head)];
+    for (const fail of [(s) => s.destroy(), (s) => (s.writeHead(502), s.end()), (s) => (s.writeHead(200, { "content-length": 999 }), s.write("["), setTimeout(() => s.destroy(), 20))]) {
+      let n = 0;
+      const r = await ci(p, { api: { "/repos/o/r/pulls/7/reviews": (_, s) => (n++ === 0 ? fail(s) : s.end(JSON.stringify(all))) } });
+      assert.equal(r.status, 0, JSON.stringify(r.json?.approval));
+      assert.equal(n, 2);
+    }
+    let asked = 0;
+    refused(await ci(p, { api: { "/repos/o/r/pulls/7/reviews": (_, s) => (asked++, s.writeHead(403), s.end(`{"message":"no"}`)) } }), /403/);
+    assert.equal(asked, 1);
+    refused(await ci(p, { api: { "/repos/o/r/pulls/7/reviews": (_, s) => s.destroy() } }), /could not be read \(.*(ECONNRESET|closed|SOCKET)/i);
+  });
 });

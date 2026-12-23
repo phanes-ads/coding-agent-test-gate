@@ -33,7 +33,7 @@ export function connect(env) {
   if (!pr) throw new Error("this job was not started by a pull request");
   const api = `${(env.GITHUB_API_URL || "https://api.github.com").replace(/\/$/, "")}/repos/${repo}`;
   /** @param {string} where @returns {Promise<{body: any, more: boolean}>} */
-  const get = async (where) => {
+  const once = async (where) => {
     let res;
     let body;
     try {
@@ -45,17 +45,30 @@ export function connect(env) {
       });
       body = await res.text();
     } catch (e) {
-      throw new Error(`GitHub's answer could not be read (${text(e)})`);
+      const cause = /** @type {any} */ (e).cause;
+      throw Object.assign(new Error(`GitHub's answer could not be read (${[text(e), cause?.code ?? cause?.message].filter(Boolean).join(": ")})`), { again: true });
     }
     /** @type {any} */
     let json;
     try {
       json = JSON.parse(body);
     } catch {
-      if (res.ok) throw new Error("GitHub's answer could not be read (cut off, or not JSON)");
+      if (res.ok) throw Object.assign(new Error("GitHub's answer could not be read (cut off, or not JSON)"), { again: true });
     }
-    if (!res.ok) throw Object.assign(new Error(`GitHub answered ${res.status}${typeof json?.message === "string" ? `: ${json.message}` : ""}`), { said: json?.message });
+    if (!res.ok) throw Object.assign(new Error(`GitHub answered ${res.status}${typeof json?.message === "string" ? `: ${json.message}` : ""}`), { said: json?.message, again: res.status >= 500 });
     return { body: json, more: /rel="?next"?/.test(res.headers.get("link") ?? "") };
+  };
+  /** Asks again after a dropped connection or an error of the server; a refusal is final. @param {string} where */
+  const get = async (where) => {
+    for (const wait of [500, 1500]) {
+      try {
+        return await once(where);
+      } catch (e) {
+        if (!(/** @type {any} */ (e).again)) throw e;
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+    return once(where);
   };
   /** Every page, or an error: half a list could miss the withdrawal of an approval. @param {string} where */
   const all = async (where) => {
