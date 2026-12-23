@@ -1,4 +1,6 @@
 // @ts-check
+import path from "node:path";
+
 // A change can leave every test alone and swap the tool that runs them. That is compared here, as text: nothing is installed.
 
 /** Packages that run tests or decide what an assertion means. */
@@ -7,31 +9,45 @@ const TOOLS =
   "pytest|nose2?|tox|nox|hypothesis|coverage|unittest2|mock|freezegun|responses|rspec|minitest|phpunit|pest|mockery|junit|testng|mockito|assertj|hamcrest|" +
   "testify|gomock|ginkgo|gomega|gotestsum|rstest|proptest|mockall|insta|nextest|xunit|nunit|moq|test\\.sdk|mstest|fluentassertions";
 const TOOL = new RegExp(`(?:^|[^a-z0-9])(?:${TOOLS})(?![a-z0-9])`, "i");
-const EXACT = new RegExp(`^(?:@[\\w.-]+/)?(?:${TOOLS})$`, "i");
-/** Type declarations do not run. @param {string} s */
-const isTool = (s) => TOOL.test(s.replace(/@types\/[\w.-]+/g, ""));
+const EXACT = new RegExp(`^(?:(?:${TOOLS})|@(?:${TOOLS})/.+)$`, "i");
+/** Type declarations do not run. "junitVersion" names a tool as well as "junit-version". @param {string} s */
+const isTool = (s) => {
+  const t = s.replace(/@types\/[\w.-]+/g, "");
+  return TOOL.test(t) || TOOL.test(t.replace(/([a-z0-9])(?=[A-Z])/g, "$1 "));
+};
 
 /** Files that decide where packages come from, or change them after the installation. */
-const SOURCE = /(^|\/)(\.npmrc|\.yarnrc(\.yml)?|\.yarn\/releases\/[^/]+|\.pnpmfile\.c?js|bunfig\.toml|pip\.conf|NuGet\.config|\.cargo\/config(\.toml)?|(patches|\.yarn\/patches)\/[^/]+\.patch)$/i;
+const SOURCE = /(^|\/)(\.npmrc|\.yarnrc(\.yml)?|\.yarn\/releases\/[^/]+|\.pnpmfile\.[cm]?js|bunfig\.toml|pip\.conf|NuGet\.config|\.cargo\/config(\.toml)?|(patches|\.yarn\/patches)\/[^/]+\.patch)$/i;
 const BINARY = /(^|\/)bun\.lockb$/;
 const NPM_LOCK = /(^|\/)(package-lock|npm-shrinkwrap)\.json$/;
-const JSON_LOCK = /(^|\/)(Pipfile\.lock|composer\.(lock|json))$/;
-const BLOCKS = /(^|\/)((?!Gemfile|gems)[\w.-]+\.lock|pnpm-lock\.yaml)$/;
+const JSON_LOCK = /(^|\/)(Pipfile\.lock|packages\.lock\.json|composer\.(lock|json))$/;
+const BLOCKS = /(^|\/)((?!Gemfile|gems|bun\.)[\w.-]+\.lock|pnpm-lock\.yaml)$/;
 const TOML = /(^|\/)(pyproject\.toml|uv\.toml|Pipfile|Cargo\.toml|libs\.versions\.toml)$/;
-const LINES = /(^|\/)([\w.-]*requirements[\w.-]*\.(txt|in)|requirements\/[^/]+\.(txt|in)|constraints[\w.-]*\.txt|setup\.(cfg|py)|tox\.ini|noxfile\.py|environment\.ya?ml|go\.(mod|sum|work)|(Gemfile|gems)(\.lock)?|[\w.-]+\.gemfile|[\w.-]+\.gemspec|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.lockfile|[\w.-]+\.(cs|fs|vb)proj|Directory\.(Packages|Build)\.(props|targets)|packages\.config|pnpm-workspace\.yaml)$/;
+const LINES = /(^|\/)([\w.-]*requirements[\w.-]*\.(txt|in)|requirements\/.+\.(txt|in)|constraints[\w.-]*\.txt|setup\.(cfg|py)|tox\.ini|noxfile\.py|environment[\w.-]*\.ya?ml|bun\.lock|gradle(-wrapper)?\.properties|go\.(mod|sum|work)|(Gemfile|gems)(\.lock)?|[\w.-]+\.gemfile|[\w.-]+\.gemspec|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.lockfile|[\w.-]+\.(cs|fs|vb)proj|Directory\.(Packages|Build)\.(props|targets)|packages\.config|pnpm-workspace\.yaml)$/;
 const PACKAGE_JSON = /(^|\/)package\.json$/;
 const TSCONFIG = /(^|\/)[jt]sconfig[\w.-]*\.json$/;
 
-/** A file that the runtime finds before, or instead of, the installed tool. @param {string} f */
-const covers = (f) =>
-  /(^|\/)node_modules\//.test(f) || (/(^|\/)vendor\//.test(f) && !/(^|\/)modules\.txt$/.test(f) && isTool(f)) || /(^|\/)((pytest|_pytest|unittest|hypothesis|nose2?|tox|nox|coverage)(\/.*)?|sitecustomize|usercustomize)\.py$/.test(f);
+/** A folder that Python searches first belongs to a project: the top of the repository, or a folder with one of these. */
+const PROJECT = /(^|\/)(pyproject\.toml|setup\.(py|cfg)|requirements[\w.-]*\.txt|tox\.ini|Pipfile|test-gate\.config\.json)$/;
+const PYTHON = /^(?:(.*)\/)?(?:(?:pytest|_pytest|unittest|hypothesis|nose2?|tox|nox|coverage)(?:\/__init__)?|(sitecustomize|usercustomize))\.py$/;
+
+/** Tells whether the runtime finds a file before, or instead of, the installed tool. @param {string[]} all the files of the repository @returns {(f: string) => boolean} */
+function covering(all) {
+  const projects = new Set(["", ...all.filter((f) => PROJECT.test(f)).map((f) => f.split("/").slice(0, -1).join("/"))]);
+  return (f) => {
+    if (/(^|\/)node_modules(\/|$)/.test(f)) return true;
+    if (/(^|\/)vendor\//.test(f)) return !/(^|\/)modules\.txt$/.test(f) && isTool(f);
+    const py = f.match(PYTHON);
+    return Boolean(py && (py[2] || projects.has((py[1] ?? "").replace(/(^|\/)src$/, ""))));
+  };
+}
 
 /** A line or a section that says where packages come from. */
-const ORIGIN = /^\s*(-i\b|-f\b|--(index-url|extra-index-url|find-links|trusted-host)|(extra-)?index-url\b|find-links\b|source\s*\(?\s*["']|remote:|replace\b|repositories\b|maven\s*[{(]|url\s*[=(]|<(repository|pluginRepository)>|channels:)/i;
+const ORIGIN = /^\s*(-i\b|-f\b|--(index-url|extra-index-url|find-links|trusted-host)|(extra-)?index-url\b|find-links\b|source\s*\(?\s*["']|remote:|replace\b|repositories\b|maven\s*[{(]|distributionUrl|url\s*[=(]|<(repository|pluginRepository)>|<testFailureIgnore>|ignoreFailures\b)|\b(PIP|UV)_\w*(INDEX|FIND_LINKS)/i;
 const ORIGIN_SECTION = /^\[\[?[^\]]*\b(sources?|index|patch|registr\w*|replace)\b/i;
 
 /** Whether a file is compared here at all. @param {string} f */
-export const isDependencyFile = (f) => covers(f) || [SOURCE, BINARY, NPM_LOCK, JSON_LOCK, BLOCKS, TOML, LINES, PACKAGE_JSON, TSCONFIG].some((re) => re.test(f));
+export const isDependencyFile = (f) => [SOURCE, BINARY, NPM_LOCK, JSON_LOCK, BLOCKS, TOML, LINES, PACKAGE_JSON, TSCONFIG].some((re) => re.test(f));
 
 /** name -> what is asked for, over every place of package.json that can name a package @param {string} text */
 function wanted(text) {
@@ -50,8 +66,31 @@ function wanted(text) {
   return out;
 }
 
+const ENDINGS = [".js", ".cjs", ".mjs", ".ts", ".cts", ".mts", ".json"];
 /** Scripts that a package manager starts by itself. */
 const HOOKS = ["preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare", "prepublish", "dependencies", "pnpm:devPreinstall"];
+
+/** What a hook runs, with the scripts it calls written out. @param {Record<string, string> | undefined} scripts @param {string} name @param {number} [depth] @returns {string} */
+function hookCommand(scripts, name, depth = 0) {
+  const cmd = String((scripts && Object.hasOwn(scripts, name) && scripts[name]) || "");
+  if (depth > 4) return cmd;
+  return cmd.replace(/\b(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?:-\S+\s+)*([\w:.-]+)/g, (all, called) => (scripts && Object.hasOwn(scripts, called) && called !== name ? ["pre", "", "post"].map((x) => hookCommand(scripts, x + called, depth + 1)).filter(Boolean).join(" && ") : all));
+}
+
+/** The paths a command names, seen from the top of the repository. @param {string} cmd @param {string} dir */
+function pathsOf(cmd, dir) {
+  const out = [];
+  let at = dir;
+  for (const part of cmd.split(/&&|\|\||[;|\n]/)) {
+    const words = part.trim().split(/[\s"'=]+/).filter(Boolean);
+    if (words[0] === "cd" && words[1]) {
+      at = path.posix.join(at, words[1]);
+      continue;
+    }
+    for (const w of words) out.push(path.posix.normalize(path.posix.join(at || ".", w.replace(/\\/g, "/"))));
+  }
+  return out;
+}
 
 /** @param {string} was @param {string} now @returns {string[]} */
 function packageJson(was, now) {
@@ -61,7 +100,10 @@ function packageJson(was, now) {
   // Node resolves an import of the own name to the package itself
   if (p.name !== q.name && EXACT.test(q.name ?? "")) out.push(`the name of this package is now ${q.name}, so an import of ${q.name} can find it`);
   if (p.packageManager !== q.packageManager) out.push(`packageManager was ${p.packageManager ?? "absent"}, now ${q.packageManager ?? "absent"}`);
-  for (const k of HOOKS) if (p.scripts?.[k] !== q.scripts?.[k]) out.push(`the install hook ${k} was ${p.scripts?.[k] ?? "absent"}, now ${q.scripts?.[k] ?? "absent"}`);
+  for (const k of HOOKS) {
+    const [x, y] = [hookCommand(p.scripts, k), hookCommand(q.scripts, k)];
+    if (x !== y) out.push(`the install hook ${k} was ${x || "absent"}, now ${y || "absent"}`);
+  }
   return [...out, ...[...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k) && isTool(k)).map((k) => `${k} was ${a.get(k) ?? "absent"}, now ${b.get(k) ?? "absent"}`)];
 }
 
@@ -74,7 +116,7 @@ function jsonEntries(text) {
     if (!v || typeof v !== "object") return;
     for (const [k, x] of Object.entries(v)) {
       const name = Array.isArray(v) ? (typeof x?.name === "string" ? x.name : k) : k;
-      if (isTool(name) || /^(sources|repositories)$/.test(name)) out.set(`${at}${name}`, JSON.stringify(x));
+      if (isTool(name) || /^(sources|repositories|(pre|post)-(install|update|autoload)-\w+)$/.test(name)) out.set(`${at}${name}`, JSON.stringify(x));
       else walk(x, `${at}${name} > `);
     }
   };
@@ -87,7 +129,17 @@ function npmLock(was, now) {
   /** @param {string} t @returns {Record<string, any>} */
   const read = (t) => {
     const l = JSON.parse(t || "{}");
-    return l.packages ?? Object.fromEntries(Object.entries(l.dependencies ?? {}).map(([k, v]) => [`node_modules/${k}`, v]));
+    if (l.packages) return l.packages;
+    /** @type {Record<string, any>} */
+    const flat = {};
+    const walk = (/** @type {any} */ deps, /** @type {string} */ at) => {
+      for (const [k, v] of Object.entries(deps ?? {})) {
+        flat[`${at}node_modules/${k}`] = v;
+        walk(/** @type {any} */ (v).dependencies, `${at}node_modules/${k}/`);
+      }
+    };
+    walk(l.dependencies, "");
+    return flat;
   };
   const [a, b] = [read(was), read(now)];
   const out = [];
@@ -115,34 +167,38 @@ function parts(was, now, show) {
 /** Sections of a TOML file that are about a tool or a source, and single lines of the other ones. @param {string} text */
 function tomlParts(text) {
   const out = [];
-  for (const section of text.split(/^(?=\s*\[)/m).map((x) => x.trim())) {
+  for (const section of text.split(/^(?=[ \t]*\[)/m).map((x) => x.trim())) {
     const head = section.split("\n")[0];
-    if (ORIGIN_SECTION.test(head) || (/dependenc|packages/i.test(head) && isTool(head))) out.push(section);
+    if ((ORIGIN_SECTION.test(head) && !/hatch/.test(head)) || (/dependenc|packages/i.test(head) && isTool(head))) out.push(section);
     else out.push(...toolLines(section));
   }
   return out;
 }
 
-/** @param {string} text */
-function toolLines(text) {
+/** @param {string} text @param {boolean} [setup] a setup.py, where "url" is the home page of the project */
+function toolLines(text, setup = false) {
   const joined = text.replace(/\\\n\s*/g, " ");
   // Maven writes one dependency over several lines
-  const blocks = joined.match(/<(dependency|plugin|repository|pluginRepository)>[\s\S]*?<\/\1>/g) ?? [];
+  const blocks = joined.match(/<(dependency|plugin|repository|pluginRepository)>[\s\S]{0,4000}?<\/\1>/g) ?? [];
+  // conda lists its sources below one key
+  blocks.push(...(joined.match(/^channels:.*(\n\s*-.*)*/m)?.slice(0, 1) ?? []));
   const rest = joined.split("\n").map((l) => l.trim());
-  return [...blocks.filter((b) => /^<(repo|pluginRepo)/.test(b) || isTool(b)).map((b) => b.replace(/\s+/g, " ")), ...rest.filter((l) => l && !/^(#|\/\/)/.test(l) && !/^<(artifactId|groupId|repository|pluginRepository)>/.test(l) && (isTool(l) || ORIGIN.test(l)))];
+  return [...blocks.filter((b) => /^(<repo|<pluginRepo|channels:)/.test(b) || isTool(b)).map((b) => b.replace(/\s+/g, " ")), ...rest.filter((l) => l && !/^(#|\/\/)/.test(l) && !/^<(artifactId|groupId|repository|pluginRepository)>/.test(l) && (isTool(l) || (ORIGIN.test(l) && !(setup && /^url/.test(l)))))];
 }
 
 /**
  * What a change does to the tools behind the tests, one line per file.
  * @param {string[]} files the changed files
  * @param {(f: string) => string | null} before @param {(f: string) => string | null} after
+ * @param {string[]} [all] every file of the repository
  * @returns {string[]}
  */
-export function dependencyChanges(files, before, after) {
+export function dependencyChanges(files, before, after, all = files) {
   const out = [];
+  const covers = covering(all);
   /** @type {Map<string, string[]>} */
   const covered = new Map();
-  for (const f of files.filter(covers)) {
+  for (const f of files.filter((x) => covers(x) && after(x) !== null)) {
     const top = f.match(/^.*?(node_modules\/(@[^/]+\/)?[^/]+)/)?.[0] ?? f;
     covered.set(top, [...(covered.get(top) ?? []), f]);
   }
@@ -150,24 +206,18 @@ export function dependencyChanges(files, before, after) {
   if (covered.size > 8) out.push(`${covered.size - 8} more places hold files that can be used in place of installed packages`);
 
   // a file that an install hook starts changes the installed packages just as well
-  /** @param {string} f @returns {Record<string, string>} */
-  const scripts = (f) => {
+  const code = new Set(files.filter((f) => !PACKAGE_JSON.test(f) && !covers(f)));
+  for (const f of code.size ? all.filter((x) => PACKAGE_JSON.test(x) && !covers(x)) : []) {
+    /** @type {Record<string, string>} */
+    let scripts = {};
     try {
-      return JSON.parse(after(f) || "{}").scripts ?? {};
+      scripts = JSON.parse((after(f) || "{}").replace(/^\ufeff/, "")).scripts ?? {};
     } catch {
-      return {};
+      // a changed one that cannot be read is reported below
     }
-  };
-  const code = files.filter((f) => !PACKAGE_JSON.test(f) && !covers(f));
-  for (const dir of new Set(code.flatMap((f) => f.split("/").map((_, i, all) => all.slice(0, i).join("/"))))) {
-    const own = scripts(dir ? `${dir}/package.json` : "package.json");
-    for (const k of HOOKS) {
-      const words = String(own[k] ?? "").split(/[\s"'=;&|]+/).map((w) => w.replace(/^\.\//, "")).filter((w) => w.includes("/") || w.includes("."));
-      for (const f of code) {
-        const rel = dir ? (f.startsWith(`${dir}/`) ? f.slice(dir.length + 1) : "") : f;
-        if (rel && words.some((w) => rel === w || rel.replace(/\.[cm]?[jt]s$/, "") === w)) out.push(`${f}: the install hook ${k} starts it`);
-      }
-    }
+    for (const k of HOOKS)
+      for (const p of new Set(pathsOf(hookCommand(scripts, k), path.posix.dirname(f))))
+        for (const end of ["", ...ENDINGS, ...ENDINGS.map((e) => `/index${e}`)]) if (code.has(p + end)) out.push(`${p + end}: the install hook ${k} of ${f} starts it`);
   }
 
   for (const f of files.filter((x) => !covers(x) && isDependencyFile(x))) {
@@ -187,7 +237,7 @@ export function dependencyChanges(files, before, after) {
         const [a, b] = [jsonEntries(was), jsonEntries(now)];
         found = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).map((k) => `${k} ${!a.has(k) ? "added" : !b.has(k) ? "removed" : "changed"}`);
       } else if (TSCONFIG.test(f)) {
-        const paths = (/** @type {string} */ t) => [...t.matchAll(/"([^"\n]+)"\s*:\s*\[[^\]]*\]/g)].filter((m) => isTool(m[1])).map((m) => m[0]);
+        const paths = (/** @type {string} */ t) => [...t.matchAll(/"([^"\n]{1,200})"\s{0,20}:\s{0,20}\[[^\]]{0,2000}\]/g)].filter((m) => isTool(m[1])).map((m) => m[0]);
         found = parts(paths(was), paths(now), (p) => p.replace(/\s+/g, " ").slice(0, 120));
       } else if (BLOCKS.test(f)) {
         // the name only: pnpm lists the peers of a package in brackets behind it
@@ -195,7 +245,7 @@ export function dependencyChanges(files, before, after) {
         const blocks = (/** @type {string} */ t) => t.split(/\n\s*\n/).map((b) => b.trim()).filter((b) => isTool(head(b)));
         found = parts(blocks(was), blocks(now), head);
       } else {
-        const read = TOML.test(f) ? tomlParts : toolLines;
+        const read = TOML.test(f) ? tomlParts : (/** @type {string} */ t) => toolLines(t, /setup\.(py|cfg)$/.test(f));
         found = parts(read(was), read(now), (l) => l.split("\n")[0].slice(0, 120));
       }
     } catch {

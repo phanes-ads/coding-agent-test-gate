@@ -202,12 +202,14 @@ test-gate ci --base=origin/main        # exit 0 = this branch may be merged
 4. **The tools behind the tests.** Old tests run with the packages installed for the branch, so a swapped test tool could turn them green. These are problems until a person approves:
    - another version or source of a test tool, and a package with other content under the same version (npm);
    - a change of where packages come from: registries, indexes, `.npmrc`, patches;
-   - an install hook in `package.json` (`postinstall`, `prepare` and the like), and a changed file that such a hook names;
-   - a file of the repository that is used in place of the installed tool: a committed `node_modules`, `pytest.py`, a package that takes the name of a test tool.
+   - an install hook in `package.json` (`postinstall`, `prepare` and the like) or in `composer.json`, and a changed file that a hook in `package.json` starts, also through `npm run` or after `cd`;
+   - a file of the repository that is used in place of the installed tool: a committed `node_modules`, a `pytest.py` at the top of a project or in its `src`, a package that takes the name of a test tool.
 
    Compared as text, nothing is installed: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Other package managers (Mix, pub, SwiftPM, sbt) are not compared.
 
-In a shallow clone, or when the base is missing, the missing history is fetched from `origin`. If that fails, the job ends with an error, never with a pass.
+In a shallow clone, or when the base is missing, the missing history is fetched from `origin`. If that fails, the job ends with an error, never with a pass. A branch always wins over a tag of the same name; to compare with a tag that shares its name with a branch, write `refs/tags/<name>`.
+
+[`examples/github-actions.yml`](../examples/github-actions.yml) is the job for GitHub, with a pinned runner outside the project. This repository runs the same job on itself.
 
 ### A wanted change of tests: who approves
 
@@ -339,11 +341,11 @@ The live series are the runs described in the README; the earlier ones were smal
 - **No baseline** (hooks added mid-session): the next prompt records one. Commits made before that prompt are not judged.
 - **The gate is only as strong as the agent's hooks.** Copilot CLI, Devin and others have no adapter here; they get the git pre-push hook, which `git push --no-verify` skips, and CI.
 - **CI has a hole of its own:** whoever may edit the workflow, merge without the check, change the settings or approve decides. An agent under an owner's account with full rights can do all of that.
-- **Old tests in CI use the branch's packages.** A test tool is recognised by its name. A new version of an ordinary package, a tool with an unusual name, a library the tool depends on, or a script that an install hook reaches through another script is not reported.
+- **Old tests in CI use the branch's packages.** A test tool is recognised by its name. A new version of an ordinary package, a tool with an unusual name, a library the tool depends on, or a file that is loaded by the script of an install hook is not reported.
 - **What runs before the judge can disturb it.** An install hook of the branch runs in the same job, before `test-gate ci`. Where your project allows it, install without hooks (`npm ci --ignore-scripts`).
 - **Redaction is a safety net, not a guarantee.** These pass through:
   - a secret made of letters only, or one that does not look random, in a variable with a harmless name. In our measurement about 9% of random 16-character values passed too, longer ones less often;
-  - a value whose variable has a name that is normally public (ends in `_ID`, `SHA`, `VERSION`, `URL`, `HOST` and similar); a session id is hidden;
+  - a value whose variable has a name that is normally public (ends in `_ID`, `SHA`, `REF`, `VERSION`, `URL`, `HOST` and similar); a session id is hidden;
   - a secret that the program changes before printing it (splits it, encrypts it);
   - a secret of unknown shape that no variable or env file holds. `"redact": "strict"` hides most of those with 32 or more characters and mixed case, but no hex strings, UUIDs or letters only: they look like commits and ids. Add your own shapes to `redactPatterns`.
 

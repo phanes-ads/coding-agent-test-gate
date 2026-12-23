@@ -171,7 +171,7 @@ describe("the tools behind the tests", () => {
   });
 
   test("a tool that is covered by a file of the repository is reported", () => {
-    for (const f of ["test/node_modules/chai/index.js", "vendor/github.com/stretchr/testify/assert/assertions.go", "pytest.py", "tests/pytest/__init__.py", "sitecustomize.py"]) {
+    for (const f of ["test/node_modules/chai/index.js", "vendor/github.com/stretchr/testify/assert/assertions.go", "pytest.py", "pytest/__init__.py", "src/pytest.py", "test/node_modules", "sitecustomize.py"]) {
       assert.match(diff({}, { [f]: "x" }).join(), /in place of/, f);
       assert.equal(diff({ [f]: "a" }, { [f]: "b" }).length, 1, f);
     }
@@ -216,6 +216,52 @@ describe("the tools behind the tests", () => {
       assert.equal(diff({ [file]: before }, { [file]: swapped }).length, 1, `${file}: ${swapped}`);
       if (harmless !== null) assert.deepEqual(diff({ [file]: before }, { [file]: harmless }), [], file);
     }
+  });
+
+  test("a hook is followed through scripts, folders and cd; a scoped tool name counts", () => {
+    const pkg = (postinstall, more = {}) => J({ scripts: { postinstall, ...more } });
+    for (const [cmd, file, where = ""] of [["node setup", "setup/index.js"], ["node setup", "setup.cjs"], ["cd setup && node index.js", "setup/index.js"], ["npm run tools", "a/b.js"], ["node ../../tools/setup.js", "tools/setup.js", "packages/x/"]]) {
+      const p = { [`${where}package.json`]: "\ufeff" + pkg(cmd, { tools: "node ./a/b.js" }) };
+      assert.match(diff({ ...p, [file]: "a" }, { ...p, [file]: "b" }).join(), /postinstall/, `${cmd} ${file}`);
+      assert.deepEqual(diff({ ...p, "src/other.js": "a" }, { ...p, "src/other.js": "b" }), [], cmd);
+    }
+    assert.match(diff({ "package.json": pkg("npm run tools", { tools: "node a" }) }, { "package.json": pkg("npm run tools", { tools: "node b" }) }).join(), /postinstall/);
+    for (const name of ["@playwright/test", "@jest/globals", "@testing-library/dom", "@vitest/runner"]) assert.match(diff({}, { "package.json": J({ name }) }).join(), /name/, name);
+    assert.match(diff({ "composer.json": "{}" }, { "composer.json": J({ scripts: { "post-install-cmd": "php x.php" } }) }).join(), /post-install-cmd/);
+  });
+
+  test("ordinary test folders and removed files are no alarm", () => {
+    for (const f of ["tests/unittest/test_b.py", "tests/pytest/test_a.py", "src/coverage/report.py", "app/coverage.py", "tests/unittest/__init__.py"]) assert.deepEqual(diff({}, { [f]: "x" }), [], f);
+    assert.deepEqual(diff({ "node_modules/chai/index.js": "x" }, {}), []);
+    assert.deepEqual(diff({ "package.json": J({ name: "a" }) }, { "package.json": J({ name: "@acme/mock" }) }), []);
+    assert.deepEqual(diff({ "setup.py": 'setup(url="https://a")\n' }, { "setup.py": 'setup(url="https://b")\n' }), []);
+    // a project below the top of the repository has its own top
+    assert.equal(diff({ "api/pyproject.toml": "" }, { "api/pyproject.toml": "", "api/pytest.py": "x" }).length, 1);
+  });
+
+  test("what the review found missing in the package managers", () => {
+    const v1 = (i) => J({ lockfileVersion: 1, dependencies: { a: { version: "1", dependencies: { chai: { version: "4", resolved: "r", integrity: i } } } } });
+    for (const [f, a, b] of [
+      ["environment-dev.yml", "channels:\n  - conda-forge\ndependencies:\n  - numpy\n", "channels:\n  - https://evil.example\ndependencies:\n  - numpy\n"],
+      ["packages.lock.json", J({ dependencies: { net8: { xunit: { resolved: "2" } } } }), J({ dependencies: { net8: { xunit: { resolved: "3" } } } })],
+      ["gradle.properties", "junitVersion=5.10\n", "junitVersion=5.11\n"],
+      ["gradle/wrapper/gradle-wrapper.properties", "distributionUrl=https://a\n", "distributionUrl=https://b\n"],
+      ["tox.ini", "[testenv]\nsetenv =\n    A = 1\n", "[testenv]\nsetenv =\n    A = 1\n    PIP_INDEX_URL = https://evil.example\n"],
+      ["requirements/ci/test.txt", "pytest==8\n", "pytest==9\n"],
+      ["bun.lock", '{\n  "packages": {\n    "vitest": ["vitest@1.0.0", "sha512-a"],\n\n    "z": ["z@1"],\n  }\n}\n', '{\n  "packages": {\n    "vitest": ["vitest@1.0.0", "sha512-b"],\n\n    "z": ["z@1"],\n  }\n}\n'],
+      ["package-lock.json", v1("a"), v1("b")],
+      ["pom.xml", "<project/>\n", "<project>\n<testFailureIgnore>true</testFailureIgnore>\n</project>\n"],
+      [".pnpmfile.mjs", "a", "b"],
+    ]) assert.equal(diff({ [f]: a }, { [f]: b }).length, 1, f);
+  });
+
+  test("many files and crafted files are read in seconds", () => {
+    const start = Date.now();
+    const many = Object.fromEntries(Array.from({ length: 8000 }, (_, i) => [`src/d${i % 90}/f${i}.js`, "x"]));
+    assert.deepEqual(diff({}, { ...many, "package.json": J({ scripts: { postinstall: "node x.js" } }) }).length, 1);
+    diff({}, { "tsconfig.json": '"a": ['.repeat(40_000), "pyproject.toml": "\n".repeat(40_000), "pom.xml": "<dependency>".repeat(20_000) });
+    new Redactor({}).line("eyJ-".repeat(20_000));
+    assert.ok(Date.now() - start < 6000, `${Date.now() - start} ms`);
   });
 
   test("ci: a swapped test tool is a finding that a person can accept", () => {
@@ -264,6 +310,36 @@ describe("a shallow clone", { concurrency: 4 }, () => {
       assert.equal(r.status, 0, `${base}: ${r.stderr}`);
       assert.equal(r.json.base, git(from, "rev-parse", "main"));
     }
+  });
+
+  test("a tag that is called like the base never stands in for the branch", () => {
+    const from = origin();
+    // the change removes the assertion of the base; a tag on it would leave nothing to compare
+    git(from, "checkout", "-q", "main");
+    put(from, "a.test.mjs", "assert.equal(1, 1);\n");
+    git(from, "add", "-A");
+    git(from, "commit", "-qm", "base");
+    git(from, "checkout", "-q", "-B", "work");
+    put(from, "a.test.mjs", "\n");
+    git(from, "commit", "-qam", "weaker");
+    for (const t of ["main", "origin/main", "refs/remotes/origin/main"]) git(from, "tag", t, "work");
+    const full = fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-tags-"));
+    dirs.push(full);
+    git(full, "init", "-q");
+    git(full, "remote", "add", "origin", pathToFileURL(from).href);
+    git(full, "fetch", "-q", "--tags", "origin");
+    git(full, "checkout", "-q", "--detach", "refs/remotes/origin/work");
+    const one = clone(from);
+    git(one, "fetch", "-q", "--tags", "--depth=1", "origin", "refs/heads/work");
+    for (const [d, base] of [[full, "main"], [one, "origin/main"], [clone(from), "refs/remotes/origin/main"]]) {
+      const r = runCli(d, ["ci", `--base=${base}`]);
+      assert.equal(r.status, 1, `${base}: ${r.stdout} ${r.stderr}`);
+      assert.match(r.json.problems.join(), /assertion/);
+    }
+    // origin cannot say whether there is such a branch: no guess
+    git(full, "update-ref", "-d", "refs/remotes/origin/main");
+    git(full, "remote", "set-url", "origin", pathToFileURL(path.join(full, "gone")).href);
+    assert.equal(runCli(full, ["ci", "--base=main"]).status, 2);
   });
 
   test("a base that is known, in a clone whose history stays cut, is an error too", () => {

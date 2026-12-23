@@ -18,7 +18,7 @@ function git(cwd, args, extra) {
   const env = { ...process.env, ...extra };
   for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX", ...(extra ? [] : ["GIT_INDEX_FILE"])]) if (!extra?.[k]) delete env[k];
   // earlier steps of the job may have left hooks: they get neither a chance to run nor the token
-  delete env.GITHUB_TOKEN;
+  for (const k of ["GITHUB_TOKEN", "GH_TOKEN"]) delete env[k];
   return execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, env, maxBuffer: 256 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).toString();
 }
 
@@ -66,13 +66,15 @@ const succeeds = (root, args) => {
 };
 
 /**
- * A clone without the whole history cannot be compared: get what is missing from the remote.
- * @param {string} root @param {string} base @returns {{base: string, failed: string | null}}
+ * Finds the base, and gets what is missing of it from the remote: a clone without the whole history cannot be compared.
+ * A branch always wins over a tag of the same name, also when only the remote has the branch: whoever may push can create
+ * a tag, and git itself would prefer it.
+ * @param {string} root @param {string} base @returns {string} the commit
  */
-function completeHistory(root, base) {
+function findBase(root, base) {
   const isShallow = () => git(root, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
-  const isKnown = () => [`refs/remotes/${base}`, `refs/heads/${base}`, base].some((r) => succeeds(root, ["rev-parse", "--verify", "--quiet", `${r}^{commit}`]));
-  if (isKnown() && !isShallow()) return { base, failed: null };
+  const exists = (/** @type {string} */ ref) => succeeds(root, ["show-ref", "--verify", "--quiet", ref]);
+  const commit = (/** @type {string} */ ref) => git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).trim();
   // the checkout may have dropped its credentials; the token of the job can read
   const { GITHUB_TOKEN: token, GITHUB_SERVER_URL: server = "https://github.com" } = process.env;
   const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
@@ -82,29 +84,44 @@ function completeHistory(root, base) {
   const auth = token
     ? { GIT_CONFIG_COUNT: String(n + 2), [`GIT_CONFIG_KEY_${n}`]: header, [`GIT_CONFIG_VALUE_${n}`]: "", [`GIT_CONFIG_KEY_${n + 1}`]: header, [`GIT_CONFIG_VALUE_${n + 1}`]: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` }
     : {};
-  const fetch = (/** @type {string[]} */ ...args) => {
+  const ask = (/** @type {string[]} */ ...args) => {
     try {
-      git(root, ["fetch", "--quiet", "--no-tags", ...args], { GIT_TERMINAL_PROMPT: "0", ...auth });
-      return true;
+      return git(root, args, { GIT_TERMINAL_PROMPT: "0", ...auth });
     } catch {
-      return false;
+      throw new Error("the missing history could not be fetched from origin");
     }
   };
-  const failed = "the missing history could not be fetched from origin";
-  // a history that stays cut could give an older common commit, and with it weaker tests as the measure
-  if (isShallow() && (!fetch("--unshallow", "origin") || isShallow())) return { base, failed };
-  if (isKnown()) return { base, failed: null };
-  if (/^[0-9a-f]{40,64}$/.test(base)) return { base, failed: fetch("origin", base) ? null : failed };
-  const name = base.replace(/^refs\/(remotes\/origin|heads|tags)\//, "").replace(/^origin\//, "");
-  if (!base.startsWith("refs/tags/") && fetch("origin", `+refs/heads/${name}:refs/remotes/origin/${name}`)) return { base: `refs/remotes/origin/${name}`, failed: null };
-  if (/^(refs\/tags\/|(?!origin\/|refs\/))/.test(base) && fetch("origin", `refs/tags/${name}:refs/tags/${name}`)) return { base: `refs/tags/${name}`, failed: null };
-  return { base, failed };
-}
-
-/** The commit of the base. A branch wins over a tag of the same name: git prefers the tag, and whoever may push can create one. @param {string} root @param {string} base */
-function baseCommit(root, base) {
-  const ref = [`refs/remotes/${base}`, `refs/heads/${base}`].find((r) => succeeds(root, ["show-ref", "--verify", r])) ?? base;
-  return git(root, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+  if (isShallow()) {
+    ask("fetch", "--quiet", "--no-tags", "--unshallow", "origin");
+    // a history that stays cut could give an older common commit, and with it weaker tests as the measure
+    if (isShallow()) throw new Error("the history of origin itself is cut");
+  }
+  // git reads 40 hex digits as a commit, whatever refs are called like that
+  if (/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(base)) {
+    if (!succeeds(root, ["cat-file", "-e", `${base}^{commit}`])) ask("fetch", "--quiet", "--no-tags", "origin", base);
+    return commit(base);
+  }
+  if (base.startsWith("refs/tags/")) {
+    if (!exists(base)) ask("fetch", "--quiet", "--no-tags", "origin", `${base}:${base}`);
+    return commit(base);
+  }
+  const local = (base.startsWith("refs/") ? [base] : [`refs/remotes/${base}`, `refs/heads/${base}`, `refs/remotes/origin/${base}`]).find(exists);
+  if (local) return commit(local);
+  const name = base.replace(/^refs\/(remotes\/origin|heads)\//, "").replace(/^origin\//, "");
+  const tag = exists(`refs/tags/${base}`);
+  // an expression such as HEAD~3, or a short commit: no tag is involved
+  if (!tag && !base.startsWith("refs/") && succeeds(root, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`])) return commit(base);
+  if (!succeeds(root, ["remote", "get-url", "origin"])) {
+    if (tag) return commit(`refs/tags/${base}`);
+    throw new Error("unknown ref");
+  }
+  if (ask("ls-remote", "--heads", "origin", `refs/heads/${name}`).trim()) {
+    ask("fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${name}:refs/remotes/origin/${name}`);
+    return commit(`refs/remotes/origin/${name}`);
+  }
+  if (base !== name) throw new Error(`origin has no branch ${name}`);
+  if (!tag) ask("fetch", "--quiet", "--no-tags", "origin", `refs/tags/${base}:refs/tags/${base}`);
+  return commit(`refs/tags/${base}`);
 }
 
 /**
@@ -186,16 +203,14 @@ async function askGitHub({ root, top, base, prefix, scratch }) {
 export async function runCi({ root, base, checks = [], allowTestChanges = false }) {
   let mergeBase;
   let top;
-  /** @type {string | null} */
-  let failed = null;
   try {
     top = path.resolve(root, git(root, ["rev-parse", "--show-toplevel"]).trim());
-    ({ base, failed } = completeHistory(root, base));
-    if (failed) throw new Error(failed);
-    base = baseCommit(root, base);
+    base = findBase(root, base);
     mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
-  } catch {
-    throw new Error(`cannot compare with "${base}": not a git repository, an unknown ref, or a shallow clone${failed ? `; ${failed}` : ""} (in GitHub Actions use actions/checkout with fetch-depth: 0)`);
+  } catch (e) {
+    // what git printed is not repeated: the command line can hold a header
+    const why = /** @type {any} */ (e).status === undefined ? `; ${/** @type {Error} */ (e).message}` : "";
+    throw new Error(`cannot compare with "${base}": not a git repository, an unknown ref, or a shallow clone${why} (in GitHub Actions use actions/checkout with fetch-depth: 0)`);
   }
   const prefix = git(root, ["rev-parse", "--show-prefix"]).trim();
   const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-ci-")));
@@ -245,8 +260,12 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     if (rules && allowTestChanges) notes.push("--allow-test-changes is ignored: the base names the people who may approve, and this option is not bound to a commit");
     // read before any code of the branch runs
     const inBase = new Set(list(top, ["ls-tree", "-r", "--name-only", "-z", mergeBase]));
-    const text = (/** @type {string} */ dir, /** @type {string} */ f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), "utf8") : null);
-    const tools = dependencyChanges(list(top, ["diff", "--name-only", "--no-renames", "-z", mergeBase]), (f) => (inBase.has(f) ? text(baseTop, f) : null), (f) => text(top, f));
+    const text = (/** @type {string} */ dir, /** @type {string} */ f) => {
+      const stat = fs.lstatSync(path.join(dir, f), { throwIfNoEntry: false });
+      if (stat?.isSymbolicLink()) return `link to ${fs.readlinkSync(path.join(dir, f))}`;
+      return stat?.isFile() ? fs.readFileSync(path.join(dir, f), "utf8") : null;
+    };
+    const tools = dependencyChanges(list(top, ["diff", "--name-only", "--no-renames", "-z", mergeBase]), (f) => (inBase.has(f) ? text(baseTop, f) : null), (f) => text(top, f), list(top, ["ls-files", "-z"]));
     reviewable.push(...tools.map((t) => `the tools behind the tests were changed: ${t}`));
 
     /** @type {any[]} */

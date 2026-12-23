@@ -51,7 +51,7 @@ const SHAPES = [
   /\bdapi[a-f0-9]{32}/g, // Databricks
   /\bAGE-SECRET-KEY-1[A-Z0-9]{50,}/g,
   /(?<=\bAccountKey=)[A-Za-z0-9+/=]{40,}/g, // Azure storage
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT
+  /\beyJ[A-Za-z0-9_-]{10,2000}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT
   /(?<=:\/\/[^\s:/@]+:)[^\s@/]+(?=@)/g, // user:PASSWORD@host in a URL
   /(?<=\bBearer\s{1,8})[A-Za-z0-9._~+/=-]{8,}/gi,
   /(?<=\bauthorization\s{0,8}[:=]\s{0,8}(?:basic\s{1,8})?["']?)[A-Za-z0-9._~+/=-]{8,}/gi,
