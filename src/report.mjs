@@ -51,7 +51,7 @@ export function fitReport(result, limit) {
       const whole = all[i].context.filter((l) => !FRAME_NOISE.test(l));
       const cost = size(whole);
       const brief = tellingLines(all[i].context, 3, 240);
-      if (cost <= full) {
+      if (cost <= full && cost <= left) {
         out.failures[i].context = whole;
         full -= cost;
         left -= cost;

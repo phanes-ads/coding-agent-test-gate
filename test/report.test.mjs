@@ -47,6 +47,15 @@ test("REPORT: one enormous error message or a long tail cannot break the limit e
   assert.equal(s.evidence.at(-1), "line 4999 ąż", "the end of the output matters most");
 });
 
+test("REPORT: the limit holds for every number and size of failures", () => {
+  for (const n of [1, 3, 10, 40, 100, 300]) for (const width of [5, 80, 400]) for (const depth of [0, 2, 30]) for (const limit of [2000, 5000, 12000]) {
+    const failures = Array.from({ length: n }, (_, i) => ({ line: `FAIL case ${i} ${"n".repeat(width)}`, context: Array.from({ length: depth }, (_, k) => `${k} expected ${"x".repeat(width)}`) }));
+    const s = fitReport({ ok: false, reason: "exit code 1", counts: { ok: 0, fail: n }, failures, evidence: ["Error: " + "y".repeat(width)] }, limit);
+    assert.ok(size(s) <= limit, `${n} failures, width ${width}, depth ${depth}: ${size(s)} > ${limit}`);
+    assert.ok(s.failures.length >= 1);
+  }
+});
+
 test("REPORT: the CLI prints the short one, reportLimitBytes changes it", () => {
   const suite = 'for (let i = 0; i < 100; i++) console.log("FAIL case " + i + "\\n   expected " + i + " got " + (i + 1) + " ".repeat(100) + ".");\nprocess.exitCode = 1;\n';
   const d = makeProject({ files: { "s.mjs": suite, "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node s.mjs" } } }) } });
