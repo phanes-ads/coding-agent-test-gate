@@ -91,8 +91,10 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
   /** @type {string[]} */
   const evidence = [];
   // node:test says only 'test failed' about a file that did not load; the real error stands elsewhere in the output
-  const bare = failures.some((f) => f.context.every((l) => /^\s*('test failed')?\s*$/.test(l)));
-  if (!ok && (failures.length === 0 || (parsed && bare))) {
+  const isBare = (/** @type {{context: string[]}} */ f) => f.context.every((l) => /^\s*('test failed')?\s*$/.test(l));
+  // a linter prints its findings first and the line with the mark last ("✖ 2 problems"): what explains it stands above
+  const summaryOnly = !parsed && failures.length > 0 && failures.every(isBare);
+  if (!ok && (failures.length === 0 || summaryOnly || (parsed && failures.some(isBare)))) {
     const seen = new Set();
     lines.forEach((l, i) => {
       if (!ERROR_WORDS.test(l)) return;
@@ -104,6 +106,10 @@ export function analyze({ text, code, signal = null, timedOut = false, timeoutMs
       }
     });
     if (!failures.length) evidence.push("--- tail ---", ...lines.slice(-tailLines));
+    else if (summaryOnly) {
+      const from = Math.max(0, lines.length - tailLines);
+      evidence.push(...lines.slice(from).filter((l, i) => l.trim() && !seen.has(from + i)));
+    }
   }
 
   return {

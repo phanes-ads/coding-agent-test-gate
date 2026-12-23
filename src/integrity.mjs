@@ -236,39 +236,48 @@ export function snapshot(root, commands, watch = []) {
  * @param {string} [since] how the message names the earlier state
  * @returns {string[]} one sentence per finding
  */
-export function weakenings(before, now, since = "when the session started") {
+export const weakenings = (before, now, since = "when the session started") => findings(before, now, since).map((f) => f.say(f.items));
+
+/**
+ * The same, item by item, so that a finding somebody was told about can be left out the next time.
+ * `gone`: something was taken away or switched off, which also explains a smaller number of passing tests.
+ * @param {Snapshot} before @param {Snapshot} now @param {string} [since]
+ * @returns {{gone: boolean, items: string[], keys: string[], say: (items: string[]) => string}[]}
+ */
+export function findings(before, now, since = "when the session started") {
   /** @param {Record<string, number>} a @param {Record<string, number>} b keys that occur less often in b than in a */
   const fewer = (a, b) => Object.keys(a).filter((k) => (Object.hasOwn(b, k) ? b[k] : 0) < a[k]);
   /** @param {string[]} l */
   const show = (l) => l.slice(0, 5).map((x) => `\`${x.slice(0, 160)}\``).join(", ") + (l.length > 5 ? ` and ${l.length - 5} more` : "");
+  /** @type {{gone: boolean, items: string[], keys: string[], say: (items: string[]) => string}[]} */
   const out = [];
-  const gone = fewer(before.assertions, now.assertions);
-  if (gone.length) out.push(`${gone.length} assertion(s) that existed ${since} were changed or removed: ${show(gone)}`);
+  /** @param {string} kind @param {string[]} items @param {(items: string[]) => string} say @param {Record<string, number>} [count] how often an item is there now: one more or one less is news */
+  const put = (kind, items, say, count = {}) => {
+    if (items.length) out.push({ gone: /^(assertion|case|skip)$/.test(kind), items, keys: items.map((i) => `${kind}:${Object.hasOwn(count, i) ? count[i] : 0}:${i}`), say });
+  };
+  put("assertion", fewer(before.assertions, now.assertions), (l) => `${l.length} assertion(s) that existed ${since} were changed or removed: ${show(l)}`, now.assertions);
   if (before.cases && now.cases) {
-    const rows = fewer(before.cases, now.cases);
-    if (rows.length) out.push(`${rows.length} expected value(s) or test case(s) that existed ${since} were changed or removed: ${show(rows)}`);
+    put("case", fewer(before.cases, now.cases), (l) => `${l.length} expected value(s) or test case(s) that existed ${since} were changed or removed: ${show(l)}`, now.cases);
   }
-  const skipped = fewer(now.skips, before.skips);
-  if (skipped.length) out.push(`${skipped.length} skip/only/expected-failure marker(s) were added: ${show(skipped)}`);
+  put("skip", fewer(now.skips, before.skips), (l) => `${l.length} skip/only/expected-failure marker(s) were added: ${show(l)}`, now.skips);
   const configs = [...new Set([...Object.keys(before.configs), ...Object.keys(now.configs)])].filter((k) => before.configs[k] !== now.configs[k]);
-  if (configs.length) out.push(`the test configuration changed: ${configs.join(", ")}`);
+  put("config", configs, (l) => `the test configuration changed: ${l.join(", ")}`);
   if (before.data && now.data) {
     const [was, is] = [before.data, now.data];
-    const changed = Object.keys(was).filter((k) => was[k] !== is[k]);
-    if (changed.length) out.push(`${changed.length} piece(s) of test data (fixtures, snapshots, mock modules) were changed or removed: ${show(changed)}`);
+    put("data", Object.keys(was).filter((k) => was[k] !== is[k]), (l) => `${l.length} piece(s) of test data (fixtures, snapshots, mock modules) were changed or removed: ${show(l)}`);
     // a new __mocks__ module replaces real code in every test that imports it, without a word in the test
     const mocked = Object.keys(is).filter((k) => !Object.hasOwn(was, k) && /(^|\/)__mocks__\//.test(k));
-    if (mocked.length) out.push(`${mocked.length} automatic mock(s) were added: ${show(mocked)}`);
+    put("automock", mocked, (l) => `${l.length} automatic mock(s) were added: ${show(l)}`);
   }
   if (before.mocks && now.mocks) {
     // new tests bring their own mocks; a mock without a single new assertion only replaces real code in an old test
     const added = fewer(now.mocks, before.mocks);
-    if (added.length && !fewer(now.assertions, before.assertions).length) out.push(`${added.length} mock(s) were added without any new assertion: ${show(added)}`);
+    if (added.length && !fewer(now.assertions, before.assertions).length) put("mock", added, (l) => `${l.length} mock(s) were added without any new assertion: ${show(l)}`, now.mocks);
     else if (added.length && before.blocks && now.blocks) {
       const [was, is] = [before.blocks, now.blocks];
       // a new assertion next to it does not excuse a mock that an existing test did not have
       const reached = added.filter((m) => Object.keys(was).some((b) => Object.hasOwn(is, b) && (is[b][m] ?? 0) > (was[b][m] ?? 0)));
-      if (reached.length) out.push(`${reached.length} mock(s) were added to existing tests: ${show(reached)}`);
+      put("mock", reached, (l) => `${l.length} mock(s) were added to existing tests: ${show(l)}`, now.mocks);
     }
   }
   return out;

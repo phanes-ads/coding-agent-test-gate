@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { analyze } from "./analyze.mjs";
-import { computeTreeHash } from "./hash.mjs";
+import { computeTreeHash, tracked } from "./hash.mjs";
 import { withLock } from "./lock.mjs";
 import { Capture, knownValues } from "./output.mjs";
 import { sign, verify } from "./seal.mjs";
@@ -52,6 +52,61 @@ const changedFiles = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter((
 /** @param {string[] | undefined} files */
 const written = (files) => (files?.length ? `${files.slice(0, 5).join(", ")}${files.length > 5 ? ` and ${files.length - 5} more` : ""} changed while the check was running` : "the tree changed while the check was running");
 const ADVICE = "if the check writes such files itself, add them to .gitignore; then run it again";
+const ADVICE_TRACKED = "somebody edited it meanwhile, or the check itself rewrites it (a formatter): run the formatter first, then the check again";
+
+/** Logs that stay when a new one is written, and entries of the cache. */
+const KEEP_LOGS = 50;
+const KEEP_RESULTS = 100;
+
+/** Creates the logs folder. A new one ignores itself, so that it never shows up in `git status`. @param {string} dir */
+function makeLogsDir(dir) {
+  if (fs.mkdirSync(dir, { recursive: true }) === undefined) return;
+  try {
+    fs.writeFileSync(path.join(dir, ".gitignore"), "*\n", { flag: "wx" });
+  } catch {
+    // another run was first
+  }
+}
+
+/** Removes old logs, except those a stored result points to. Never throws. @param {string} dir @param {any} last */
+function pruneLogs(dir, last) {
+  try {
+    const used = new Set(Object.values(last.results ?? {}).map((/** @type {any} */ r) => String(r?.logPath).split("/").pop()));
+    const logs = fs.readdirSync(dir).filter((f) => /^\d{4}-\d\d-\d\dT[\d-]+Z-.*\.log$/.test(f)).sort().reverse();
+    for (const f of logs.slice(KEEP_LOGS)) if (!used.has(f)) fs.rmSync(path.join(dir, f), { force: true });
+  } catch {
+    // housekeeping only
+  }
+}
+
+/** A failing test's name without its duration or number. @param {string} line */
+export const label = (line) => line.replace(/\s*\([\d.]+\s*m?s\)/g, "").replace(/^not ok \d+/, "not ok").replace(/^\d+\) /, "").trim();
+
+/** @param {string} logsDir @param {any} check */
+const runningPath = (logsDir, check) => path.join(logsDir, `running-${crypto.createHash("sha256").update(keyOf(check)).digest("hex").slice(0, 12)}.json`);
+
+/**
+ * The run of this check that is going on right now on exactly this tree, or null.
+ * @param {string} logsDir @param {any} check @param {string} treeHash
+ * @returns {{pid: number, treeHash: string, startedAt: number, limit: number, by?: string} | null}
+ */
+function running(logsDir, check, treeHash) {
+  try {
+    const r = JSON.parse(fs.readFileSync(runningPath(logsDir, check), "utf8"));
+    if (r.treeHash !== treeHash || !Number.isInteger(r.pid) || !(r.pid > 0) || !(Date.now() < r.startedAt + r.limit + 10_000)) return null;
+    process.kill(r.pid, 0);
+    return r;
+  } catch (e) {
+    // EPERM: it lives, but belongs to somebody else; then its result cannot be waited for either
+    return null;
+  }
+}
+
+/** Seconds since the check was started on the current tree, when it is still running. @param {{root: string, config: import("./config.mjs").Config, check: any, treeHash: string}} args @returns {number | null} */
+export function runningFor({ root, config, check, treeHash }) {
+  const r = running(paths(config, root).logsDir, check, treeHash);
+  return r ? Math.round((Date.now() - r.startedAt) / 1000) : null;
+}
 
 /** Writes the cache atomically (a reader never sees half a file). @param {string} p @param {any} data */
 function writeLast(p, data) {
@@ -93,7 +148,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
   // a mistyped --cwd must be an error, not a freshly created folder in which the command then "passes"
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`working directory does not exist: ${root}`);
   const { logsDir, lastPath } = paths(config, root);
-  fs.mkdirSync(logsDir, { recursive: true });
+  makeLogsDir(logsDir);
   const limit = timeoutMs ?? check.timeoutMs ?? config.timeoutMs;
   /** @type {Map<string, string>} */
   const filesBefore = new Map();
@@ -102,6 +157,27 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
   const cached = ownResult(last, keyOf(check));
   // only a PASS is served from the cache: a failure (a flaky test, a service that was down) gets a fresh run
   if (!force && cached?.ok === true && cacheIsValid(cached, check, treeHash, last)) return { ...cached, cached: true };
+
+  // the same check on the same code is running already (the agent sent it to the background): wait for its result
+  if (!force) {
+    const since = new Date().toISOString();
+    let other = running(logsDir, check, treeHash);
+    if (other && other.by === by) {
+      while (other) {
+        await new Promise((r) => setTimeout(r, 200));
+        other = running(logsDir, check, treeHash);
+      }
+      const now = readLast(lastPath);
+      const done = ownResult(now, keyOf(check));
+      if (done?.treeHash === treeHash && done.finishedAt >= since && done.completed && verify(done, true)) return { ...done, waited: true };
+    }
+  }
+  const mark = runningPath(logsDir, check);
+  try {
+    fs.writeFileSync(mark, JSON.stringify({ pid: process.pid, treeHash, startedAt: Date.now(), limit, by }));
+  } catch {
+    // nobody can wait for this run then
+  }
 
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   // Windows forbids some characters in file names; a colon would even open an NTFS alternate data stream.
@@ -113,6 +189,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
   const child = spawn(check.cmd, {
     cwd: root,
     shell: true,
+    stdio: ["ignore", "pipe", "pipe"], // nobody can answer a check that asks something: it gets the end of the input
     detached: !win, // own process group on POSIX so the whole tree can be killed
     env: { ...process.env, FORCE_COLOR: "0", CI: process.env.CI || "1" },
     windowsHide: true,
@@ -150,6 +227,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
     const interrupts = /** @type {NodeJS.Signals[]} */ (["SIGINT", "SIGTERM", "SIGHUP"]);
     const onInterrupt = (/** @type {NodeJS.Signals} */ sig) => {
       killTree();
+      fs.rmSync(mark, { force: true });
       process.exit(128 + (sig === "SIGINT" ? 2 : sig === "SIGHUP" ? 1 : 15));
     };
     for (const sig of interrupts) process.once(sig, onInterrupt);
@@ -180,6 +258,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
       const text = capture.text();
       const verdict = analyze({ text, code, signal, timedOut, timeoutMs: limit, check, options: config, omittedBytes: capture.omittedBytes });
       const touched = changedMeanwhile();
+      const advice = touched && tracked(root, touched.slice(0, 5)).length ? ADVICE_TRACKED : ADVICE;
       const result = {
         command: check.cmd,
         name: check.name,
@@ -192,9 +271,11 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         finishedAt: new Date().toISOString(),
         completed: !timedOut && !signal,
         // an edit made while the check ran: nobody can say which version was tested
-        ...(touched ? { treeChanged: true, changedFiles: touched.slice(0, 20), notProof: `${written(touched)}, so this result does not count as proof: ${ADVICE}` } : {}),
+        ...(touched ? { treeChanged: true, changedFiles: touched.slice(0, 20), notProof: `${written(touched)}, so this result does not count as proof: ${advice}`, advice } : {}),
         ...(ruleOf(check) ? { rule: ruleOf(check) } : {}),
         ...(by ? { by } : {}),
+        // the names of the failing tests, signed: with them the gate can tell old failures from new ones
+        ...(!verdict.ok && verdict.format && !timedOut && !signal && verdict.failures.length ? { failing: verdict.failures.map((/** @type {any} */ f) => label(f.line)) } : {}),
         cached: false,
       };
       // red, then green, and not a character of the project changed in between: the green one is luck until proven otherwise.
@@ -210,8 +291,16 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         const fresh = readLast(lastPath);
         fresh.results = fresh.results || {};
         fresh.results[keyOf(check)] = result;
+        const old = Object.keys(fresh.results).sort((a, b) => String(fresh.results[b]?.finishedAt).localeCompare(String(fresh.results[a]?.finishedAt))).slice(KEEP_RESULTS);
+        for (const k of old) delete fresh.results[k];
         writeLast(lastPath, fresh);
+        pruneLogs(logsDir, fresh);
       });
+      try {
+        if (JSON.parse(fs.readFileSync(mark, "utf8")).pid === process.pid) fs.rmSync(mark, { force: true });
+      } catch {
+        // gone, or taken over by a later run
+      }
       if (!stored.locked) result.notStored = "another process held the lock of the cache; this result is not a stored proof, run the check again";
       resolve(result);
     }
@@ -230,7 +319,7 @@ export function checkStatus({ root, config, check, allowUnsigned = false }) {
   const valid = !!(e && cacheIsValid(e, check, current, last, allowUnsigned) && e.ok === true);
   let reason = null;
   if (!e) reason = "no cached result";
-  else if (e.treeChanged && e.ok) reason = `${written(e.changedFiles)}, so its result is no proof: ${ADVICE}`;
+  else if (e.treeChanged && e.ok) reason = `${written(e.changedFiles)}, so its result is no proof: ${e.advice ?? ADVICE}`;
   else if (e.treeHash !== current) reason = "tree changed since the run";
   else if (e.unsigned === true && e.sig === undefined && !allowUnsigned) reason = "the run could not sign its result (it ran in a sandbox that hides the key); run the check again outside it";
   else if (e.rule !== ruleOf(check) || !verify(e, allowUnsigned)) reason = "the stored result has no valid signature (it was not written by test-gate on this machine); run the check again";
@@ -260,6 +349,37 @@ export function lastResult({ root, config, check }) {
   return ownResult(readLast(lastPath), keyOf(check)) ?? null;
 }
 
+/** Keeps what a check said about the code of an earlier commit. @param {{root: string, config: import("./config.mjs").Config, check: any, commit: string, result: any}} args */
+export function storeBefore({ root, config, check, commit, result }) {
+  const { logsDir, lastPath } = paths(config, root);
+  makeLogsDir(logsDir);
+  /** @type {any} */
+  const entry = { command: check.cmd, name: check.name, before: commit, treeHash: `before ${commit}`, ok: result.ok, reason: result.reason, exitCode: result.exitCode, format: result.format, counts: result.counts, completed: result.completed, finishedAt: result.finishedAt, ...(ruleOf(check) ? { rule: ruleOf(check) } : {}), failing: result.failing ?? [] };
+  entry.sig = sign(entry);
+  if (entry.sig === undefined) entry.unsigned = true;
+  const r = withLock(lastPath, () => {
+    const last = readLast(lastPath);
+    last.before = { ...last.before, [keyOf(check)]: entry };
+    writeLast(lastPath, last);
+  });
+  if (!r.locked) throw new Error(`another process holds ${lastPath}.lock; nothing was stored, try again`);
+  const { sig: _sig, ...shown } = entry;
+  return shown;
+}
+
+/** What `storeBefore` kept for this commit; null when there is nothing that can be trusted. @param {{root: string, config: import("./config.mjs").Config, check: any, commit: string, allowUnsigned?: boolean}} args @returns {any} */
+export function readBefore({ root, config, check, commit, allowUnsigned = false }) {
+  const all = readLast(paths(config, root).lastPath).before;
+  const e = all && Object.hasOwn(all, keyOf(check)) ? all[keyOf(check)] : null;
+  return e && e.treeHash === `before ${commit}` && e.rule === ruleOf(check) && e.completed === true && Array.isArray(e.failing) && verify(e, allowUnsigned) ? e : null;
+}
+
+/** The names of the tests that failed in the last run, when that run judged exactly this tree and can be trusted. @param {{root: string, config: import("./config.mjs").Config, check: any, treeHash: string, allowUnsigned?: boolean}} args @returns {{failing: string[], ok: number} | null} */
+export function failingNow({ root, config, check, treeHash, allowUnsigned = false }) {
+  const e = lastResult({ root, config, check });
+  return e && !e.ok && e.treeHash === treeHash && !e.treeChanged && e.completed && Array.isArray(e.failing) && verify(e, allowUnsigned) ? { failing: e.failing, ok: e.counts?.ok ?? 0 } : null;
+}
+
 /**
  * Marks every cached result as stale (call it from a hook after something that can change the tree
  * without a visible diff). The next run re-executes.
@@ -267,7 +387,7 @@ export function lastResult({ root, config, check }) {
  */
 export function markStale({ root, config }) {
   const { logsDir, lastPath } = paths(config, root);
-  fs.mkdirSync(logsDir, { recursive: true });
+  makeLogsDir(logsDir);
   const r = withLock(lastPath, () => {
     const last = readLast(lastPath);
     last.staleSince = new Date().toISOString();

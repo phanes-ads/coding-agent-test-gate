@@ -78,23 +78,97 @@ function hashEntry(h, abs) {
 const posix = (p) => p.split(path.sep).join("/");
 
 /**
+ * Which files `ignoreFiles` leaves out of the fingerprint. A pattern without a slash is a name in any folder (`*.md`),
+ * one with a slash starts at the project (`docs/**`, `docs/`); `*` stays in one folder, `**` does not.
+ * @param {string[]} [patterns] @returns {(file: string) => boolean}
+ */
+export function ignorer(patterns = []) {
+  const all = patterns.map((p) => {
+    const rel = p.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/\/$/, "/**");
+    const body = rel.split(/(\*\*\/|\*\*|\*|\?)/).map((x) => ({ "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]" })[x] ?? x.replace(/[.+^${}()|[\]\\]/g, "\\$&")).join("");
+    return new RegExp(`^${/\//.test(p) ? "" : "(?:.*/)?"}${body}$`);
+  });
+  // the gate's own config always counts
+  return (file) => all.length > 0 && !/(^|\/)test-gate\.config\.json$/.test(file) && all.some((re) => re.test(file));
+}
+
+/**
  * Does the working tree have uncommitted changes (the logs directory excluded)?
  * @param {string} root
- * @param {{logsDir: string}} config
+ * @param {{logsDir: string, ignoreFiles?: string[]}} config
  * @returns {boolean|null} null when `root` is not a git work tree (the question has no answer there)
  */
 export function isDirty(root, config) {
+  const files = uncommitted(root, config);
+  return files === null ? null : files.length > 0;
+}
+
+/** The files that differ from the last commit, new ones included. Null when `root` is not a git work tree. @param {string} root @param {{logsDir: string, ignoreFiles?: string[]}} config @returns {string[] | null} */
+export function uncommitted(root, config) {
   if (!isGitWorkTree(root) || rootIsIgnored(root)) return null;
   const logsRel = posix(path.relative(root, path.resolve(root, config.logsDir)));
+  const ignored = ignorer(config.ignoreFiles);
   // unlike ls-files, `git status --porcelain` names every file from the top of the repository
   const prefix = git(root, ["rev-parse", "--show-prefix"]).toString().trim();
-  const entries = git(root, ["status", "--porcelain", "-z", "--untracked-files=all", "--", "."])
+  const entries = git(root, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", "."])
     .toString()
     .split("\0")
     .filter(Boolean)
     .map((e) => e.slice(3))
     .map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f));
-  return entries.some((p) => !(logsRel && (p === logsRel || p.startsWith(logsRel + "/"))));
+  return entries.filter((p) => !(logsRel && (p === logsRel || p.startsWith(logsRel + "/"))) && !ignored(p));
+}
+
+/** Which of these files git tracks. @param {string} root @param {string[]} files @returns {string[]} */
+export function tracked(root, files) {
+  try {
+    return files.length ? git(root, ["--literal-pathspecs", "ls-files", "-z", "--", ...files]).toString().split("\0").filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The current commit; null without git or without a commit. @param {string} root @returns {string | null} */
+export function headCommit(root) {
+  try {
+    return git(root, ["rev-parse", "--verify", "HEAD^{commit}"]).toString().trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Does the project folder have the same content in two commits? @param {string} root @param {string} a @param {string} b */
+export function sameContent(root, a, b) {
+  try {
+    const prefix = git(root, ["rev-parse", "--show-prefix"]).toString().trim().replace(/\/$/, "");
+    const tree = (/** @type {string} */ c) => git(root, ["rev-parse", "--verify", `${c}:${prefix}`]).toString().trim();
+    return tree(a) === tree(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How git itself moved the branch since a moment: a pull, a merge, a rebase, another branch. What came with it was not
+ * written in this session.
+ * @param {string} root @param {number} ms @returns {string[]} such as "pull: Fast-forward"
+ */
+export function movedSince(root, ms) {
+  try {
+    const second = Math.floor(ms / 1000);
+    const rows = git(root, ["log", "-g", "-n", "200", "--date=unix", "--format=%gd%x09%gs", "HEAD"]).toString().split("\n");
+    const out = rows.map((l) => l.match(/@\{(\d+)\}\t(.*)$/)).filter((m) => m !== null && Number(m[1]) >= second).map((m) => /** @type {RegExpMatchArray} */ (m)[2]);
+    return [...new Set(out.filter((s) => /^(pull|merge|rebase|checkout)\b/.test(s)).map((s) => s.slice(0, 80)))].slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
+/** What stands next to a project folder in the current commit, on every level up to the top of the repository. @param {string} root @param {string} prefix @returns {string} */
+function neighbours(root, prefix) {
+  const top = path.resolve(git(root, ["rev-parse", "--show-toplevel"]).toString().trim());
+  const parts = prefix.split("/").filter(Boolean);
+  return parts.map((own, i) => git(top, ["ls-tree", "-z", `HEAD:${parts.slice(0, i).join("/")}`]).toString().split("\0").filter((l) => l.slice(l.indexOf("\t") + 1) !== own).join("\0")).join("\0\0");
 }
 
 /** When the current commit was made, in milliseconds; null without git or without a commit. @param {string} root */
@@ -189,10 +263,10 @@ export function foldersWith(root, name) {
 }
 
 /**
- * @param {string} dir @param {string} root @param {string} logsRel
+ * @param {string} dir @param {string} root @param {string} logsRel @param {(file: string) => boolean} [ignored]
  * @returns {string[]} relative posix paths, sorted
  */
-function walk(dir, root, logsRel) {
+function walk(dir, root, logsRel, ignored = () => false) {
   /** @type {string[]} */
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -200,8 +274,8 @@ function walk(dir, root, logsRel) {
     const rel = posix(path.relative(root, abs));
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name) || rel === logsRel) continue;
-      out.push(...walk(abs, root, logsRel));
-    } else if (entry.isFile() || entry.isSymbolicLink()) {
+      out.push(...walk(abs, root, logsRel, ignored));
+    } else if ((entry.isFile() || entry.isSymbolicLink()) && !ignored(rel)) {
       out.push(rel);
     }
   }
@@ -221,11 +295,12 @@ function digestEntry(abs) {
  * submodules, untracked nested repositories, and files flagged assume-unchanged or skip-worktree.
  * @param {string} root @param {string} logsRel
  * @param {Map<string, string>} [files] collects "path -> mode + content id"
+ * @param {(file: string) => boolean} [ignored]
  * @returns {string}
  */
-function gitContent(root, logsRel, files = new Map()) {
+function gitContent(root, logsRel, files = new Map(), ignored = () => false) {
   const list = (/** @type {string[]} */ args) => git(root, args).toString().split("\0").filter(Boolean);
-  const inLogs = (/** @type {string} */ f) => !!logsRel && (f === logsRel || f.startsWith(logsRel + "/"));
+  const inLogs = (/** @type {string} */ f) => (!!logsRel && (f === logsRel || f.startsWith(logsRel + "/"))) || ignored(f);
   /** @type {Map<string, string>} path -> mode, for files whose content must be read from disk */
   const read = new Map();
 
@@ -299,29 +374,32 @@ function gitContent(root, logsRel, files = new Map()) {
  * not ignore, plus `hashFiles` (lock files, `.env` files, anything you add) and the environment variables in `hashEnv`.
  * The same fingerprint means the same code, so a cached verdict can be trusted; any edit changes it, a commit of the same
  * content does not. Outside a git repository the whole tree is hashed instead.
- * The logs directory is excluded, otherwise every run would invalidate its own cache.
+ * The logs directory is excluded, otherwise every run would invalidate its own cache; so is what `ignoreFiles` names.
  * @param {string} root
- * @param {{logsDir: string, hashFiles: string[], hashEnv?: string[]}} config
+ * @param {{logsDir: string, hashFiles: string[], hashEnv?: string[], ignoreFiles?: string[]}} config
  * @param {Map<string, string>} [files] collects what every file contributed, to name the ones that changed (git only)
  * @returns {string} hex sha256
  */
 export function computeTreeHash(root, config, files) {
   const h = crypto.createHash("sha256");
   const logsRel = posix(path.relative(root, path.resolve(root, config.logsDir)));
+  const ignored = ignorer(config.ignoreFiles);
+  if (config.ignoreFiles?.length) h.update(`IGNORE=${JSON.stringify(config.ignoreFiles)}\n`);
 
   if (isGitWorkTree(root) && !rootIsIgnored(root)) {
-    h.update("MODE=git\n" + gitContent(root, logsRel, files));
-    // A project in a subfolder of a repository can depend on its neighbours: a new commit there counts too.
-    if (git(root, ["rev-parse", "--show-prefix"]).toString().trim()) {
+    h.update("MODE=git\n" + gitContent(root, logsRel, files, ignored));
+    // A project in a subfolder of a repository can depend on its neighbours: a commit that changes them counts too.
+    const prefix = git(root, ["rev-parse", "--show-prefix"]).toString().trim();
+    if (prefix) {
       try {
-        h.update("\nHEAD=" + git(root, ["rev-parse", "HEAD"]).toString());
+        h.update("\nNEXT=" + neighbours(root, prefix));
       } catch {
         // a repository without commits is still a valid, hashable state
       }
     }
   } else {
     h.update("MODE=files");
-    for (const f of walk(root, root, logsRel)) {
+    for (const f of walk(root, root, logsRel, ignored)) {
       h.update("\nF=" + f + "\n");
       hashEntry(h, path.join(root, f));
     }

@@ -8,7 +8,7 @@ import { CONFIG_FILE, loadConfig, mustBeDefined, requiredChecks, resolveCheck } 
 import { connect, notChecked, pullRequest, readApproval, readSettings } from "./github.mjs";
 import { dependencyChanges } from "./deps.mjs";
 import { isTestAsset, namedFiles, snapshot, weakenings } from "./integrity.mjs";
-import { runCheck } from "./run.mjs";
+import { label, runCheck } from "./run.mjs";
 
 /** Installed dependencies: git ignores them, the tests need them. They are linked, never copied. */
 const DEPENDENCIES = new Set(["node_modules", ".venv", "venv", "vendor"]);
@@ -26,7 +26,7 @@ function git(cwd, args, extra) {
 const list = (root, args) => git(root, args).split("\0").filter(Boolean);
 
 /** Writes the tree of a commit into `to`, without touching the project's index or its list of work trees. @param {string} top @param {string} ref @param {string} to @param {string} scratch */
-function exportTree(top, ref, to, scratch) {
+export function exportTree(top, ref, to, scratch) {
   const index = { GIT_INDEX_FILE: path.join(scratch, `index-${path.basename(to)}`) };
   git(top, ["read-tree", ref], index);
   git(top, ["checkout-index", "-a", "-f", `--prefix=${to.split(path.sep).join("/")}/`], index);
@@ -39,7 +39,7 @@ function copy(from, to) {
 }
 
 /** Links the dependencies and copies the .env files that git ignores. @param {string} top @param {string} to @param {string[]} links collects what was linked */
-function bringIgnored(top, to, links) {
+export function bringIgnored(top, to, links) {
   for (const entry of list(top, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])) {
     const rel = entry.replace(/\/$/, "");
     const base = rel.split("/").pop() || "";
@@ -291,7 +291,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
       }
       if (baseDefs[n]) {
         const now = checkDefinition(config, n, root);
-        if (JSON.stringify(now) !== JSON.stringify(baseDefs[n])) reviewable.push(`check ${n} was rewritten: was ${JSON.stringify({ cmd: baseDefs[n].cmd, scripts: baseDefs[n].scripts })}, now ${JSON.stringify({ cmd: now.cmd, scripts: now.scripts })}`);
+        if (JSON.stringify(now) !== JSON.stringify(baseDefs[n])) reviewable.push(`check ${n} was rewritten: was ${JSON.stringify({ cmd: baseDefs[n].cmd, scripts: baseDefs[n].scripts })}, now ${JSON.stringify({ cmd: now.cmd, scripts: now.scripts })}${JSON.stringify(now.ignoreFiles) === JSON.stringify(baseDefs[n].ignoreFiles) ? "" : ` (ignoreFiles was ${JSON.stringify(baseDefs[n].ignoreFiles ?? [])}, now ${JSON.stringify(now.ignoreFiles ?? [])})`}`);
       }
       const r = await runCheck({ root, config, check: resolveCheck(config, [n]), force: true });
       results.push(short(r));
@@ -368,9 +368,6 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     }
   }
 }
-
-/** A failing test's name without its duration or number. @param {string} line */
-const label = (line) => line.replace(/\s*\([\d.]+\s*m?s\)/g, "").replace(/^not ok \d+/, "not ok").replace(/^\d+\) /, "").trim();
 
 /** The part of the verdict a person has to act on, for the log of the job. @param {{problems: string[], accepted: string[], approval: any, settings: any[] | null, notes: string[]}} r */
 export function explain({ problems, accepted, approval, settings, notes }) {

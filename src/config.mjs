@@ -37,6 +37,7 @@ export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8").repla
  * @property {{checks?: string[], strict?: boolean, assertions?: boolean, run?: boolean, watch?: string[]}} [stopGate]  Checks the Stop hook requires a valid PASS for.
  *   `assertions: false` switches off the comparison of assertions, skip markers and test configuration with the session start.
  * @property {string[]} hashFiles        Files and folders folded into the tree hash when they exist, even when git ignores them.
+ * @property {string[]} [ignoreFiles]    Files that no check depends on (`*.md`, `docs/**`): editing them does not call for a new run.
  * @property {string[]} hashEnv          Environment variables folded into the tree hash (only a hash of the value is stored).
  * @property {Record<string, Check>} checks
  * @property {ApprovalRules} [approval]     Who may accept changed tests in CI; read from the base, never from the branch.
@@ -80,6 +81,7 @@ export const DEFAULTS = Object.freeze({
     ".env.test.local",
   ],
   hashEnv: [],
+  ignoreFiles: [],
   checks: {},
 });
 
@@ -153,6 +155,7 @@ export function validateConfig(user) {
       }
   }
   if (user.hashFiles !== undefined && !(Array.isArray(user.hashFiles) && user.hashFiles.every((/** @type {any} */ f) => typeof f === "string"))) errs.push("hashFiles must be an array of file names");
+  if (user.ignoreFiles !== undefined && !(Array.isArray(user.ignoreFiles) && user.ignoreFiles.every((/** @type {any} */ f) => typeof f === "string" && f.trim() && !f.startsWith("!")))) errs.push("ignoreFiles must be an array of file patterns (without !)");
   if (user.hashEnv !== undefined && !(Array.isArray(user.hashEnv) && user.hashEnv.every((/** @type {any} */ f) => typeof f === "string"))) errs.push("hashEnv must be an array of variable names");
   if (user.stopGate !== undefined) {
     if (!isObject(user.stopGate)) errs.push("stopGate must be an object");

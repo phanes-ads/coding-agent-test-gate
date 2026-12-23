@@ -4,9 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CONFIG_FILE, loadConfig, readJson, requiredChecks, resolveCheck } from "./config.mjs";
-import { branchBefore, computeTreeHash, exportFolder, repositoryOf } from "./hash.mjs";
+import { branchBefore, computeTreeHash, exportFolder, headCommit, repositoryOf } from "./hash.mjs";
 import { snapshot } from "./integrity.mjs";
-import { lastResult } from "./run.mjs";
+import { failingNow, lastResult } from "./run.mjs";
 import { stateDir } from "./seal.mjs";
 
 /**
@@ -31,7 +31,9 @@ import { stateDir } from "./seal.mjs";
  * @property {boolean} [late]                  recorded by a later prompt because the session had none: earlier changes are not covered
  * @property {import("./integrity.mjs").Snapshot} [integrity]  assertions, skip markers and test configuration
  * @property {string[]} [watch]                 stopGate.watch when the session started
- * @property {Record<string, number>} counts   check name -> passing tests of its last PASS before the session
+ * @property {Record<string, number>} counts   check name -> passing tests, when the state at the start had a PASS
+ * @property {string|null} [head]              the commit at the start
+ * @property {Record<string, {failing: string[], ok: number}>} [red]  check name -> tests that failed on the state at the start, when that is known
  */
 
 /** The source of a baseline for a worktree that is older than the session: it can hold changes of the user that no commit shows. */
@@ -208,7 +210,37 @@ export function checkDefinition(config, name, root) {
     failLine: c.failLine ?? config.failLine ?? null,
     format: c.format ?? config.format ?? null,
     allowNoTests: c.allowNoTests ?? config.allowNoTests ?? null,
+    // an ignored file can be edited without a new run, so this belongs to what a pass means
+    ...(config.ignoreFiles?.length ? { ignoreFiles: config.ignoreFiles } : {}),
   };
+}
+
+/** What is different between two definitions of a check, in words. @param {any} was @param {any} now @returns {string} */
+export function definitionChange(was, now) {
+  const say = (/** @type {any} */ v) => JSON.stringify(v ?? null);
+  const out = [];
+  if (was.cmd !== now?.cmd) out.push(`was ${say(was.cmd)}, now ${say(now?.cmd)}`);
+  const scripts = [...new Set([...Object.keys(was.scripts ?? {}), ...Object.keys(now?.scripts ?? {})])];
+  for (const k of scripts) if (now && was.scripts?.[k] !== now.scripts?.[k]) out.push(`script "${k}" in package.json was ${say(was.scripts?.[k])}, now ${say(now.scripts?.[k])}`);
+  for (const k of ["expectSummary", "okLine", "failLine", "format", "allowNoTests", "ignoreFiles"]) if (now && say(was[k]) !== say(now[k])) out.push(`${k} was ${say(was[k])}, now ${say(now[k])}`);
+  return out.join("; ") || `was ${say(was.cmd)}, now ${say(now?.cmd)}`;
+}
+
+/** The last session the hooks saw in this project. @param {string} root @returns {{at: string, plugin: boolean} | null} */
+export function lastSession(root) {
+  const own = baselinePath(root, "x");
+  const key = path.basename(own).slice(0, 17);
+  let last = null;
+  for (const f of list(path.dirname(own))) {
+    if (!f.startsWith(key) || /\.(block|installed)\.json$/.test(f)) continue;
+    try {
+      const { at } = JSON.parse(fs.readFileSync(path.join(path.dirname(own), f), "utf8"));
+      if (typeof at === "string" && (!last || at > last.at)) last = { at, plugin: f.endsWith(".plugin.json") };
+    } catch {
+      // unreadable: it says nothing
+    }
+  }
+  return last;
 }
 
 /** The commands behind these definitions, package.json scripts included. @param {Record<string, any>} defs @returns {string[]} */
@@ -249,7 +281,7 @@ export function adoptBaseline(root, sessionId, checks) {
     if (!fs.existsSync(path.join(old, CONFIG_FILE))) return;
     const config = loadConfig(old);
     const names = requiredChecks(config, checks).filter((n) => Object.hasOwn(config.checks, n));
-    if (names.length) recordBaseline({ root, config, checks: names, sessionId, source: before.older ? OLDER_WORKTREE : "worktree", from: old, treeHash: before.untouched ? undefined : `after ${before.commit}` });
+    if (names.length) recordBaseline({ root, config, checks: names, sessionId, source: before.older ? OLDER_WORKTREE : "worktree", from: old, treeHash: before.untouched ? undefined : `after ${before.commit}`, head: before.commit });
   } catch {
     // no usable history
   } finally {
@@ -259,21 +291,27 @@ export function adoptBaseline(root, sessionId, checks) {
 
 /**
  * `from`: the folder to read tests and definitions from, when that is not the project as it is now; `treeHash`: its state.
- * @param {{root: string, config: import("./config.mjs").Config, checks: string[], sessionId?: string, source?: string, keepExisting?: boolean, late?: boolean, from?: string, treeHash?: string}} args
+ * @param {{root: string, config: import("./config.mjs").Config, checks: string[], sessionId?: string, source?: string, keepExisting?: boolean, late?: boolean, from?: string, treeHash?: string, head?: string}} args
  * @returns {{written: boolean, file: string}}
  */
-export function recordBaseline({ root, config, checks, sessionId, source = "startup", keepExisting = false, late = false, from = root, treeHash }) {
+export function recordBaseline({ root, config, checks, sessionId, source = "startup", keepExisting = false, late = false, from = root, treeHash, head }) {
   const file = baselinePath(root, sessionId);
   if (keepExisting && readBaseline(root, sessionId)) return { written: false, file };
   /** @type {Record<string, any>} */
   const defs = {};
   /** @type {Record<string, number>} */
   const counts = {};
+  /** @type {Record<string, {failing: string[], ok: number}>} */
+  const red = {};
+  const tree = treeHash ?? computeTreeHash(root, config);
   for (const name of checks) {
     try {
       defs[name] = checkDefinition(config, name, from);
       const prev = lastResult({ root: from, config, check: resolveCheck(config, [name]) });
-      if (prev?.ok === true && Number.isFinite(prev.counts?.ok)) counts[name] = prev.counts.ok;
+      // a pass of other code (another branch, an older state) says nothing about how many tests there are here
+      if (prev?.ok === true && prev.treeHash === tree && Number.isFinite(prev.counts?.ok)) counts[name] = prev.counts.ok;
+      const failed = from === root ? failingNow({ root, config, check: resolveCheck(config, [name]), treeHash: tree }) : null;
+      if (failed) red[name] = failed;
     } catch {
       // a check that cannot be read now is simply not guarded against rewriting
     }
@@ -281,7 +319,7 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   fs.mkdirSync(path.dirname(file), { recursive: true });
   prune(path.dirname(file));
   /** @type {Baseline} */
-  const b = { treeHash: treeHash ?? computeTreeHash(root, config), at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [], ...(from !== root && config.stopGate?.strict === true ? { strict: true } : {}) };
+  const b = { treeHash: tree, at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, head: head ?? headCommit(root), red, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [], ...(from !== root && config.stopGate?.strict === true ? { strict: true } : {}) };
   if (config.stopGate?.assertions !== false) b.integrity = snapshot(from, commandsOf(defs), config.stopGate?.watch);
   fs.writeFileSync(file, JSON.stringify(b, null, 1));
   return { written: true, file };
@@ -308,15 +346,16 @@ export function readLastBlock(root, sessionId) {
 }
 
 /**
- * What this session was already told about weakened tests (a digest of the findings), or null.
+ * What this session was already told about weakened tests (a digest of each finding).
  * @param {string} root @param {string | undefined} sessionId
- * @returns {string | null}
+ * @returns {string[]}
  */
 export function readTold(root, sessionId) {
   try {
-    return JSON.parse(fs.readFileSync(blockPath(root, sessionId), "utf8")).told ?? null;
+    const { told } = JSON.parse(fs.readFileSync(blockPath(root, sessionId), "utf8"));
+    return Array.isArray(told) ? told : [];
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -336,13 +375,13 @@ export function readSeen(root, sessionId) {
 
 /**
  * @param {string} root @param {string | undefined} sessionId @param {string | null} signature  null clears it
- * @param {string | null} [told]  digest of the weakened tests the agent was told about; it outlives the signature
+ * @param {string[]} [told]  digests of the weakened tests the agent was told about; they outlive the signature
  * @param {string[]} [seen]  findings the gate let go of
  */
-export function writeLastBlock(root, sessionId, signature, told = null, seen = []) {
+export function writeLastBlock(root, sessionId, signature, told = [], seen = []) {
   const file = blockPath(root, sessionId);
   try {
-    if (signature === null && told === null && !seen.length) {
+    if (signature === null && !told.length && !seen.length) {
       fs.rmSync(file, { force: true });
       return;
     }
