@@ -114,6 +114,13 @@ export function repositoryOf(root) {
   }
 }
 
+/** Are these two different worktrees of one repository? @param {string} a @param {string} b */
+export function otherWorktree(a, b) {
+  const top = (/** @type {string} */ dir) => git(dir, ["rev-parse", "--show-toplevel"]).toString().trim();
+  const repo = repositoryOf(a);
+  return repo !== null && repo === repositoryOf(b) && top(a) !== top(b);
+}
+
 /** The folders below `root` that have a file of this name (tracked, or new and not ignored). @param {string} root @param {string} name @returns {string[]} */
 export function foldersWith(root, name) {
   try {

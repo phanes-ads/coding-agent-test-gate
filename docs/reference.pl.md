@@ -211,7 +211,7 @@ Decyzję podejmuje ten sam kod co w Claude Code; tłumaczone są tylko wejście 
 
 Włóż `test-gate.config.json` do folderu każdego projektu i tam uruchamiaj polecenia. Odcisk obejmuje tylko ten folder oraz bieżący commit: commit w dowolnym miejscu repozytorium sprawia, że check rusza od nowa.
 `test-gate hook install git` w takim folderze wpisuje do hooka `--cwd="packages/a"`, bo git uruchamia go na górze repozytorium. Repozytorium ma jeden hook pre-push: instalacja dla drugiego folderu jest odrzucana, chyba że dodasz `--force`.
-Otwieraj sesję agenta w folderze, który ma konfigurację, albo niżej. Sesja otwarta wyżej niczego nie ocenia; w Claude Code bramka mówi o tym na starcie sesji i wymienia te foldery.
+Otwieraj sesję agenta w folderze, który ma konfigurację, albo niżej. Sesja otwarta wyżej niczego nie ocenia; w Claude Code, w repozytorium git, bramka mówi o tym na starcie sesji i wymienia te foldery.
 
 ## Aktualizacje i usuwanie
 
@@ -378,6 +378,7 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 - **Check, który przepisuje śledzone pliki** (formatter, generowany raport), nigdy nie jest dowodem, dopóki te pliki nie są ignorowane albo check nie przestanie ich zmieniać.
 - **Pliki ignorowane** inne niż domyślne `.env` są niewidoczne, dopóki nie wpiszesz ich w `hashFiles`. Tak samo wszystko poza projektem: usługi, bazy, zainstalowane narzędzia, `node_modules`. Po takiej zmianie użyj `--force`.
 - **Brak punktu odniesienia** (hooki albo konfiguracja dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane. Worktree gita, do którego agent wszedł później, jest oceniany, także gdy praca w nim jest już w commicie.
+- **Agent, który kończy w worktree, jest oceniany tylko tam.** Zmiany w głównym katalogu mogą w tym czasie być czyjąś inną pracą, więc bramka o nie nie pyta.
 - **Bramka jest tak mocna, jak hooki agenta.** Copilot CLI, Devin i inne nie mają tu adaptera; zostaje im hook pre-push gita, który `git push --no-verify` pomija, i CI.
 - **CI ma własną dziurę:** decyduje ten, kto może edytować workflow, scalić bez checka, zmienić ustawienia albo zatwierdzić. Agent na koncie właściciela z pełnymi prawami może to wszystko.
 - **Stare testy w CI używają pakietów gałęzi.** Narzędzie testowe jest rozpoznawane po nazwie. Nowa wersja zwykłego pakietu, narzędzie o nietypowej nazwie, biblioteka, od której narzędzie zależy, plik, który wczytuje skrypt z hooka instalacji albo czyta narzędzie budujące (`rollup.config.js`), ani hook, który woła skrypty z innego folderu (`npm --prefix`), nie są zgłaszane. Porównanie czyta typowe zapisy każdego menedżera pakietów; nietypowy zapis tej samej zmiany może przejść.

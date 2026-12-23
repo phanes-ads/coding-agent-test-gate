@@ -166,12 +166,16 @@ for (const cmd of [
   "gh pr create --title x --body 'Adds test-gate.config.json and .agent-logs/'", "test -f test-gate.config.json && echo yes", "[ -f test-gate.config.json ] && echo yes", "echo see test-gate.config.json",
   "node scripts/build.js --out last.json", "npx vitest run test/test-gate.config.test.ts", "node x.mjs .claude/settings-notes.md", "test-gate init --check=unit", "test-gate hook install git --check=unit",
   "git commit -m 'docs: test-gate hook uninstall claude'", "test-gate hook install claude --dry-run", "claude plugin list",
+  "test-gate unit --force", "test-gate 'npm run init' --force", "npx eslint test-gate.config.test.ts", "claude plugin disable other-plugin", "test-gate --check=unit hook install git",
 ]) test(`guard allows: ${cmd}`, () => assert.equal(guard(cmd), false));
 for (const cmd of [
   "rm -rf .git/hooks", "rm .git/hooks/*", "cd .git/hooks && rm pre-push", "cd .git && rm hooks/*", "cp x hooks/pre-push", "echo a | tee test-gate.config.json", "echo test-gate.config.json | xargs rm", "gh pr view 1 > test-gate.config.json",
   "sed -i s/a/b/ test-gate.c?nfig.json", "rm .claude/*.json", "mv x last.json",
   "test-gate init --force", "test-gate init --check=lint --force", 'node "/x/bin/test-gate.mjs" init --force', "npx test-gate hook uninstall claude", "test-gate hook uninstall git", "test-gate hook install claude",
-  "echo '{}' | test-gate hook session-start", "claude plugin disable coding-agent-test-gate", "claude plugins uninstall coding-agent-test-gate@phanes",
+  "echo '{}' | test-gate hook session-start", "claude plugin disable coding-agent-test-gate",
+  "rm test-gate.config.j*", "rm test-gate.config.jso?", "sed -i s/a/b/ test-gate.config.js*n", "rm test-gate.config.[j]son",
+  "test-gate --force init --check=lint", "test-gate --check=lint init --force", "test-gate --scope=user hook uninstall claude", "test-gate hook install", "claude plugin disable --all", "claude plugin disable -a",
+  "claude plugin marketplace remove phanes", "claude --debug plugin disable coding-agent-test-gate", "claude plugins uninstall coding-agent-test-gate@phanes",
 ]) test(`guard denies: ${cmd}`, () => assert.equal(guard(cmd), true));
 test("guard: a shell that already stands in the logs folder", () => {
   assert.equal(guard("node -e 1 x.json", { cwd: "/p/.agent-logs" }), true);
@@ -237,6 +241,51 @@ test("the project of the session is judged also when the agent stands in another
   assert.equal(fire(p, "Stop", { cwd: other }), "");
   change(p);
   assert.equal(JSON.parse(fire(p, "Stop", { cwd: other })).decision, "block");
+});
+
+/** Runs the command that the gate printed, exactly as printed, where the agent stands. */
+const obey = (p, cwd, reason) => {
+  const [, script, rest] = reason.match(/`(?:node "([^"]+)"|test-gate) ([^`]+)`/);
+  const args = rest.match(/"[^"]*"|[^\s"]+(?:"[^"]*")?/g).map((a) => a.replace(/"/g, ""));
+  return spawnSync(process.execPath, [script ?? path.join(repo, "bin/test-gate.mjs"), ...args], { cwd, env: p.env, encoding: "utf8" });
+};
+
+test("the command the gate prints works from the folder the agent stands in", (t) => {
+  const p = project(t);
+  const other = path.join(p.root, "..", "other");
+  fs.mkdirSync(other);
+  fire(p, "SessionStart", { source: "startup" });
+  change(p);
+  const { reason } = JSON.parse(fire(p, "Stop", { cwd: other }));
+  assert.ok(reason.includes(path.basename(p.root)), "it names the project");
+  const run = obey(p, other, reason);
+  assert.equal(JSON.parse(run.stdout).ok, true, run.stdout + run.stderr);
+  assert.equal(fire(p, "Stop", { cwd: other, stop_hook_active: true }), "", "and it is the proof the gate wanted");
+});
+
+test("the printed command also works from a nested project with a check of the same name", (t) => {
+  const p = project(t);
+  const inner = path.join(p.root, "inner");
+  fs.mkdirSync(inner);
+  fs.copyFileSync(path.join(p.root, "test-gate.config.json"), path.join(inner, "test-gate.config.json"));
+  fire(p, "SessionStart", { source: "startup" });
+  change(p);
+  const { reason } = JSON.parse(fire(p, "Stop", { cwd: inner }));
+  obey(p, inner, reason);
+  assert.equal(fire(p, "Stop", { cwd: inner, stop_hook_active: true }), "");
+});
+
+test("an agent in a worktree is not asked to prove what somebody changed in the main checkout", (t) => {
+  const p = project(t);
+  repository(p);
+  fire(p, "SessionStart", { source: "startup" });
+  const wt = path.join(p.root, "..", "wt");
+  git(p.root, "worktree", "add", "-q", wt);
+  fs.writeFileSync(path.join(wt, "a.js"), "2\n");
+  change(p);
+  const { reason } = JSON.parse(fire(p, "Stop", { cwd: wt }));
+  assert.equal(JSON.parse(obey(p, wt, reason).stdout).ok, true);
+  assert.equal(fire(p, "Stop", { cwd: wt, stop_hook_active: true }), "");
 });
 
 test("a session opened above the projects says that nothing is judged", (t) => {

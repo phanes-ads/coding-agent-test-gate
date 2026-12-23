@@ -148,13 +148,13 @@ Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopier
 
 ## Warto wiedzieć
 
-- **Twój kod zostaje na Twoim komputerze.** Bez telemetrii i bez konta. Z sieci korzysta tylko `test-gate ci`: pyta API GitHuba, kto zatwierdził, i dociąga brakującą historię z Twojego własnego repozytorium.
-- **Co zapisuje:** `test-gate.config.json` i `.agent-logs/` w projekcie; notatki o sesji i klucz podpisu w `~/.test-gate/`; swoje hooki w ustawieniach agenta, chyba że używasz wtyczki.
+- **Twój kod zostaje na Twoim komputerze.** Bez telemetrii i bez konta. Z sieci korzysta tylko `test-gate ci`: pyta API GitHuba, kto zatwierdził i jak chroniona jest gałąź, i dociąga brakującą historię z Twojego własnego repozytorium.
+- **Co zapisuje:** `test-gate.config.json` i `.agent-logs/` w projekcie; notatki o sesji i klucz podpisu w `~/.test-gate/`; swoje hooki w ustawieniach agenta, chyba że używasz wtyczki; `.git/hooks/pre-push`, jeśli włączysz bramkę przed pushem.
 - **To nie jest piaskownica.** Zatrzymuje skróty, nie agenta, który celowo chce ją złamać.
 - **Check w CI jest tak mocny, jak ustawienia Twojego GitHuba.** Agent, który pracuje na Twoim koncie i z Twoimi prawami, może sam zatwierdzić, scalić albo zmienić ustawienia. [Daj mu osobne konto](docs/reference.pl.md#osobne-konto-dla-agenta). Dobrze ukryte osłabienie testu nadal musi wyłapać człowiek, który robi przegląd.
 - **Jest tak dobre, jak Twoje testy.** Dowodzi, że przeszły na tym kodzie i że nikt ich po cichu nie zmienił.
 - **To kosztuje czas.** Check rusza co najmniej raz na zmianę; w naszych przebiegach przy małej było to 19 do 26 sekund.
-- **W monorepo** otwórz sesję w folderze, który ma konfigurację. Otwarta wyżej niczego nie ocenia, o czym bramka mówi na starcie.
+- **W monorepo** otwórz sesję w folderze, który ma konfigurację. Otwarta wyżej niczego nie ocenia; Claude Code mówi o tym na starcie, jeśli folder jest repozytorium git.
 - **Zmieniło się coś poza projektem** (baza, `node_modules`)? Użyj `--force`.
 
 Wszystkie ustawienia, polecenia, formaty testów i granice: **[szczegóły](docs/reference.pl.md)**.
@@ -172,7 +172,7 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 ## Rozwój
 
 ```sh
-npm test      # 590 testów, node:test, bez zależności
+npm test      # 608 testów, node:test, bez zależności
 ```
 
 ## Kto to robi

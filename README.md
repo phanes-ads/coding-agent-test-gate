@@ -148,13 +148,13 @@ Turborepo, Nx and `jest --onlyChanged` make tests faster; CI tells you after the
 
 ## Good to know
 
-- **Your code stays on your machine.** No telemetry, no account. Only `test-gate ci` uses the network: it asks the GitHub API who approved, and fetches missing history from your own git remote.
-- **What it writes:** `test-gate.config.json` and `.agent-logs/` in the project; session notes and a signing key in `~/.test-gate/`; its hooks in the agent's settings, unless you use the plugin.
+- **Your code stays on your machine.** No telemetry, no account. Only `test-gate ci` uses the network: it asks the GitHub API who approved and how the branch is protected, and fetches missing history from your own git remote.
+- **What it writes:** `test-gate.config.json` and `.agent-logs/` in the project; session notes and a signing key in `~/.test-gate/`; its hooks in the agent's settings, unless you use the plugin; `.git/hooks/pre-push`, if you install the push gate.
 - **It is not a sandbox.** It stops shortcuts, not an agent that sets out to break it.
 - **The CI check is as strong as your GitHub settings.** An agent that works under your account, with your rights, can approve, merge or change the settings itself. [Give it an account of its own](docs/reference.md#a-separate-account-for-the-agent). A well hidden weakening of a test still has to be caught by the person who reviews it.
 - **It is as good as your tests.** It proves that they passed on this code and that nobody quietly changed them.
 - **It costs time.** The check runs at least once per change; in our runs that was 19 to 26 seconds for a small one.
-- **In a monorepo**, open the session in the folder that has the config. Opened above it, nothing is judged, and the gate tells you so at the start.
+- **In a monorepo**, open the session in the folder that has the config. Opened above it, nothing is judged; in Claude Code you are told so at the start, if the folder is a git repository.
 - **Something changed outside the project** (a database, `node_modules`)? Use `--force`.
 
 All settings, commands, supported test formats and limits: **[reference](docs/reference.md)**.
@@ -172,7 +172,7 @@ The plugin brings an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). With
 ## Development
 
 ```sh
-npm test      # 590 tests, node:test, no dependencies
+npm test      # 608 tests, node:test, no dependencies
 ```
 
 ## Who makes this

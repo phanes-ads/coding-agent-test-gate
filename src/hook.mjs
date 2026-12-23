@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { CONFIG_FILE, readJson, resolveCheck, findProjectRoot, hookProjectRoot, requiredChecks } from "./config.mjs";
 import { AGENTS, normaliseInput } from "./agents.mjs";
-import { computeTreeHash, foldersWith, headTime, isDirty } from "./hash.mjs";
+import { computeTreeHash, foldersWith, headTime, isDirty, otherWorktree } from "./hash.mjs";
 import { checkStatus, lastResult, runCheck } from "./run.mjs";
 import { tellingLines } from "./report.mjs";
 import { ensureKey, stateDir } from "./seal.mjs";
@@ -62,14 +62,15 @@ const sessionIdOf = (input) => (typeof input?.session_id === "string" ? input.se
  * `stopGate.checks` mid-session does not drop a check.
  * Without a baseline: a never-run check on a clean tree is fine, everything else is blocked.
  *
- * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string, allowUnsigned?: boolean, peek?: boolean, runs?: boolean}} args
+ * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string, elsewhere?: boolean, allowUnsigned?: boolean, peek?: boolean, runs?: boolean}} args
  *   `runs`: the hook runs the checks itself, so the agent is not told to (its sandbox may not be able to).
  *   `peek`: only look, record nothing and never yield.
  *   `scriptPath`: the running test-gate script; it is named in the reason so the agent can run the check even when
  *   `test-gate` is not on its PATH.
+ *   `elsewhere`: the agent does not stand in this project, so the reason names the folder and the command goes there.
  * @returns {{block: boolean, reason?: string, notice?: string, pending: {name: string, why: string}[]}}
  */
-export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath, allowUnsigned = false, peek = false, runs = false }) {
+export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath, elsewhere = false, allowUnsigned = false, peek = false, runs = false }) {
   const baseline = readBaseline(root, sessionIdOf(input));
   const required = [...new Set([...checks, ...(baseline?.checks || [])])];
   // Claude Code sets stop_hook_active while it is already continuing because of a stop hook. The gate keeps judging
@@ -79,6 +80,8 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   const keepBlocking = strict || baseline?.strict === true;
   const sessionId = sessionIdOf(input);
   if (!required.length) return { block: false, pending: [] };
+  const folder = root.split(path.sep).join("/");
+  const where = elsewhere ? ` in ${folder}` : "";
 
   const dirty = isDirty(root, config);
   const tree = computeTreeHash(root, config);
@@ -160,7 +163,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     // the gate lets go, but the user must not take that for a proof
     writeLastBlock(root, sessionId, signature, told, [...seen, ...keysOf()]);
     const open = [...pending, ...rewritten, ...regressed].map((p) => `${p.name} (${p.why})`).join("; ");
-    return { block: false, notice: `test-gate: the agent finished, but the gate is still not satisfied: ${open}. Treat this work as unverified.`, pending: [] };
+    return { block: false, notice: `test-gate: the agent finished, but the gate is still not satisfied${where}: ${open}. Treat this work as unverified.`, pending: [] };
   }
   writeLastBlock(root, sessionId, signature, told, seen);
 
@@ -169,7 +172,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   const parts = [];
   if (pending.length) {
     const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
-    const cmds = pending.map((p) => `\`${call} ${word(p.name)}\``).join(" and ");
+    const cmds = pending.map((p) => `\`${call} ${word(p.name)}${elsewhere ? ` --cwd="${folder}"` : ""}\``).join(" and ");
     parts.push(
       `the code changed in this session has no valid verification: ${list}. ` +
         (runs
@@ -202,7 +205,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   // what the agent did to the checks or the tests goes to the user directly: an agent told to answer "done" says only "done"
   const facts = [...rewritten.map((p) => `check ${p.name} was changed: ${p.why}`), ...regressed.map((p) => `fewer passing tests: ${p.name} (${p.why})`), ...weakened];
   const notice = facts.length ? `test-gate, for you to review: ${facts.join("; ")}` : undefined;
-  return { block: true, reason: `test-gate: ${parts.join(" ")}`, notice, pending: [...pending, ...rewritten, ...regressed, ...weakened.map((why) => ({ name: "tests", why }))] };
+  return { block: true, reason: `test-gate${where}: ${parts.join(" ")}`, notice, pending: [...pending, ...rewritten, ...regressed, ...weakened.map((why) => ({ name: "tests", why }))] };
 }
 
 /**
@@ -281,17 +284,31 @@ function shortEvidence(r) {
 export async function runStopHook(args) {
   const input = normaliseInput(args.agent ?? "claude", parseInput(args.stdinText));
   const env = args.env ?? process.env;
-  const root = hookProjectRoot(typeof input?.cwd === "string" && input.cwd ? input.cwd : args.cwd, env);
-  const first = await judgeStop({ ...args, root });
-  // the agent can stand in another folder when it stops; the project the session was opened in is judged as well
+  const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : args.cwd;
+  const root = hookProjectRoot(cwd, env);
+  // where `test-gate <check>` ends up when the agent types it
+  const here = findProjectRoot(cwd);
+  const first = await judgeStop({ ...args, root, elsewhere: !samePath(root, here) });
+  // the agent can stand in another folder when it stops; the project the session was opened in is judged as well. Not from
+  // a worktree of the same repository: the work is there, and what changes in the main checkout can be somebody else's
   const home = env.CLAUDE_PROJECT_DIR ? findProjectRoot(env.CLAUDE_PROJECT_DIR) : root;
-  if (home === root || /"(block|deny)"/.test(first.stdout) || !fs.existsSync(env.CLAUDE_PROJECT_DIR ?? "")) return first;
-  const second = await judgeStop({ ...args, root: home });
+  if (samePath(home, root) || /"(block|deny)"/.test(first.stdout) || !fs.existsSync(env.CLAUDE_PROJECT_DIR ?? "")) return first;
+  if (fs.existsSync(path.join(root, CONFIG_FILE)) && otherWorktree(home, root)) return first;
+  const second = await judgeStop({ ...args, root: home, elsewhere: true });
   return second.stdout ? second : first;
 }
 
-/** @param {Parameters<typeof runStopHook>[0] & {root: string}} args @returns {Promise<{stdout: string, stderr: string}>} */
-async function judgeStop({ stdinText, checks, strict, run = false, root, agent = "claude", loadConfig }) {
+/** @param {string} a @param {string} b */
+function samePath(a, b) {
+  try {
+    return a === b || fs.realpathSync.native(a) === fs.realpathSync.native(b);
+  } catch {
+    return false;
+  }
+}
+
+/** @param {Parameters<typeof runStopHook>[0] & {root: string, elsewhere: boolean}} args @returns {Promise<{stdout: string, stderr: string}>} */
+async function judgeStop({ stdinText, checks, strict, run = false, root, elsewhere, agent = "claude", loadConfig }) {
   const input = normaliseInput(agent, parseInput(stdinText));
   if (input === null) {
     // never block an agent because of input we cannot read
@@ -325,7 +342,7 @@ async function judgeStop({ stdinText, checks, strict, run = false, root, agent =
   }
   const script = process.argv[1] && /test-gate[^/\\]*\.mjs$/.test(process.argv[1]) ? path.resolve(process.argv[1]) : undefined;
   // Codex can run the agent's commands in a sandbox that cannot see the key; its hooks run outside of it
-  const args = { root, config, checks: names, input, strict: strict || config.stopGate?.strict === true, scriptPath: script, allowUnsigned: agent === "codex" };
+  const args = { root, config, checks: names, input, strict: strict || config.stopGate?.strict === true, scriptPath: script, elsewhere, allowUnsigned: agent === "codex" };
   let evidence = "";
   const runs = run || config.stopGate?.run === true;
   if (runs) {
@@ -508,8 +525,8 @@ export function asPlugin(stdinText) {
 
 /** Paths the guard watches: the config, Claude Code's settings, the cache and logs, the baselines and the signing key. */
 const GUARDED = [
-  // not test-gate.config.test.ts
-  /test-gate(\.conf(?!ig\.(?!json)\w)|\.?\w*\*|\.\w*[?[{])/i,
+  // not test-gate.config.test.ts; only such a complete name, because test-gate.config.j* is the config
+  /test-gate(\.conf(?!ig\.(?!json)[\w.-]+(?=$|[\s;&|)<>:,]))|\.?\w*\*|\.\w*[?[{])/i,
   // not .claude/skills/** and not .claude/settings-notes.md
   /\.claude[\\/]+(settings(?![\w-])|[\w.-]*[*?[{])/i,
   /\.git[\\/]+(\S*[\\/])?hooks([\\/]+(pre-push|\*)|[\\/]*(?=$|[\s;&|)]))/i,
@@ -526,9 +543,9 @@ const GATE_FILE = /(^|\/)(test-gate\.config\.json|\.agent-logs\/.+|\.git\/(.+\/)
 const SETTINGS_FILE = /^(.*)\/(\.claude\/settings(\.local)?\.json|\.codex\/(hooks\.json|config\.toml)|\.cursor\/hooks\.json|\.gemini\/settings\.json)$/i;
 /** Commands of the gate, and of Claude Code, that switch it off or start it over. */
 const SWITCHES = [
-  /(^|[\\/\s])test-gate(\.mjs|\.cmd)?\s+init\b.*\s--force\b/i,
-  /(^|[\\/\s])test-gate(\.mjs|\.cmd)?\s+hook\s+(uninstall|stop|session-start|install\s+(?!git\b))/i,
-  /(^|[\\/\s])claude(\.cmd|\.exe)?\s+plugins?\s+(disable|uninstall|remove|rm)\b.*test-gate/i,
+  /(^|[\\/\s])test-gate(\.mjs|\.cmd)?(?=\s.*(?<=\s)--force\b)(\s+--\S+)*\s+init\b/i,
+  /(^|[\\/\s])test-gate(\.mjs|\.cmd)?(\s+--\S+)*\s+hook(\s+--\S+)*\s+(uninstall|stop|session-start|install\b(?!(\s+--\S+)*\s+git\b))/i,
+  /(^|[\\/\s])claude(\.cmd|\.exe)?\s(.*\s)?plugins?\s+(-\S+\s+)*((disable|uninstall|remove|rm)\s(?=.*(test-gate|(?<=\s)(--all|-a)(?=\s|$)))|marketplace\s+(remove|rm)\s.*phanes)/i,
 ];
 /** A command that starts like this only reads. (Anything with a redirect is never read-only.) awk and find can write by themselves. */
 const READ_ONLY = new RegExp(
