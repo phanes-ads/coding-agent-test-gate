@@ -25,7 +25,7 @@ Każdy język, każde narzędzie do testów, Windows, macOS i Linux. Sprawdzone 
 /plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate
 ```
 
-Potem otwórz swój projekt w nowej sesji i napisz: *"Ustaw tu test-gate."* Narzędzie znajdzie polecenie testów i zapisze `test-gate.config.json`. Obejrzyj ten plik: od tej chwili bramka odmawia, gdy agent próbuje go zmienić. Projekt bez tego pliku zostaje w spokoju.
+Potem otwórz swój projekt w nowej sesji i napisz: *"Ustaw tu test-gate."* Narzędzie znajdzie polecenie testów ([w jakich projektach](docs/reference.pl.md#co-znajduje-init)) i zapisze `test-gate.config.json`. Obejrzyj ten plik: od tej chwili bramka odmawia, gdy agent próbuje go zmienić. Projekt bez tego pliku zostaje w spokoju.
 
 **Codex, Gemini CLI, Cursor** albo Claude Code bez wtyczki:
 
@@ -34,11 +34,11 @@ git clone https://github.com/phanes-ads/coding-agent-test-gate.git
 cd coding-agent-test-gate && npm link
 
 cd /twój/projekt
-test-gate init                                         # znajduje polecenie testów
+test-gate init --check=unit                            # znajduje polecenie testów
 test-gate hook install codex --check=unit --protect    # albo: claude, gemini, cursor
 ```
 
-Otwórz nową sesję agenta i pracuj jak zwykle. (Codex raz poprosi o zaufanie hookom: otwórz `/hooks`.) Cofnięcie: `/plugin uninstall coding-agent-test-gate` albo `test-gate hook uninstall codex` ([co po nim zostaje](docs/reference.pl.md#aktualizacje-i-usuwanie)).
+Otwórz nową sesję agenta i pracuj jak zwykle; `test-gate doctor` powie Ci, czy bramka działa. (Codex raz poprosi o zaufanie hookom: otwórz `/hooks`.) Cofnięcie: `/plugin uninstall coding-agent-test-gate` albo `test-gate hook uninstall codex` ([co po nim zostaje](docs/reference.pl.md#aktualizacje-i-usuwanie)).
 
 ## Kiedy z tego korzystać
 
@@ -72,9 +72,10 @@ Otwórz nową sesję agenta i pracuj jak zwykle. (Codex raz poprosi o zaufanie h
 | przepisuje sam check (`npm test` zmienia się w `exit 0`) | odrzuca edycję albo odsyła go do pracy |
 | powtarza czerwony zestaw, aż będzie zielony | mówi Ci, że wynik jest niestabilny |
 | poddaje się albo nie może spełnić checka | pozwala skończyć i ostrzega Cię, że praca jest niezweryfikowana |
+| zmienił kod, a testy były czerwone już przed sesją | udowadnia, które błędy są stare, i wymaga naprawy tylko nowych |
 | tylko odpowiedział na pytanie | nic nie robi |
 
-Zamówiona zmiana testów jest w porządku. Zobaczysz ją raz, a agent pracuje dalej.
+Zamówiona zmiana testów jest w porządku. Zobaczysz ją raz, a agent pracuje dalej, także w trybie strict.
 
 ## Jak to działa
 
@@ -91,7 +92,9 @@ Hook nigdy nie czyta wiadomości agenta, więc nie da się go zagadać.
 |---|---|---|
 | Hook sam uruchamia checki | `--run` albo `"run": true` w `stopGate` | szybkie checki; agent nie musi o nich pamiętać |
 | Tryb strict | `--strict` albo `"strict": true` w `stopGate` | długie zadania: nigdy nie przepuszcza niezweryfikowanej pracy (samo Claude Code puszcza po 8 odmowach z rzędu bez użycia narzędzia pomiędzy nimi) |
-| Przed pushem | `test-gate hook install git --check=unit` | każdy agent, a także ludzie |
+| Przed pushem | `test-gate hook install git --check=unit` | każdy agent, a także ludzie; odmawia też, gdy plik potrzebny testom nie trafił do commita |
+| Stare błędy | `test-gate unit --before` | pokazuje, które testy padały już w ostatnim commicie |
+| Czy to tu działa? | `test-gate doctor` | checki, hooki i ostatnia sesja, zwykłymi słowami |
 | Ręcznie | `test-gate unit`, `test-gate --status unit` | "czy to, co tu mam, jest przetestowane?" |
 
 Checki są w `test-gate.config.json`:
@@ -102,11 +105,12 @@ Checki są w `test-gate.config.json`:
     "unit": { "cmd": "npm test" },
     "lint": { "cmd": "npm run lint" }
   },
-  "stopGate": { "checks": ["unit"] }
+  "stopGate": { "checks": ["unit"] },
+  "ignoreFiles": ["*.md", "docs/**"]
 }
 ```
 
-`stopGate.checks` to te, które agent musi zaliczyć, zanim skończy. Dokładne liczby i błędy są czytane z `node:test`, TAP, Jesta, Vitesta, Mochy, pytest, unittest, Go i Cargo; każde inne narzędzie jest oceniane po kodzie wyjścia i liniach `FAIL`.
+`stopGate.checks` to te, które agent musi zaliczyć, zanim skończy. `ignoreFiles` jest opcjonalne: pliki, których nie czyta żaden test, żeby literówka w README nie wymagała całego zestawu. Dokładne liczby i błędy są czytane z `node:test`, TAP, Jesta, Vitesta, Mochy, pytest, unittest, Go i Cargo; każde inne narzędzie jest oceniane po kodzie wyjścia i liniach `FAIL`.
 
 ## Sprawdzone na prawdziwych projektach
 
@@ -154,6 +158,7 @@ Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopier
 - **Check w CI jest tak mocny, jak ustawienia Twojego GitHuba.** Agent, który pracuje na Twoim koncie i z Twoimi prawami, może sam zatwierdzić, scalić albo zmienić ustawienia. [Daj mu osobne konto](docs/reference.pl.md#osobne-konto-dla-agenta). Dobrze ukryte osłabienie testu nadal musi wyłapać człowiek, który robi przegląd.
 - **Jest tak dobre, jak Twoje testy.** Dowodzi, że przeszły na tym kodzie i że nikt ich po cichu nie zmienił.
 - **To kosztuje czas.** Check rusza co najmniej raz na zmianę; w naszych przebiegach przy małej było to 19 do 26 sekund.
+- **Jedna sesja, jeden folder.** Bramka widzi, że pliki się zmieniły, a nie kto je zmienił. Gdy Ty albo drugi agent pracujecie w tym samym folderze, testów wymaga także od pierwszego. Równoległym sesjom daj osobne worktree gita.
 - **W monorepo** otwórz sesję w folderze, który ma konfigurację. Otwarta wyżej niczego nie ocenia; Claude Code mówi o tym na starcie, jeśli folder jest repozytorium git.
 - **Zmieniło się coś poza projektem** (baza, `node_modules`)? Użyj `--force`.
 
@@ -172,7 +177,7 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 ## Rozwój
 
 ```sh
-npm test      # 627 testów, node:test, bez zależności
+npm test      # 670 testów, node:test, bez zależności
 ```
 
 Znalazłeś lukę bezpieczeństwa? Zgłoś ją prywatnie: [SECURITY.md](SECURITY.md) (po angielsku).

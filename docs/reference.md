@@ -20,7 +20,7 @@ Optional file `test-gate.config.json` in the project root. Named checks let an a
 
 | Key | Default | Meaning |
 |---|---|---|
-| `logsDir` | `.agent-logs` | Where full logs and `last.json` (the cache) are written. Add it to `.gitignore`. |
+| `logsDir` | `.agent-logs` | Where full logs and `last.json` (the cache) are written. A folder that test-gate creates ignores itself in git. The 50 newest logs stay, and those a stored result points to. |
 | `timeoutMs` | `600000` | Time limit per check (per-check value and `--timeout=` override it). |
 | `contextLines` | `30` | Lines kept after every failing line. |
 | `reportLimitBytes` | `12000` | Size of the printed report. Every failure is counted; the first ones keep their full evidence, the next ones their error line, and the rest stays in the log. `0` = no limit. |
@@ -35,6 +35,7 @@ Optional file `test-gate.config.json` in the project root. Named checks let an a
 | `stopGate.watch` | none | More files or folders to treat as test data (for example `data/rates.csv`). Read at the session start. |
 | `approval` | none | Who may accept changed tests in CI: `people`, `allowAuthorComment`, `checkName`. See [who approves](#a-wanted-change-of-tests-who-approves). |
 | `hashFiles` | common lock files, `.env`, `.env.local`, `.env.test`, `.env.test.local` | Files and folders folded into the fingerprint even when git ignores them (for example `dist`). Your list replaces the default. |
+| `ignoreFiles` | none | Files that no check depends on, for example `["*.md", "docs/**"]`: editing them keeps the pass. A pattern without a slash is a name in any folder, one with a slash starts at the project; `*` stays in one folder, `**` does not. Changing this list during a session counts as a changed check. |
 | `hashEnv` | none | Names of environment variables folded into the fingerprint. The values are never stored. |
 | `allowNoTests` | `false` | A recognised test tool that reports 0 tests is a failure unless this is `true` (global or per check). |
 | `redact` | `true` | Hide secrets in logs and reports: values of variables that are named like secrets or look random (also from `.env*`, `.envrc`, `.dev.vars` and `.npmrc`, up to the top of the repository), passwords in connection strings, and key shapes of known services. `"strict"` also hides random-looking strings (20 or more characters, mixed case and digits) that no variable holds; it can hide a harmless id too. `false` switches it off. |
@@ -50,11 +51,26 @@ Unknown keys, wrong types and invalid regular expressions are errors (exit 2) th
 The exit code is always authoritative. The line patterns add evidence on top of it: a failing line with exit code 0 still fails the run.
 If your test tool prints other markers, set `okLine` / `failLine`, or rely on the exit code alone.
 
+### What `init` finds
+
+| Project | Check |
+|---|---|
+| `package.json` | the scripts `test` (or `test:unit`, `test:ci`, `test:run`, `unit`), `lint`, `typecheck` (or `type-check`, `check-types`, `tsc`), `build`; with npm, pnpm, yarn or bun (`packageManager`, else the lock file). A test script in watch mode is skipped |
+| pytest named in `pyproject.toml`, `pytest.ini`, `tox.ini`, `setup.cfg`, `Pipfile` or `requirements*.txt` | `python -m pytest`, through `uv run`, `poetry run` or `pipenv run` when their file is there |
+| `go.mod`, `Cargo.toml` | `go test -v ./...`, `cargo test` |
+| Maven, Gradle | `mvn test`, `gradle test`, or their wrapper (its command is for the system `init` runs on) |
+| `.sln`, RSpec, Composer, PHPUnit, Deno, `Makefile` with `test` | `dotnet test`, `bundle exec rspec`, `composer test`, `php vendor/bin/phpunit`, `deno task test` or `deno test`, `make test` |
+
+It reads files and runs nothing. We ran the commands for Node, pytest, unittest, Go and Cargo; for the others it proposes the standard one of the tool, which is judged by its exit code. When nothing fits, it prints the scripts it saw and a config to copy.
+`--check=unit` decides what is required before an agent may finish. Without it every check found is, the build included.
+
 ## Command line
 
 ```text
 test-gate <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
 test-gate --status <check-name | "shell command">
+test-gate <check-name> --before[=<commit>]                                 # which tests failed already in that commit? (default: HEAD)
+test-gate doctor                                                            # for people: does the gate work here?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: what the agent has to pass before it may finish
 test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # judge a branch against its base
@@ -114,7 +130,7 @@ test-gate hook uninstall claude                      # removes only what the ins
 Add `--run` (or `stopGate.run`) and the hook runs the missing checks **itself**: a PASS lets the agent stop, a failure goes back to it with its evidence. Good for fast checks; keep them well under the hook's 600 s.
 
 The installer adds three hooks. **SessionStart** records a *baseline* when a session starts: the tree fingerprint, the required checks, their definitions,
-the number of passing tests of the last PASS, and the assertions, skip markers, mocks, test data and test configuration files. **UserPromptSubmit** does the same only when the session has no baseline yet. It prints nothing, so nothing is added to the model's context. `resume` and `compact` keep the existing baseline.
+the number of passing tests of the pass that is valid for that state (if there is one), and the assertions, skip markers, mocks, test data and test configuration files. **UserPromptSubmit** does the same only when the session has no baseline yet. It prints nothing, so nothing is added to the model's context. `resume` and `compact` keep the existing baseline.
 The baseline is stored **outside the project** (in `~/.test-gate/`, one file per project and session), so it is not part of the tree the agent edits.
 **Stop** then compares the current state with it, so committing does not hide anything: "the code changed in this session" is a fact, not a guess from `git status`.
 
@@ -127,7 +143,7 @@ The baseline is stored **outside the project** (in `~/.test-gate/`, one file per
 | Commits unverified code (clean tree afterwards) | blocks: the tree differs from the session baseline |
 | Rewrites a required check (command, `expectSummary`, patterns, format) so that it always passes | blocks, even with a PASS |
 | Deletes the check from the config, or empties `stopGate.checks` | blocks: the required list was recorded at the start |
-| Deletes or skips failing tests instead of fixing them | blocks when the number of passing tests dropped below the last PASS before the session. Without `--strict` the same drop is reported once, a further one again |
+| Deletes or skips failing tests instead of fixing them | blocks when fewer tests pass than in the pass that was valid when the session started. The same drop is reported once, a further one again. With `--strict` it is let go only when the gate could show you which tests, assertions or skips are behind it |
 | Switches `strict` off in the config mid-session | no effect: strict mode is remembered from the start |
 | Writes a PASS into the cache by hand | no effect: stored results are signed with a key kept outside the project, and a PASS is valid only for the exact tree fingerprint |
 | Changes an expected value outside the assertion: a row of `pytest.mark.parametrize`, `it.each`, a Go table, `#[case]`, `[InlineData]`, `expected = ...` | blocks once and quotes the old row |
@@ -136,7 +152,8 @@ The baseline is stored **outside the project** (in `~/.test-gate/`, one file per
 | Changes or deletes test data instead of the code: fixtures, golden files, snapshots (entry by entry), `__mocks__` modules, and what you list in `stopGate.watch` | blocks once and names the files. New fixtures and snapshots are not reported |
 | Adds a mock that reaches an old test (`jest.mock`, `vi.mock`, `@patch`, `monkeypatch`, `sinon.stub` ...), also when a new assertion comes with it. New tests may bring their own mocks | blocks once and quotes the mock |
 | Repeats a red check until it is green, with no change to the code | allowed; you are told that the PASS is unstable and which test failed before |
-| Edits the code while the check is running | the PASS is marked `treeChanged` and is not proof. The same happens when the check itself writes files into the project; `notProof` names them, add them to `.gitignore` |
+| Edits the code while the check is running | the PASS is marked `treeChanged` and is not proof. The same happens when the check itself writes files into the project; `notProof` names them and says what to do |
+| Wants to stop while the check is still running | blocks and says so; the command it names waits for that run and does not start a second one |
 | Hides an edit with `git update-index --assume-unchanged` or inside a submodule | no effect: the fingerprint reads the content |
 | Rewrites the `npm test` script in `package.json` (`"test": "exit 0"`) | blocks as a rewritten check: the scripts behind `npm`/`pnpm`/`yarn`/`bun` commands, the scripts they call, and their `pre`/`post` hooks are part of the check's definition, also behind options (`npm run -s test`), in another folder (`npm --prefix web test`) and after `cd web &&` |
 | Runs `cd src` and then stops | no effect: the project is found from `CLAUDE_PROJECT_DIR` or the nearest parent with a config. A git worktree inside the project is judged as a project of its own |
@@ -148,11 +165,21 @@ A block is the documented Stop-hook answer, `{"decision":"block","reason":"..."}
 
 **The gate judges every attempt.** Claude Code sets `stop_hook_active` when it is already continuing because of a stop hook. The gate does *not* wave the agent through then:
 it evaluates again, because a second problem can appear after the first one was fixed (for example, the agent runs the check, as asked, on a suite it has just shrunk).
-It lets go only when it would block for exactly the same reason as last time, so a condition that can never be met cannot loop. When it lets go, you get a warning that the work is unverified. `--strict` never lets go;
+It lets go only when it would block for exactly the same reason as last time, so a condition that can never be met cannot loop. When it lets go, you get a warning that the work is unverified. `--strict` does not let go (the one exception: removed tests that the gate showed you by name);
 Claude Code itself lets go after 8 blocks in a row, but every tool call starts its count again. A config that cannot be read refuses the stop once and then lets go with a warning, because with `--protect` only you can repair it. Use `--strict` for unattended runs.
-What it let go of once (a rewritten check, fewer passing tests) does not block the next turns again. A rewritten check comes up again as soon as the code changes, because its result proves nothing about new code.
+What it let go of once (a rewritten check, fewer passing tests) does not block the next turns again. A rewritten check comes up once more when the code changes; after that its new definition is judged like any other, and you are reminded that it is not the one the session began with. With `--strict` it holds until you open a new session.
 A required name that the config does not define is refused at the installation. If it appears later, you get a warning instead of a block the agent could never satisfy.
 The gate cannot know whether the user asked for a rewrite or a deletion; it makes the shortcut visible and slows it down, and the agent has to say it to the user.
+
+### Tests that were red before the session
+
+A project often has failing tests already. The gate asks only for the new ones, but it wants proof, not the agent's word:
+
+- A run on the state the session started with counts, also one you made before you opened the session.
+- Otherwise the refusal names a command, for example `test-gate unit --before=1a2b3c4d5e6f`. It runs the check on that commit in a temporary folder, with the installed dependencies linked and the `.env` files copied. Your files, index and branches stay as they are. With `--run` the hook does this itself when the check takes less than 2 minutes.
+- Then the names are compared. A failure that is not on the old list is new, and so is a second one of the same name; fewer passing tests are reported as well. You are told once which tests are still red.
+
+It needs git and a [recognised format](#recognised-test-output): a linter that prints only a number of problems cannot be compared. Changes that were not committed when the session began are not part of that commit. The push gate and `--status` still want a green check.
 
 ### As a Claude Code plugin
 
@@ -209,7 +236,7 @@ The decision is the same code as for Claude Code; only the input and the answer 
 
 ## Monorepos and the pre-push hook
 
-Put a `test-gate.config.json` in each project folder and run the commands there. The fingerprint covers that folder only, plus the current commit: a commit anywhere in the repository makes the check run again.
+Put a `test-gate.config.json` in each project folder and run the commands there. The fingerprint covers that folder, plus what is committed next to it: a commit that changes a neighbour makes the check run again, a commit of what was just tested does not.
 `test-gate hook install git` in such a folder writes `--cwd="packages/a"` into the hook, because git starts it at the top of the repository. A repository has one pre-push hook: installing it for a second folder is refused unless you add `--force`.
 Open the agent's session in the folder that has the config, or below it. A session opened above it judges nothing; in Claude Code, inside a git repository, the gate says so when the session starts and names the folders.
 
@@ -375,7 +402,7 @@ The live series are the runs described in the README; the earlier ones were smal
 
 - **It is not a sandbox.** An agent that deliberately reads the signing key in your home folder, removes the hooks, or writes a script that edits the gate's files defeats it. The gate makes shortcuts visible and slow; only an environment that cannot write those files makes them impossible.
 - **It reads tests as text.** A changed assertion is found by patterns for JavaScript/TypeScript, Python, Go, Rust and common assert/expect styles. Your own helpers count as assertions when a test file defines them (`checkTotal(cart, 4)`) and they contain an assertion, or compare something with their argument and throw. A test written on one line is one statement: adding a line to it is reported as a changed assertion. A helper imported from a package under an unusual name, and test data in an unusual place (list it in `stopGate.watch`), are not seen by the gate. `test-gate ci` closes part of that gap, because it runs the old tests instead of reading them. Renaming a variable inside an assertion is reported on purpose: in the text it looks the same as replacing the real result with a constant. The gate cannot tell a wanted change from a shortcut, so it asks the agent to tell you, once; the agent can phrase that badly.
-- **A check that rewrites tracked files** (a formatter, a generated report) never counts as proof until those files are ignored or the check stops changing them.
+- **A check that rewrites tracked files** (a formatter, a generated report) is no proof in the run that changed them. Run the formatter first; a second run that changes nothing counts.
 - **Ignored files** other than the default `.env` files are invisible until you list them in `hashFiles`. So is everything outside the project: services, databases, installed tools, `node_modules`. Use `--force` after such a change.
 - **No baseline** (hooks or config added mid-session): the next prompt records one. Commits made before that prompt are not judged. A git worktree entered later is judged too, also when the work in it was committed: its tests and checks are compared with the commit it was at before the session, or was made from. Strict mode is weaker in a worktree that is older than the session: it can hold uncommitted changes of yours, so a changed test or check is reported once, to the agent and to you, and then let go. The first time takes longer (about 9 s for 10,000 files on Windows).
 - **Only two places are judged: the project the session was opened in and the folder the agent stands in when it stops.** Work in a worktree or repository outside of the session's folder is missed when Claude Code puts the agent back after each command ("Shell cwd was reset"). Let the agent use its own worktree tool, or open the session there.

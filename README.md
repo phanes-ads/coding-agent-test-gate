@@ -25,7 +25,7 @@ Any language, any test tool, Windows, macOS and Linux. Tested live in **Claude C
 /plugin install coding-agent-test-gate --marketplace phanes-ads/coding-agent-test-gate
 ```
 
-Then open your project in a new session and say: *"Set up test-gate here."* It finds your test command and writes `test-gate.config.json`. Look at that file: from then on the gate refuses when the agent tries to change it. A project without this file is left alone.
+Then open your project in a new session and say: *"Set up test-gate here."* It finds your test command ([in which projects](docs/reference.md#what-init-finds)) and writes `test-gate.config.json`. Look at that file: from then on the gate refuses when the agent tries to change it. A project without this file is left alone.
 
 **Codex, Gemini CLI, Cursor**, or Claude Code without the plugin:
 
@@ -34,11 +34,11 @@ git clone https://github.com/phanes-ads/coding-agent-test-gate.git
 cd coding-agent-test-gate && npm link
 
 cd /your/project
-test-gate init                                         # finds your test command
+test-gate init --check=unit                            # finds your test command
 test-gate hook install codex --check=unit --protect    # or: claude, gemini, cursor
 ```
 
-Start a new agent session and work as usual. (Codex asks you once to trust the hooks: open `/hooks`.) To undo it: `/plugin uninstall coding-agent-test-gate`, or `test-gate hook uninstall codex` ([what stays behind](docs/reference.md#updates-and-removal)).
+Start a new agent session and work as usual; `test-gate doctor` tells you whether the gate works. (Codex asks you once to trust the hooks: open `/hooks`.) To undo it: `/plugin uninstall coding-agent-test-gate`, or `test-gate hook uninstall codex` ([what stays behind](docs/reference.md#updates-and-removal)).
 
 ## When to use it
 
@@ -72,9 +72,10 @@ Start a new agent session and work as usual. (Codex asks you once to trust the h
 | rewrites the check itself (`npm test` becomes `exit 0`) | refuses the edit, or sends it back |
 | reruns a red suite until it is green | tells you the result is unstable |
 | gives up, or cannot meet the check | lets it stop and warns you that the work is unverified |
+| changed code while tests were red already before the session | proves which failures are old and asks for the new ones only |
 | only answered a question | does nothing |
 
-A wanted change of the tests is fine. You see it once, and the agent carries on.
+A wanted change of the tests is fine. You see it once, and the agent carries on, also in strict mode.
 
 ## How it works
 
@@ -91,7 +92,9 @@ The hook never reads the agent's message, so there is nothing to talk it into.
 |---|---|---|
 | The hook runs the checks | `--run`, or `"run": true` in `stopGate` | fast checks; the agent does not have to remember them |
 | Strict | `--strict`, or `"strict": true` in `stopGate` | long tasks: it never waves unverified work through (Claude Code itself lets go after 8 refusals in a row without a tool call in between) |
-| Before a push | `test-gate hook install git --check=unit` | any agent, and people too |
+| Before a push | `test-gate hook install git --check=unit` | any agent, and people too; it also refuses when a file the tests needed was never committed |
+| Old failures | `test-gate unit --before` | shows which tests failed already in the last commit |
+| Does it work here? | `test-gate doctor` | checks, hooks and the last session, in plain words |
 | By hand | `test-gate unit`, `test-gate --status unit` | "is what I have here tested?" |
 
 The checks live in `test-gate.config.json`:
@@ -102,11 +105,12 @@ The checks live in `test-gate.config.json`:
     "unit": { "cmd": "npm test" },
     "lint": { "cmd": "npm run lint" }
   },
-  "stopGate": { "checks": ["unit"] }
+  "stopGate": { "checks": ["unit"] },
+  "ignoreFiles": ["*.md", "docs/**"]
 }
 ```
 
-`stopGate.checks` are the ones the agent has to pass before it may finish. Exact counts and errors are read from `node:test`, TAP, Jest, Vitest, Mocha, pytest, unittest, Go and Cargo; every other tool is judged by its exit code and its `FAIL` lines.
+`stopGate.checks` are the ones the agent has to pass before it may finish. `ignoreFiles` is optional: files that no test reads, so that a typo in the README does not call for the whole suite. Exact counts and errors are read from `node:test`, TAP, Jest, Vitest, Mocha, pytest, unittest, Go and Cargo; every other tool is judged by its exit code and its `FAIL` lines.
 
 ## Tested on real projects
 
@@ -154,6 +158,7 @@ Turborepo, Nx and `jest --onlyChanged` make tests faster; CI tells you after the
 - **The CI check is as strong as your GitHub settings.** An agent that works under your account, with your rights, can approve, merge or change the settings itself. [Give it an account of its own](docs/reference.md#a-separate-account-for-the-agent). A well hidden weakening of a test still has to be caught by the person who reviews it.
 - **It is as good as your tests.** It proves that they passed on this code and that nobody quietly changed them.
 - **It costs time.** The check runs at least once per change; in our runs that was 19 to 26 seconds for a small one.
+- **One session, one folder.** The gate sees that files changed, not who changed them. If you or a second agent work in the same folder, the first one is asked for the tests too. Give parallel sessions a git worktree each.
 - **In a monorepo**, open the session in the folder that has the config. Opened above it, nothing is judged; in Claude Code you are told so at the start, if the folder is a git repository.
 - **Something changed outside the project** (a database, `node_modules`)? Use `--force`.
 
@@ -172,7 +177,7 @@ The plugin brings an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). With
 ## Development
 
 ```sh
-npm test      # 627 tests, node:test, no dependencies
+npm test      # 670 tests, node:test, no dependencies
 ```
 
 Found a security problem? Please report it privately: [SECURITY.md](SECURITY.md).

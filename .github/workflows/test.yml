@@ -3,6 +3,8 @@
 name: test
 on:
   pull_request:
+  push:
+    branches: [main] # the badge in the README shows this run
   workflow_dispatch:
 permissions:
   contents: read

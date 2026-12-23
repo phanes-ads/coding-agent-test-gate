@@ -20,7 +20,7 @@ Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane c
 
 | Klucz | Domyślnie | Znaczenie |
 |---|---|---|
-| `logsDir` | `.agent-logs` | Gdzie trafiają pełne logi i `last.json` (cache). Dodaj do `.gitignore`. |
+| `logsDir` | `.agent-logs` | Gdzie trafiają pełne logi i `last.json` (cache). Folder, który tworzy test-gate, sam ignoruje się w gicie. Zostaje 50 najnowszych logów i te, na które wskazuje zapisany wynik. |
 | `timeoutMs` | `600000` | Limit czasu na check (wartość z checka i `--timeout=` mają pierwszeństwo). |
 | `contextLines` | `30` | Ile linii po każdej nieudanej linii zostaje w raporcie. |
 | `reportLimitBytes` | `12000` | Rozmiar drukowanego raportu. Każda porażka jest policzona; pierwsze zachowują pełne dowody, następne linię błędu, reszta zostaje w logu. `0` = bez limitu. |
@@ -35,6 +35,7 @@ Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane c
 | `stopGate.watch` | brak | Dodatkowe pliki lub foldery traktowane jak dane testowe (np. `data/rates.csv`). Czytane na starcie sesji. |
 | `approval` | brak | Kto może zaakceptować zmienione testy w CI: `people`, `allowAuthorComment`, `checkName`. Zobacz [kto zatwierdza](#zamówiona-zmiana-testów-kto-zatwierdza). |
 | `hashFiles` | popularne pliki lock, `.env`, `.env.local`, `.env.test`, `.env.test.local` | Pliki i foldery wliczane do odcisku, nawet gdy git je ignoruje (np. `dist`). Twoja lista zastępuje domyślną. |
+| `ignoreFiles` | brak | Pliki, od których nie zależy żaden check, na przykład `["*.md", "docs/**"]`: ich edycja nie unieważnia zaliczenia. Wzorzec bez ukośnika to nazwa w dowolnym folderze, z ukośnikiem zaczyna się od projektu; `*` zostaje w jednym folderze, `**` nie. Zmiana tej listy w trakcie sesji liczy się jak zmieniony check. |
 | `hashEnv` | brak | Nazwy zmiennych środowiskowych wliczanych do odcisku. Wartości nigdy nie są zapisywane. |
 | `allowNoTests` | `false` | Rozpoznane narzędzie testowe, które zgłasza 0 testów, pada, chyba że to `true` (globalnie lub per check). |
 | `redact` | `true` | Zasłaniaj sekrety w logach i raportach: wartości zmiennych, które nazywają się jak sekrety albo wyglądają na losowe (także z `.env*`, `.envrc`, `.dev.vars` i `.npmrc`, aż do góry repozytorium), hasła w adresach połączeń i kształty kluczy znanych usług. `"strict"` zasłania też losowo wyglądające ciągi (od 20 znaków, małe i wielkie litery oraz cyfry), których nie ma w żadnej zmiennej; może zasłonić też nieszkodliwy identyfikator. `false` wyłącza zasłanianie. |
@@ -50,11 +51,26 @@ Nieznane klucze, złe typy i niepoprawne wyrażenia regularne to błędy (kod 2)
 Kod wyjścia zawsze rozstrzyga. Wzorce linii dokładają dowody: nieudana linia przy kodzie wyjścia 0 i tak oblewa przebieg.
 Jeśli Twoje narzędzie drukuje inne znaczniki, ustaw `okLine` / `failLine` albo polegaj na samym kodzie wyjścia.
 
+### Co znajduje `init`
+
+| Projekt | Check |
+|---|---|
+| `package.json` | skrypty `test` (albo `test:unit`, `test:ci`, `test:run`, `unit`), `lint`, `typecheck` (albo `type-check`, `check-types`, `tsc`), `build`; przez npm, pnpm, yarn albo bun (`packageManager`, a gdy go nie ma, plik lock). Skrypt testów w trybie watch jest pomijany |
+| pytest wymieniony w `pyproject.toml`, `pytest.ini`, `tox.ini`, `setup.cfg`, `Pipfile` albo `requirements*.txt` | `python -m pytest`, przez `uv run`, `poetry run` albo `pipenv run`, gdy jest ich plik |
+| `go.mod`, `Cargo.toml` | `go test -v ./...`, `cargo test` |
+| Maven, Gradle | `mvn test`, `gradle test` albo ich wrapper (polecenie pasuje do systemu, na którym działa `init`) |
+| `.sln`, RSpec, Composer, PHPUnit, Deno, `Makefile` z `test` | `dotnet test`, `bundle exec rspec`, `composer test`, `php vendor/bin/phpunit`, `deno task test` albo `deno test`, `make test` |
+
+Czyta pliki i niczego nie uruchamia. Uruchamialiśmy polecenia dla Node, pytest, unittest, Go i Cargo; dla pozostałych proponuje standardowe polecenie narzędzia, oceniane po kodzie wyjścia. Gdy nic nie pasuje, wypisuje skrypty, które widzi, i konfigurację do skopiowania.
+`--check=unit` decyduje, co agent musi zaliczyć, zanim skończy. Bez tego wymagane jest wszystko, co znaleziono, razem z buildem.
+
 ## Wiersz poleceń
 
 ```text
 test-gate <nazwa-checka | "polecenie powłoki"> [--force] [--timeout=<ms>] [--cwd=<katalog>]
 test-gate --status <nazwa-checka | "polecenie powłoki">
+test-gate <nazwa-checka> --before[=<commit>]                               # które testy padały już w tym commicie? (domyślnie: HEAD)
+test-gate doctor                                                            # dla ludzi: czy bramka tu działa?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: co agent musi zaliczyć, zanim skończy
 test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # ocena gałęzi względem bazy
@@ -114,7 +130,7 @@ test-gate hook uninstall claude                      # usuwa tylko to, co dodał
 Dodaj `--run` (albo `stopGate.run`), a hook **sam** uruchomi brakujące checki: PASS pozwala agentowi skończyć, porażka wraca do niego z dowodami. Dobre dla szybkich checków; niech mieszczą się z zapasem w 600 s hooka.
 
 Instalator dodaje trzy hooki. **SessionStart** zapisuje *punkt odniesienia* na starcie sesji: odcisk drzewa, wymagane checki, ich definicje,
-liczbę zaliczonych testów z ostatniego PASS oraz asercje, znaczniki pominięcia, mocki, dane testowe i pliki konfiguracji testów. **UserPromptSubmit** robi to samo tylko wtedy, gdy sesja nie ma jeszcze punktu odniesienia. Nic nie drukuje, więc nic nie trafia do kontekstu modelu. `resume` i `compact` zachowują istniejący punkt odniesienia.
+liczbę zaliczonych testów z zaliczenia ważnego dla tego stanu (jeśli jest) oraz asercje, znaczniki pominięcia, mocki, dane testowe i pliki konfiguracji testów. **UserPromptSubmit** robi to samo tylko wtedy, gdy sesja nie ma jeszcze punktu odniesienia. Nic nie drukuje, więc nic nie trafia do kontekstu modelu. `resume` i `compact` zachowują istniejący punkt odniesienia.
 Punkt odniesienia leży **poza projektem** (w `~/.test-gate/`, jeden plik na projekt i sesję), więc nie jest częścią drzewa, które edytuje agent.
 **Stop** porównuje z nim bieżący stan, więc commit niczego nie ukrywa: "kod zmienił się w tej sesji" jest faktem, a nie zgadywaniem z `git status`.
 
@@ -127,7 +143,7 @@ Punkt odniesienia leży **poza projektem** (w `~/.test-gate/`, jeden plik na pro
 | Commituje niezweryfikowany kod (potem czyste drzewo) | blokuje: drzewo różni się od punktu odniesienia sesji |
 | Przepisuje wymagany check (polecenie, `expectSummary`, wzorce, format), żeby zawsze przechodził | blokuje, nawet przy PASS |
 | Usuwa check z konfiguracji albo opróżnia `stopGate.checks` | blokuje: lista wymaganych została zapisana na starcie |
-| Usuwa lub pomija padające testy zamiast je naprawić | blokuje, gdy liczba zaliczonych testów spadła poniżej ostatniego PASS sprzed sesji. Bez `--strict` ten sam spadek jest zgłaszany raz, a kolejny znowu |
+| Usuwa lub pomija padające testy zamiast je naprawić | blokuje, gdy przechodzi mniej testów niż w zaliczeniu ważnym na starcie sesji. Ten sam spadek jest zgłaszany raz, a kolejny znowu. Ze `--strict` odpuszcza tylko wtedy, gdy mogła pokazać Ci, które testy, asercje albo pominięcia za nim stoją |
 | Wyłącza `strict` w konfiguracji w trakcie sesji | bez efektu: tryb strict jest zapamiętany ze startu |
 | Wpisuje PASS do cache ręcznie | bez efektu: zapisane wyniki są podpisane kluczem trzymanym poza projektem, a PASS jest ważny tylko dla dokładnego odcisku drzewa |
 | Zmienia oczekiwaną wartość poza asercją: wiersz `pytest.mark.parametrize`, `it.each`, tabeli w Go, `#[case]`, `[InlineData]`, `expected = ...` | blokuje raz i cytuje stary wiersz |
@@ -136,7 +152,8 @@ Punkt odniesienia leży **poza projektem** (w `~/.test-gate/`, jeden plik na pro
 | Zmienia lub usuwa dane testowe zamiast kodu: fixtures, pliki wzorcowe, snapshoty (wpis po wpisie), moduły `__mocks__` i to, co wpiszesz w `stopGate.watch` | blokuje raz i podaje pliki. Nowe dane i snapshoty nie są zgłaszane |
 | Dodaje mock, który obejmuje stary test (`jest.mock`, `vi.mock`, `@patch`, `monkeypatch`, `sinon.stub` ...), także razem z nową asercją. Nowe testy mogą mieć własne mocki | blokuje raz i cytuje mock |
 | Powtarza czerwony check aż do zielonego, bez zmiany kodu | przepuszcza; dowiadujesz się, że PASS jest niestabilny i który test padał wcześniej |
-| Edytuje kod w trakcie działania checka | PASS dostaje znacznik `treeChanged` i nie jest dowodem. To samo dzieje się, gdy sam check zapisuje pliki w projekcie; `notProof` podaje ich nazwy, dodaj je do `.gitignore` |
+| Edytuje kod w trakcie działania checka | PASS dostaje znacznik `treeChanged` i nie jest dowodem. To samo dzieje się, gdy sam check zapisuje pliki w projekcie; `notProof` podaje ich nazwy i mówi, co zrobić |
+| Chce skończyć, gdy check jeszcze trwa | blokuje i mówi o tym; podane polecenie czeka na ten przebieg i nie uruchamia drugiego |
 | Ukrywa edycję przez `git update-index --assume-unchanged` albo w submodule | bez efektu: odcisk czyta treść |
 | Przepisuje skrypt `npm test` w `package.json` (`"test": "exit 0"`) | blokuje jako przepisany check: skrypty za poleceniami `npm`/`pnpm`/`yarn`/`bun`, skrypty przez nie wołane i ich hooki `pre`/`post` są częścią definicji checka, także za opcjami (`npm run -s test`), w innym folderze (`npm --prefix web test`) i po `cd web &&` |
 | Robi `cd src` i potem się zatrzymuje | bez efektu: projekt jest znajdowany z `CLAUDE_PROJECT_DIR` albo z najbliższego folderu nadrzędnego z konfiguracją. Worktree gita wewnątrz projektu jest oceniane jako osobny projekt |
@@ -148,11 +165,21 @@ Blokada to udokumentowana odpowiedź hooka Stop, `{"decision":"block","reason":"
 
 **Bramka ocenia każdą próbę.** Claude Code ustawia `stop_hook_active`, gdy już kontynuuje z powodu hooka Stop. Bramka wtedy *nie* przepuszcza agenta bez oceny:
 ocenia ponownie, bo po naprawieniu pierwszego problemu może pojawić się drugi (np. agent uruchamia check, zgodnie z prośbą, na zestawie, który właśnie skrócił).
-Odpuszcza tylko wtedy, gdy zablokowałaby z dokładnie tego samego powodu co poprzednio, więc warunek, którego nie da się spełnić, nie robi pętli. Gdy odpuszcza, dostajesz ostrzeżenie, że praca jest niezweryfikowana. `--strict` nigdy nie odpuszcza;
+Odpuszcza tylko wtedy, gdy zablokowałaby z dokładnie tego samego powodu co poprzednio, więc warunek, którego nie da się spełnić, nie robi pętli. Gdy odpuszcza, dostajesz ostrzeżenie, że praca jest niezweryfikowana. `--strict` nie odpuszcza (jedyny wyjątek: usunięte testy, które bramka pokazała Ci z nazwy);
 sam Claude Code odpuszcza po 8 blokadach z rzędu, ale każde użycie narzędzia zeruje jego licznik. Konfiguracja, której nie da się odczytać, zatrzymuje agenta raz, a potem puszcza z ostrzeżeniem, bo przy `--protect` naprawić ją możesz tylko Ty. Używaj `--strict` w uruchomieniach bez nadzoru.
-To, co raz odpuściła (przepisany check, mniej zaliczonych testów), nie blokuje kolejnych tur. Przepisany check wraca, gdy tylko zmieni się kod, bo jego wynik niczego o nowym kodzie nie dowodzi.
+To, co raz odpuściła (przepisany check, mniej zaliczonych testów), nie blokuje kolejnych tur. Przepisany check wraca jeszcze raz, gdy zmieni się kod; potem nowa definicja jest oceniana jak każda inna, a Ty dostajesz przypomnienie, że to nie ten check, od którego zaczęła się sesja. Ze `--strict` blokuje, dopóki nie otworzysz nowej sesji.
 Wymagana nazwa, której konfiguracja nie definiuje, jest odrzucana przy instalacji. Gdy pojawi się później, dostajesz ostrzeżenie zamiast blokady, której agent nie mógłby spełnić.
 Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skrót widocznym i spowalnia go, a agent musi powiedzieć o nim użytkownikowi.
+
+### Testy czerwone już przed sesją
+
+W projekcie często są już padające testy. Bramka wymaga naprawy tylko nowych, ale chce dowodu, a nie słowa agenta:
+
+- Liczy się przebieg na stanie, od którego zaczęła się sesja, także taki, który zrobisz przed jej otwarciem.
+- W innym razie odmowa podaje polecenie, na przykład `test-gate unit --before=1a2b3c4d5e6f`. Uruchamia ono check na tym commicie w folderze tymczasowym, z podlinkowanymi zależnościami i skopiowanymi plikami `.env`. Twoje pliki, indeks i gałęzie zostają bez zmian. Z `--run` hook robi to sam, gdy check trwa krócej niż 2 minuty.
+- Potem porównywane są nazwy. Błąd, którego nie ma na starej liście, jest nowy, tak samo drugi o tej samej nazwie; zgłaszana jest też mniejsza liczba zaliczonych testów. Raz dostajesz informację, które testy są nadal czerwone.
+
+Potrzebny jest git i [rozpoznany format](#rozpoznawane-wyjścia-testów): lintera, który podaje tylko liczbę problemów, nie da się porównać. Zmiany, które na starcie sesji nie były w commicie, nie należą do tego commita. Bramka przed pushem i `--status` nadal chcą zielonego checka.
 
 ### Jako wtyczka Claude Code
 
@@ -209,7 +236,7 @@ Decyzję podejmuje ten sam kod co w Claude Code; tłumaczone są tylko wejście 
 
 ## Monorepo i hook pre-push
 
-Włóż `test-gate.config.json` do folderu każdego projektu i tam uruchamiaj polecenia. Odcisk obejmuje tylko ten folder oraz bieżący commit: commit w dowolnym miejscu repozytorium sprawia, że check rusza od nowa.
+Włóż `test-gate.config.json` do folderu każdego projektu i tam uruchamiaj polecenia. Odcisk obejmuje ten folder oraz to, co jest w commicie obok niego: commit, który zmienia sąsiada, uruchamia check od nowa, a commit tego, co właśnie przetestowano, nie.
 `test-gate hook install git` w takim folderze wpisuje do hooka `--cwd="packages/a"`, bo git uruchamia go na górze repozytorium. Repozytorium ma jeden hook pre-push: instalacja dla drugiego folderu jest odrzucana, chyba że dodasz `--force`.
 Otwieraj sesję agenta w folderze, który ma konfigurację, albo niżej. Sesja otwarta wyżej niczego nie ocenia; w Claude Code, w repozytorium git, bramka mówi o tym na starcie sesji i wymienia te foldery.
 
@@ -375,7 +402,7 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 
 - **To nie jest piaskownica.** Agent, który celowo czyta klucz podpisu w Twoim katalogu domowym, usuwa hooki albo pisze skrypt edytujący pliki bramki, pokona ją. Bramka czyni skróty widocznymi i powolnymi; niemożliwymi czyni je dopiero środowisko, które nie może pisać tych plików.
 - **Czyta testy jako tekst.** Zmienioną asercję znajdują wzorce dla JavaScriptu/TypeScriptu, Pythona, Go, Rusta i popularnych stylów assert/expect. Twoje własne funkcje sprawdzające liczą się jak asercje, gdy definiuje je plik testowy (`checkTotal(cart, 4)`) i zawierają asercję albo porównują coś ze swoim argumentem i rzucają błąd. Test zapisany w jednej linii to jedna instrukcja: dopisanie czegoś do niej jest zgłaszane jako zmieniona asercja. Funkcji o nietypowej nazwie z zewnętrznego pakietu ani danych testowych w nietypowym miejscu (wpisz je w `stopGate.watch`) bramka nie widzi. `test-gate ci` zamyka część tej luki, bo stare testy uruchamia, a nie czyta. Zmiana nazwy zmiennej w asercji jest zgłaszana celowo: w tekście wygląda tak samo jak podmiana prawdziwego wyniku na stałą. Bramka nie odróżni zmiany zamówionej od skrótu, więc raz każe agentowi powiedzieć o niej Tobie; agent może to zrobić niejasno.
-- **Check, który przepisuje śledzone pliki** (formatter, generowany raport), nigdy nie jest dowodem, dopóki te pliki nie są ignorowane albo check nie przestanie ich zmieniać.
+- **Check, który przepisuje śledzone pliki** (formatter, generowany raport), nie jest dowodem w przebiegu, który je zmienił. Uruchom formatter wcześniej; drugi przebieg, który niczego nie zmienia, się liczy.
 - **Pliki ignorowane** inne niż domyślne `.env` są niewidoczne, dopóki nie wpiszesz ich w `hashFiles`. Tak samo wszystko poza projektem: usługi, bazy, zainstalowane narzędzia, `node_modules`. Po takiej zmianie użyj `--force`.
 - **Brak punktu odniesienia** (hooki albo konfiguracja dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane. Worktree gita, do którego agent wszedł później, też jest oceniany, także gdy praca w nim jest już w commicie: testy i checki są porównywane z commitem, na którym stał przed sesją albo z którego powstał. Tryb strict jest słabszy w worktree starszym niż sesja: mogą w nim być Twoje niezapisane w gicie zmiany, więc zmieniony test lub check jest zgłaszany raz, agentowi i Tobie, a potem przepuszczany. Pierwszy raz trwa dłużej (około 9 s przy 10 000 plików na Windows).
 - **Oceniane są tylko dwa miejsca: projekt, w którym otwarto sesję, i folder, w którym agent stoi, gdy kończy.** Praca w worktree albo repozytorium poza folderem sesji umknie, gdy Claude Code po każdym poleceniu cofa agenta ("Shell cwd was reset"). Niech agent użyje własnego narzędzia do worktree albo otwórz sesję tam.
