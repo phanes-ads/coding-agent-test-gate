@@ -134,8 +134,14 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   }
   if (peek) return { block: pending.length > 0, pending };
   if (!pending.length && !rewritten.length && !regressed.length && !weakened.length) {
-    writeLastBlock(root, sessionId, null, told);
-    return { block: false, pending };
+    // a PASS that needed a second try without any change is allowed, but the user should know
+    const unstable = changedThisSession === false ? [] : required.map((name) => ({ name, last: lastResult({ root, config, check: resolveCheck(config, [name]) }) })).filter(({ last }) => last?.ok && last.unstable);
+    const mark = unstable.length ? `unstable:${unstable.map(({ name, last }) => `${name}:${last.treeHash}`).join("|")}` : null;
+    const known = mark !== null && readLastBlock(root, sessionId) === mark;
+    writeLastBlock(root, sessionId, mark, told);
+    if (!unstable.length || known) return { block: false, pending };
+    const list = unstable.map(({ name, last }) => `${name} failed ${last.unstable.failedRuns} time(s) and then passed on exactly the same code (before: ${[last.unstable.reason, ...last.unstable.failures].join("; ")})`);
+    return { block: false, notice: `agent-verify: ${list.join(". ")}. The tests are flaky or depend on something outside the code.`, pending };
   }
   const signature = [...pending.map((p) => `pending:${p.name}`), ...rewritten.map((p) => `rewritten:${p.name}`), ...regressed.map((p) => `regressed:${p.name}`)].sort().join("|");
   if (!weakened.length && input && input.stop_hook_active === true && !keepBlocking && readLastBlock(root, sessionId) === signature) {
@@ -145,16 +151,17 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   }
   writeLastBlock(root, sessionId, signature, told);
 
-  const direct = scriptPath ? ` If "agent-verify" is not found, run it as: node "${scriptPath.split(path.sep).join("/")}" <check>.` : "";
+  // one command that works here. "If that fails, try this" was run as `a || b`: a red suite then ran twice
+  const call = scriptPath && !onPath("agent-verify") ? `node "${scriptPath.split(path.sep).join("/")}"` : "agent-verify";
   const parts = [];
   if (pending.length) {
     const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
-    const cmds = pending.map((p) => `agent-verify ${p.name}`).join(" ; ");
+    const cmds = pending.map((p) => `${call} ${p.name}`).join(" ; ");
     parts.push(
       `the code changed in this session has no valid verification: ${list}. ` +
         (runs
           ? "This hook ran it itself and runs it again each time you finish: fix what is listed below, you do not need to run it."
-          : `Run: ${cmds}.${direct} Do not stop until each of them returns "ok": true for the current tree.`),
+          : `Run: ${cmds} . Do not stop until each of them returns "ok": true for the current tree.`),
     );
   }
   if (rewritten.length) {
@@ -224,6 +231,13 @@ export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", 
   return { stdout: "", stderr: "" };
 }
 
+/** Is a program on the PATH? @param {string} name */
+function onPath(name) {
+  const dirs = (process.env.PATH ?? process.env.Path ?? "").split(path.delimiter).filter(Boolean);
+  const names = process.platform === "win32" ? [`${name}.cmd`, `${name}.exe`, `${name}.bat`] : [name];
+  return dirs.some((d) => names.some((n) => fs.existsSync(path.join(d, n))));
+}
+
 /** The first failures of a run, short enough for a hook's answer. @param {any} r */
 function shortEvidence(r) {
   const blocks = r.failures.slice(0, 5).map((/** @type {any} */ f) => [f.line, ...tellingLines(f.context, 12)].join("\n"));
@@ -261,7 +275,7 @@ export async function runStopHook({ stdinText, checks, strict, run = false, cwd,
   const runs = run || config.stopGate?.run === true;
   if (runs) {
     for (const { name } of decideStop({ ...args, peek: true }).pending) {
-      const r = await runCheck({ root, config, check: resolveCheck(config, [name]) });
+      const r = await runCheck({ root, config, check: resolveCheck(config, [name]), by: "hook" });
       if (!r.ok) evidence += `\n\n${name} failed (${r.reason}). Full log: ${r.logPath}\n` + shortEvidence(r);
     }
   }

@@ -59,7 +59,7 @@ for (const [agent, a] of Object.entries(AGENTS)) {
     assert.equal(hook(d, agent, "session-start", a.start(d)), null);
     assert.equal(hook(d, agent, "stop", a.stop(d, false)), null, "nothing changed");
     fs.writeFileSync(path.join(d, "new.txt"), "x");
-    assert.match(a.reason(hook(d, agent, "stop", a.stop(d, false))), /agent-verify unit/);
+    assert.match(a.reason(hook(d, agent, "stop", a.stop(d, false))), /agent-verify(\.mjs")? unit/);
     const again = hook(d, agent, "stop", a.stop(d, true));
     if (agent === "cursor") assert.equal(again, null, "same reason again");
     else letsGo(JSON.stringify(again));

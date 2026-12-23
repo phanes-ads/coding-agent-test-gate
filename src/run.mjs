@@ -63,10 +63,11 @@ function paths(config, root) {
 /**
  * Runs one check and returns its verdict. The same tree + the same command returns the cached verdict
  * (`cached: true`) unless `force` is set.
- * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}, force?: boolean, timeoutMs?: number}} args
+ * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}, force?: boolean, timeoutMs?: number, by?: string}} args
+ *   `by`: who runs it ("hook"), when that is not the agent or a person in their own shell.
  * @returns {Promise<any>}
  */
-export async function runCheck({ root, config, check, force = false, timeoutMs }) {
+export async function runCheck({ root, config, check, force = false, timeoutMs, by }) {
   // a mistyped --cwd must be an error, not a freshly created folder in which the command then "passes"
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`working directory does not exist: ${root}`);
   const { logsDir, lastPath } = paths(config, root);
@@ -164,8 +165,15 @@ export async function runCheck({ root, config, check, force = false, timeoutMs }
         completed: !timedOut && !signal,
         // an edit made while the check ran: nobody can say which version was tested
         ...(changedMeanwhile() ? { treeChanged: true } : {}),
+        ...(by ? { by } : {}),
         cached: false,
       };
+      // red, then green, and not a character of the project changed in between: the green one is luck until proven otherwise.
+      // Only runs from the same place are compared: a sandbox can fail what passes outside of it.
+      const before = cached && cached.treeHash === treeHash && cached.by === by && !cached.treeChanged ? cached : null;
+      const failedRuns = before ? (before.ok ? (before.unstable?.failedRuns ?? 0) : (before.failedRuns ?? 1)) : 0;
+      if (!result.ok) result.failedRuns = failedRuns + 1;
+      else if (failedRuns) result.unstable = before.unstable ?? { failedRuns, reason: before.reason, failures: (before.failures ?? []).slice(0, 5).map((/** @type {any} */ f) => String(f.line).slice(0, 200)) };
       result.sig = sign(result);
       // no access to the key (an agent's sandbox can hide the home folder): say so instead of leaving a riddle
       if (result.sig === undefined) result.unsigned = true;

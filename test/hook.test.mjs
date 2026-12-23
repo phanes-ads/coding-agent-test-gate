@@ -33,7 +33,7 @@ test("dirty tree and never verified: blocked, with the exact command to run", ()
   assert.equal(r.status, 0, "the decision travels as JSON, the exit code stays 0");
   const out = JSON.parse(r.stdout);
   assert.equal(out.decision, "block");
-  assert.match(out.reason, /agent-verify unit/);
+  assert.match(out.reason, /agent-verify(\.mjs")? unit/);
   assert.match(out.reason, /no cached result/);
 });
 
@@ -41,7 +41,8 @@ test("the reason also names the exact script, for agents that have no agent-veri
   const d = withConfig();
   edit(d);
   const out = JSON.parse(stop(d).stdout);
-  assert.match(out.reason, /If "agent-verify" is not found, run it as: node ".*agent-verify\.mjs" <check>/);
+  assert.match(out.reason, /Run: (agent-verify|node ".*agent-verify\.mjs") unit/);
+  assert.doesNotMatch(out.reason, /not found/, "a second way to run it was used as `a || b`");
   assert.ok(!out.reason.includes("\\"), "forward slashes, safe to paste into any shell");
 });
 
