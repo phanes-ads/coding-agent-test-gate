@@ -6,6 +6,7 @@ import { loadConfig, resolveCheck, findProjectRoot, CONFIG_FILE } from "./config
 import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
 import { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
+import { fitReport } from "./report.mjs";
 import { runCi } from "./ci.mjs";
 import { runStopHook, runSessionStartHook, runGuardHook, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
@@ -140,7 +141,8 @@ export async function main(argv, io = {}) {
         return 2;
       }
       const r = await runCi({ root, base: args.base, checks: args.checks, allowTestChanges: args.allowTestChanges });
-      stdout.write(JSON.stringify(r) + "\n");
+      const limit = loadConfig(root).reportLimitBytes;
+      stdout.write(JSON.stringify({ ...r, checks: r.checks.map((c) => fitReport(c, limit)), oldTests: r.oldTests && r.oldTests.map((c) => fitReport(c, limit)) }) + "\n");
       return r.ok ? 0 : 1;
     }
 
@@ -246,7 +248,8 @@ export async function main(argv, io = {}) {
     });
     // reportBytes: the size of this very line, to compare with logBytes (the raw output kept on disk)
     // the signature is for the cache, not for the agent: keep the report short
-    const { sig: _sig, ...shown } = result;
+    const { sig: _sig, ...all } = result;
+    const shown = fitReport(all, config.reportLimitBytes);
     const line = JSON.stringify(shown);
     const withSize = JSON.stringify({ ...shown, reportBytes: Buffer.byteLength(line) });
     stdout.write(withSize + "\n");

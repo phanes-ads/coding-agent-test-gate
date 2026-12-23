@@ -8,6 +8,7 @@ import { resolveCheck, hookProjectRoot } from "./config.mjs";
 import { AGENTS, normaliseInput } from "./agents.mjs";
 import { computeTreeHash, isDirty } from "./hash.mjs";
 import { checkStatus, lastResult, runCheck } from "./run.mjs";
+import { tellingLines } from "./report.mjs";
 import { ensureKey } from "./seal.mjs";
 import { snapshot, weakenings } from "./integrity.mjs";
 import { checkDefinition, commandsOf, readBaseline, readLastBlock, readTold, recordBaseline, writeLastBlock } from "./baseline.mjs";
@@ -220,7 +221,7 @@ export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", 
 
 /** The first failures of a run, short enough for a hook's answer. @param {any} r */
 function shortEvidence(r) {
-  const blocks = r.failures.slice(0, 5).map((/** @type {any} */ f) => [f.line, ...f.context.slice(0, 12)].join("\n"));
+  const blocks = r.failures.slice(0, 5).map((/** @type {any} */ f) => [f.line, ...tellingLines(f.context, 12)].join("\n"));
   if (r.failures.length > 5) blocks.push(`... and ${r.failures.length - 5} more`);
   const evidence = Array.isArray(r.evidence) ? r.evidence : [];
   // next to failures: the error lines that explain them (from the start); without any: the tail

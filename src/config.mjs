@@ -22,6 +22,7 @@ export const CONFIG_FILE = "agent-verify.config.json";
  * @property {string} logsDir
  * @property {number} timeoutMs
  * @property {number} contextLines        Lines kept after every failing line.
+ * @property {number} reportLimitBytes    Size of the printed report; what does not fit stays in the log. 0 = no limit.
  * @property {number} tailLines           Tail kept when a run fails without any failing line.
  * @property {string} okLine
  * @property {string} failLine
@@ -42,6 +43,7 @@ export const DEFAULTS = Object.freeze({
   logsDir: ".agent-logs",
   timeoutMs: 10 * 60 * 1000,
   contextLines: 30,
+  reportLimitBytes: 12000,
   tailLines: 80,
   okLine: "^\\s*((OK|PASS|PASSED)\\b|[✓✔✅])",
   failLine: "^\\s*((FAIL|FAILED)\\b(?!\\s*[:=]?\\s*0\\b)|[✗✘✖❌])",
@@ -119,6 +121,7 @@ export function validateConfig(user) {
   if (user.logsDir !== undefined && (typeof user.logsDir !== "string" || !user.logsDir.trim())) errs.push("logsDir must be a non-empty string");
   int("timeoutMs", user.timeoutMs, 1);
   int("contextLines", user.contextLines, 0);
+  int("reportLimitBytes", user.reportLimitBytes, 0);
   int("tailLines", user.tailLines, 0);
   int("outputLimitBytes", user.outputLimitBytes, 1024);
   regex("okLine", user.okLine);

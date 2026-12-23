@@ -142,6 +142,8 @@ const unittest = {
  * @type {{name: string, detect: (lines: string[]) => boolean, parse: (lines: string[], contextLines: number) => Parsed}}
  */
 const PYTEST_SUMMARY = /^(?:=+ )?((?:\d+ \w+(?: \w+)?(?:, )?)+|no tests ran)(?: in [\d.]+s)(?: \([^)]*\))?(?: =+)?$/;
+/** "____ test_name ____"; a long name leaves a single underscore on each side. "_ _ _ _" only separates traceback entries. @param {string} l */
+const pytestTitle = (l) => (/^(_ )+_?$/.test(l) ? null : (l.match(/^_+ (.+) _+$/) ?? [null, null])[1]);
 const pytest = {
   name: "pytest",
   detect: (lines) => lines.some((l) => PYTEST_SUMMARY.test(l) && /passed|failed|error|skipped|xfailed|xpassed|deselected|no tests ran/.test(l)),
@@ -159,8 +161,12 @@ const pytest = {
       if (!m) return;
       const name = m[2].split("::").pop() || m[2];
       // the block of this test: "____ name ____" up to the next block header or "====" line
-      const head = lines.findIndex((x) => /^_{2,} .+ _{2,}$/.test(x) && x.includes(name));
-      const context = head >= 0 ? take(lines, head + 1, contextLines, (x) => /^_{3,} .+ _{3,}$/.test(x) || /^={3,}/.test(x)) : [];
+      const titles = (/** @type {(title: string) => boolean} */ ok) => lines.findIndex((x) => ok(pytestTitle(x) ?? ""));
+      let head = titles((t) => t.split(/[. ]/).pop() === name || t.endsWith(`.${name}`) || t.endsWith(` ${name}`) || t === name);
+      if (head < 0) head = titles((t) => t.includes(name));
+      // the error stands at the END of the block; the source of a parametrised test can be longer than the context
+      const block = head >= 0 ? take(lines, head + 1, 2000, (x) => pytestTitle(x) !== null || /^={3,}/.test(x)) : [];
+      const context = block.length > contextLines ? block.slice(-contextLines) : block;
       failures.push({ line: l, context });
     });
     return { format: "pytest", counts: { ok: passed, fail: failed }, total, failures };
@@ -249,7 +255,17 @@ const mocha = {
     lines.forEach((l, i) => {
       if (/^ {2}\d+ passing \(/.test(l)) details = false;
       else if (/^ {2}\d+ failing$/.test(l)) details = true;
-      else if (details && /^ {2}\d+\) /.test(l)) failures.push({ line: l.trim(), context: take(lines, i + 1, contextLines, (x) => /^ {2}\d+\) /.test(x)) });
+      else if (details && /^ {2}\d+\) /.test(l)) {
+        // the title goes on over the next lines, one suite deeper each, and ends with a colon
+        let j = i + 1;
+        const title = [l.trim()];
+        while (!/:$/.test(lines[j - 1]) && j - i < 12 && /^ {5,}\S/.test(lines[j] ?? "")) title.push(lines[j++].trim());
+        const whole = j > i + 1 && /:$/.test(lines[j - 1]);
+        failures.push({
+          line: whole ? title.join(" > ").replace(/:$/, "") : l.trim(),
+          context: take(lines, whole ? j : i + 1, contextLines, (x) => /^ {2}\d+\) /.test(x)),
+        });
+      }
     });
     return { format: "mocha", counts: { ok, fail }, total: ok + fail + (sumNumber(lines, /^ {2}(\d+) pending$/) ?? 0), failures };
   },

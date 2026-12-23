@@ -174,4 +174,4 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
 }
 
 /** A failing test's name without its duration or number. @param {string} line */
-const label = (line) => line.replace(/\s*\([\d.]+\s*m?s\)/g, "").replace(/^not ok \d+/, "not ok").trim();
+const label = (line) => line.replace(/\s*\([\d.]+\s*m?s\)/g, "").replace(/^not ok \d+/, "not ok").replace(/^\d+\) /, "").trim();

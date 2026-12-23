@@ -1,0 +1,3034 @@
+
+> express@5.3.0 test
+> mocha --require test/support/env --reporter spec --check-leaks test/ test/acceptance/
+
+
+
+  app.all()
+    ✔ should add a router per method
+    ✔ should run the callback for a method just once
+
+  app
+    .engine(ext, fn)
+      ✔ should map a template engine
+      ✔ should throw when the callback is missing
+      ✔ should work without leading "."
+  1117 passing (4s)
+  173 failing
+
+  1) app
+       .VERB()
+         should only call an error handling routing callback when an error is propagated:
+     Error: expected 204 "No Content", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\app.routes.error.js:59:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  2) express.json()
+       should 400 when only whitespace:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:49:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  3) express.json()
+       when JSON is invalid
+         should 400 for bad token:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:100:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  4) express.json()
+       when JSON is invalid
+         should 400 for incomplete:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:108:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  5) express.json()
+       when JSON is invalid
+         should include original body on error object:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:117:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  6) express.json()
+       with limit option
+         should 413 when over limit with Content-Length:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:129:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  7) express.json()
+       with limit option
+         should 413 when over limit with chunked encoding:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:140:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  8) express.json()
+       with limit option
+         should 413 when inflated body over limit:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:149:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  9) express.json()
+       with limit option
+         should accept number of bytes:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:158:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  10) express.json()
+       with limit option
+         should not change when options altered:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:172:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  11) express.json()
+       with limit option
+         should not hang response:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:183:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  12) express.json()
+       with limit option
+         should not error when inflating:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:192:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  13) express.json()
+       with inflate option
+         when false
+           should not accept content-encoding:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:207:14)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  14) express.json()
+       with strict option
+         when undefined
+           should 400 on primitives:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:237:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  15) express.json()
+       with strict option
+         when true
+           should not parse primitives:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:265:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  16) express.json()
+       with strict option
+         when true
+           should not parse primitives with leading whitespaces:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:273:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  17) express.json()
+       with strict option
+         when true
+           should include correct message in stack trace:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:290:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  18) express.json()
+       with verify option
+         should error from verify:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:410:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  19) express.json()
+       with verify option
+         should allow custom codes:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:427:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  20) express.json()
+       with verify option
+         should allow custom type:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:444:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  21) express.json()
+       with verify option
+         should include original body on error object:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:459:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  22) express.json()
+       with verify option
+         should 415 on unknown charset prior to verify:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:499:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  23) express.json()
+       async local storage
+         should persist store when inflate error:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:581:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  24) express.json()
+       async local storage
+         should persist store when parse error:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:591:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  25) express.json()
+       async local storage
+         should persist store when limit exceeded:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:601:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  26) express.json()
+       charset
+         should fail on unknown charset:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:645:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  27) express.json()
+       encoding
+         should 415 on unknown encoding:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:698:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  28) express.json()
+       encoding
+         should 400 on malformed encoding:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:706:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  29) express.json()
+       encoding
+         should 413 when inflated value exceeds limit:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.json.js:717:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  30) express.raw()
+       with limit option
+         should 413 when over limit with Content-Length:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:94:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  31) express.raw()
+       with limit option
+         should 413 when over limit with chunked encoding:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:104:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  32) express.raw()
+       with limit option
+         should 413 when inflated body over limit:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:113:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  33) express.raw()
+       with limit option
+         should accept number of bytes:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:122:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  34) express.raw()
+       with limit option
+         should not change when options altered:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:135:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  35) express.raw()
+       with limit option
+         should not hang response:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:146:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  36) express.raw()
+       with limit option
+         should not error when inflating:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:155:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  37) express.raw()
+       with inflate option
+         when false
+           should not accept content-encoding:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:170:14)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  38) express.raw()
+       with verify option
+         should error from verify:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:295:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  39) express.raw()
+       with verify option
+         should allow custom codes:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:311:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  40) express.raw()
+       async local storage
+         should persist store when inflate error:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:409:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  41) express.raw()
+       async local storage
+         should persist store when limit exceeded:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:419:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  42) express.raw()
+       encoding
+         should 415 on unknown encoding:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.raw.js:487:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  43) express.static()
+       basic operations
+         should not choke on auth-looking URL:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:72:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  44) express.static()
+       basic operations
+         should skip POST requests:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:100:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  45) express.static()
+       basic operations
+         should ignore hidden files:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:133:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  46) express.static()
+       extensions
+         should be not be enabled by default:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:219:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  47) express.static()
+       extensions
+         should support disabling extensions:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:231:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  48) express.static()
+       extensions
+         should 404 if nothing found:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:243:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  49) express.static()
+       fallthrough
+         should default to true:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:251:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  50) express.static()
+       fallthrough
+         when true
+           should fall-through when OPTIONS request:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:262:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  51) express.static()
+       fallthrough
+         when true
+           should fall-through when URL malformed:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:268:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  52) express.static()
+       fallthrough
+         when true
+           should fall-through when traversing past root:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:274:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  53) express.static()
+       fallthrough
+         when true
+           should fall-through when URL too long:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:288:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  54) express.static()
+       fallthrough
+         when true
+           with redirect: true
+             should fall-through when directory:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:299:14)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  55) express.static()
+       fallthrough
+         when true
+           with redirect: false
+             should fall-through when directory:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:317:14)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  56) express.static()
+       fallthrough
+         when true
+           with redirect: false
+             should fall-through when directory without slash:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:323:14)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  57) express.static()
+       redirect
+         when false
+           should disable redirect:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:536:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  58) express.static()
+       when responding non-2xx or 304
+         should not alter the status:
+     Error: expected 501 "Not Implemented", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:763:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  59) express.static()
+       when index file serving disabled
+         should next() on directory:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:779:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  60) express.static()
+       when index file serving disabled
+         should next() on mount point:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.static.js:792:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  61) express.text()
+       with limit option
+         should 413 when over limit with Content-Length:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:103:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  62) express.text()
+       with limit option
+         should 413 when over limit with chunked encoding:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:113:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  63) express.text()
+       with limit option
+         should 413 when inflated body over limit:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:122:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  64) express.text()
+       with limit option
+         should accept number of bytes:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:131:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  65) express.text()
+       with limit option
+         should not change when options altered:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:145:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  66) express.text()
+       with limit option
+         should not hang response:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:156:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  67) express.text()
+       with limit option
+         should not error when inflating:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Timeout._onTimeout (test\express.text.js:166:14)
+      at listOnTimeout (node:internal/timers:605:17)
+      at process.processTimers (node:internal/timers:541:7)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  68) express.text()
+       with inflate option
+         when false
+           should not accept content-encoding:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:182:14)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  69) express.text()
+       with verify option
+         should error from verify:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:312:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  70) express.text()
+       with verify option
+         should allow custom codes:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:329:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  71) express.text()
+       with verify option
+         should 415 on unknown charset prior to verify:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:356:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  72) express.text()
+       async local storage
+         should persist store when inflate error:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:437:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  73) express.text()
+       async local storage
+         should persist store when limit exceeded:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:447:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  74) express.text()
+       charset
+         should 415 on unknown charset:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:491:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  75) express.text()
+       encoding
+         should 415 on unknown encoding:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.text.js:544:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  76) express.urlencoded()
+       with inflate option
+         when false
+           should not accept content-encoding:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:222:14)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  77) express.urlencoded()
+       with limit option
+         should 413 when over limit with Content-Length:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:249:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  78) express.urlencoded()
+       with limit option
+         should 413 when over limit with chunked encoding:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:260:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  79) express.urlencoded()
+       with limit option
+         should 413 when inflated body over limit:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:269:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  80) express.urlencoded()
+       with limit option
+         should accept number of bytes:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:278:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  81) express.urlencoded()
+       with limit option
+         should not change when options altered:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:292:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  82) express.urlencoded()
+       with limit option
+         should not hang response:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:303:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  83) express.urlencoded()
+       with limit option
+         should not error when inflating:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:312:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  84) express.urlencoded()
+       with parameterLimit option
+         with extended: false
+           should 413 if over limit:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:333:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  85) express.urlencoded()
+       with parameterLimit option
+         with extended: false
+           should work if number is floating point:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:350:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  86) express.urlencoded()
+       with parameterLimit option
+         with extended: true
+           should 413 if over limit:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:388:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  87) express.urlencoded()
+       with parameterLimit option
+         with extended: true
+           should work if number is floating point:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:405:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  88) express.urlencoded()
+       with verify option
+         should error from verify:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:541:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  89) express.urlencoded()
+       with verify option
+         should allow custom codes:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:558:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  90) express.urlencoded()
+       with verify option
+         should allow custom type:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:575:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  91) express.urlencoded()
+       with verify option
+         should 415 on unknown charset prior to verify:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:602:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  92) express.urlencoded()
+       async local storage
+         should persist store when inflate error:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:683:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  93) express.urlencoded()
+       async local storage
+         should persist store when limit exceeded:
+     Error: expected 413 "Payload Too Large", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:693:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  94) express.urlencoded()
+       charset
+         should fail on unknown charset:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:730:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  95) express.urlencoded()
+       encoding
+         should 415 on unknown encoding:
+     Error: expected 415 "Unsupported Media Type", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\express.urlencoded.js:783:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  96) req
+       .fresh
+         should return true when the resource is not modified:
+     Error: expected 304 "Not Modified", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\req.fresh.js:21:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  97) req
+       .fresh
+         should return true for a QUERY request with a body when the resource is not modified:
+     Error: expected 304 "Not Modified", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\req.fresh.js:67:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  98) req
+       .fresh
+         should ignore "If-Modified-Since" when "If-None-Match" is present:
+     Error: expected 304 "Not Modified", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\req.fresh.js:104:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  99) req
+       .stale
+         should return false when the resource is not modified:
+     Error: expected 304 "Not Modified", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\req.stale.js:20:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  100) res
+       .format(obj)
+         with canonicalized mime types
+           when no match is made
+             should respond with 406 not acceptable:
+     Error: expected 406 "Not Acceptable", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.format.js:245:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  101) res
+       .format(obj)
+         with extnames
+           when no match is made
+             should respond with 406 not acceptable:
+     Error: expected 406 "Not Acceptable", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.format.js:245:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  102) res
+       .format(obj)
+         with parameters
+           when no match is made
+             should respond with 406 not acceptable:
+     Error: expected 406 "Not Acceptable", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.format.js:245:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  103) res
+       .format(obj)
+         in router
+           when no match is made
+             should respond with 406 not acceptable:
+     Error: expected 406 "Not Acceptable", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.format.js:245:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  104) res
+       .format(obj)
+         in router
+           when no match is made
+             should respond with 406 not acceptable:
+     Error: expected 406 "Not Acceptable", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.format.js:245:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  105) res
+       .redirect(url)
+         should default to a 302 redirect:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:19:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  106) res
+       .redirect(url)
+         should encode "url":
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:32:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  107) res
+       .redirect(url)
+         should not touch already-encoded sequences in "url":
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:45:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  108) res
+       .redirect(status, url)
+         should set the response status:
+     Error: expected 303 "See Other", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:60:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  109) res
+       when the request method is HEAD
+         should ignore the body:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:74:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  110) res
+       when accepting html
+         should respond with html:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:94:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  111) res
+       when accepting html
+         should escape the url:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:110:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  112) res
+       when accepting html
+         should not render evil javascript links in anchor href (prevent XSS):
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:128:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  113) res
+       when accepting html
+         should include the redirect type:
+     Error: expected 301 "Moved Permanently", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:143:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  114) res
+       when accepting text
+         should respond with text:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:160:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  115) res
+       when accepting text
+         should encode the url:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:176:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  116) res
+       when accepting text
+         should include the redirect type:
+     Error: expected 301 "Moved Permanently", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:191:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  117) res
+       when accepting neither text or html
+         should respond with an empty body:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.redirect.js:206:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  118) res
+       should always check regardless of length:
+     Error: expected 304 "Not Modified", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.send.js:327:6)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  119) res
+       should respond with 304 Not Modified when fresh:
+     Error: expected 304 "Not Modified", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.send.js:343:6)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  120) res
+       when .statusCode is 204
+         should strip Content-* fields, Transfer-Encoding field, and body:
+
+      AssertionError [ERR_ASSERTION]: should not have header Content-Type
+      + expected - actual
+
+      -false
+      +true
+      
+      at Context.<anonymous> (test\res.send.js:275:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at C:\work\express\test\support\utils.js:71:12
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  121) res
+       when .statusCode is 205
+         should strip Transfer-Encoding field and body, set Content-Length:
+
+      AssertionError [ERR_ASSERTION]: should not have header Transfer-Encoding
+      + expected - actual
+
+      -false
+      +true
+      
+      at Context.<anonymous> (test\res.send.js:292:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at C:\work\express\test\support\utils.js:71:12
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  122) res
+       when .statusCode is 304
+         should strip Content-* fields, Transfer-Encoding field, and body:
+
+      AssertionError [ERR_ASSERTION]: should not have header Content-Type
+      + expected - actual
+
+      -false
+      +true
+      
+      at Context.<anonymous> (test\res.send.js:308:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at C:\work\express\test\support\utils.js:71:12
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  123) res
+       when Transfer-Encoding header is present
+         should not add Content-Length header if Transfer-Encoding header is equal to chunked:
+     Error: expected 200 "OK", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.send.js:616:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  124) res
+       when Transfer-Encoding header is present
+         should not add Content-Length header if Transfer-Encoding header is equal to compress:
+     Error: expected 200 "OK", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.send.js:616:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  125) res
+       when Transfer-Encoding header is present
+         should not add Content-Length header if Transfer-Encoding header is equal to deflate:
+     Error: expected 200 "OK", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.send.js:616:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  126) res
+       when Transfer-Encoding header is present
+         should not add Content-Length header if Transfer-Encoding header is equal to gzip:
+     Error: expected 200 "OK", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.send.js:616:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  127) res
+       .sendStatus(statusCode)
+         should send the status code and message as body:
+     Error: expected 201 "Created", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.sendStatus.js:17:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  128) res
+       .sendStatus(statusCode)
+         should work with unknown code:
+     Error: expected 599 "undefined", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.sendStatus.js:29:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  129) res
+       .status(code)
+         should set the status code when valid:
+     Error: expected 200 "OK", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.status.js:17:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  130) res
+       .status(code)
+         accept valid ranges
+           should set the response status code to 101:
+     Error: expected 101 "Switching Protocols", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.status.js:31:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  131) res
+       .status(code)
+         accept valid ranges
+           should set the response status code to 201:
+     Error: expected 201 "Created", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.status.js:43:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  132) res
+       .status(code)
+         accept valid ranges
+           should set the response status code to 302:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.status.js:55:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  133) res
+       .status(code)
+         accept valid ranges
+           should set the response status code to 403:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.status.js:67:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  134) res
+       .status(code)
+         accept valid ranges
+           should set the response status code to 501:
+     Error: expected 501 "Not Implemented", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.status.js:79:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  135) res
+       .status(code)
+         accept valid ranges
+           should set the response status code to 700:
+     Error: expected 700 "undefined", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.status.js:91:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  136) res
+       .status(code)
+         accept valid ranges
+           should set the response status code to 800:
+     Error: expected 800 "undefined", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.status.js:103:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  137) res
+       .status(code)
+         accept valid ranges
+           should set the response status code to 900:
+     Error: expected 900 "undefined", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\res.status.js:115:12)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  138) auth
+       GET /
+         should redirect to /login:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\auth.js:14:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  139) auth
+       GET /login
+         should display login error for bad user:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\auth.js:31:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  140) auth
+       GET /login
+         should display login error for bad password:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\auth.js:46:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  141) auth
+       GET /logout
+         should redirect to /:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\auth.js:61:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  142) auth
+       GET /restricted
+         should redirect to /login without cookie:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\auth.js:70:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  143) auth
+       GET /restricted
+         should succeed with proper cookie:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\auth.js:79:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  144) auth
+       POST /login
+         should fail without proper username:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\auth.js:96:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  145) auth
+       POST /login
+         should fail without proper password:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\auth.js:105:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  146) auth
+       POST /login
+         should succeed with proper credentials:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\auth.js:114:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  147) cookies
+       GET /
+         should respond to cookie:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\cookies.js:26:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  148) cookies
+       GET /forget
+         should clear cookie:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\cookies.js:42:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  149) cookies
+       POST /
+         should set a cookie:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\cookies.js:60:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  150) cookies
+       POST /
+         should no set cookie w/o reminder:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\cookies.js:68:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  151) error-pages
+       Accept: text/html
+         GET /403
+           should respond with 403:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\error-pages.js:19:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  152) error-pages
+       Accept: text/html
+         GET /404
+           should respond with 404:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\error-pages.js:27:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  153) error-pages
+       Accept: application/json
+         GET /403
+           should respond with 403:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\error-pages.js:46:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  154) error-pages
+       Accept: application/json
+         GET /404
+           should respond with 404:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\error-pages.js:55:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  155) error-pages
+       Accept: text/plain
+         GET /403
+           should respond with 403:
+     Error: expected 403 "Forbidden", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\error-pages.js:76:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  156) error-pages
+       Accept: text/plain
+         GET /404
+           should respond with 404:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\error-pages.js:85:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  157) mvc
+       GET /
+         should redirect to /users:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\mvc.js:11:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  158) mvc
+       PUT /pet/2
+         should update the pet:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\mvc.js:38:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  159) mvc
+       GET /user/:id
+         when not present
+           should 404:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\mvc.js:81:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  160) mvc
+       PUT /user/:id
+         should update the user:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\mvc.js:108:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  161) mvc
+       POST /user/:id/pet
+         should create a pet for user:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\mvc.js:124:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  162) route-separation
+       PUT /user/:id/edit
+         should edit a user:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\route-separation.js:66:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  163) route-separation
+       POST /user/:id/edit?_method=PUT
+         should edit a user:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\route-separation.js:81:8)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  164) vhost
+       foo.example.com
+         GET /
+           should redirect to /foo:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\vhost.js:31:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  165) vhost
+       bar.example.com
+         GET /
+           should redirect to /bar:
+     Error: expected 302 "Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\vhost.js:42:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  166) web-service
+       GET /api/users
+         without an api key
+           should respond with 400 bad request:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\web-service.js:11:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  167) web-service
+       GET /api/users
+         with an invalid api key
+           should respond with 401 unauthorized:
+     Error: expected 401 "Unauthorized", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\web-service.js:19:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  168) web-service
+       GET /api/repos
+         without an api key
+           should respond with 400 bad request:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\web-service.js:38:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  169) web-service
+       GET /api/repos
+         with an invalid api key
+           should respond with 401 unauthorized:
+     Error: expected 401 "Unauthorized", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\web-service.js:46:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  170) web-service
+       GET /api/user/:name/repos
+         without an api key
+           should respond with 400 bad request:
+     Error: expected 400 "Bad Request", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\web-service.js:67:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  171) web-service
+       GET /api/user/:name/repos
+         with an invalid api key
+           should respond with 401 unauthorized:
+     Error: expected 401 "Unauthorized", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\web-service.js:75:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  172) web-service
+       GET /api/user/:name/repos
+         with a valid api key
+           should 404 with unknown user:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\web-service.js:92:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+  173) web-service
+       when requesting an invalid route
+         should respond with 404 json:
+     Error: expected 404 "Not Found", got 500 "Internal Server Error"
+      at Context.<anonymous> (test\acceptance\web-service.js:102:10)
+      at process.processImmediate (node:internal/timers:504:21)
+  ----
+      at Test._assertStatus (C:\work\express\node_modules\supertest\lib\test.js:252:14)
+      at C:\work\express\node_modules\supertest\lib\test.js:308:13
+      at Test._assertFunction (C:\work\express\node_modules\supertest\lib\test.js:285:13)
+      at Test.assert (C:\work\express\node_modules\supertest\lib\test.js:164:23)
+      at Server.localAssert (C:\work\express\node_modules\supertest\lib\test.js:120:14)
+      at Object.onceWrapper (node:events:622:28)
+      at Server.emit (node:events:508:28)
+      at emitCloseNT (node:net:2419:8)
+      at process.processTicksAndRejections (node:internal/process/task_queues:88:21)
+
+
+
