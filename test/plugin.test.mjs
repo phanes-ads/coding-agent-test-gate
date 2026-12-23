@@ -209,6 +209,26 @@ test("work committed in a worktree that the session entered later is not waved t
   assert.equal(JSON.parse(fire(p, "Stop", { cwd: wt })).decision, "block");
 });
 
+test("git keeps whole seconds: a commit of the second in which the session began counts as made in it", (t) => {
+  const p = project(t);
+  process.env.GIT_COMMITTER_DATE = "2020-01-01T00:00:00Z";
+  try {
+    repository(p);
+    fire(p, "SessionStart", { source: "startup" });
+    const dir = path.join(p.env.TEST_GATE_STATE_DIR, "baselines");
+    const file = path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith(".plugin.json")));
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), at: "2021-01-01T00:00:00.900Z" }));
+    const wt = path.join(p.root, "..", "wt");
+    git(p.root, "worktree", "add", "-q", wt);
+    fs.writeFileSync(path.join(wt, "a.js"), "2\n");
+    process.env.GIT_COMMITTER_DATE = "2021-01-01T00:00:00Z";
+    git(wt, "commit", "-qam", "work");
+    assert.equal(JSON.parse(fire(p, "Stop", { cwd: wt }) || "{}").decision, "block");
+  } finally {
+    delete process.env.GIT_COMMITTER_DATE;
+  }
+});
+
 test("the project of the session is judged also when the agent stands in another folder", (t) => {
   const p = project(t);
   const other = path.join(p.root, "..", "other");

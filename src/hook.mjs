@@ -83,7 +83,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   const dirty = isDirty(root, config);
   const tree = computeTreeHash(root, config);
   // no baseline, or a late one, and a clean tree: the work can still have been committed during the session
-  const committed = !baseline || baseline.late === true ? (headTime(root) ?? 0) > (sessionStart(root, sessionId) ?? Infinity) : false;
+  const committed = !baseline || baseline.late === true ? (headTime(root) ?? 0) >= Math.floor((sessionStart(root, sessionId) ?? Infinity) / 1000) * 1000 : false; // git keeps whole seconds
   const changedThisSession = baseline ? baseline.treeHash !== tree : null;
   // a finding the gate let go of does not block again. For a rewritten check that holds for this state of the code only:
   // its result is no proof, so new code needs a new decision
