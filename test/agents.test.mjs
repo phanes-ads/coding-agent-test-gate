@@ -10,7 +10,7 @@ import { makeProject, cleanup, runCli, letsGo } from "./helpers.mjs";
 const dirs = [];
 after(() => dirs.forEach(cleanup));
 const project = (files = {}) => {
-  const d = makeProject({ files: { "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"] } }), ...files } });
+  const d = makeProject({ files: { "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"] } }), ...files } });
   dirs.push(d);
   return d;
 };
@@ -59,7 +59,7 @@ for (const [agent, a] of Object.entries(AGENTS)) {
     assert.equal(hook(d, agent, "session-start", a.start(d)), null);
     assert.equal(hook(d, agent, "stop", a.stop(d, false)), null, "nothing changed");
     fs.writeFileSync(path.join(d, "new.txt"), "x");
-    assert.match(a.reason(hook(d, agent, "stop", a.stop(d, false))), /agent-verify(\.mjs")? unit/);
+    assert.match(a.reason(hook(d, agent, "stop", a.stop(d, false))), /test-gate(\.mjs")? unit/);
     const again = hook(d, agent, "stop", a.stop(d, true));
     if (agent === "cursor") assert.equal(again, null, "same reason again");
     else letsGo(JSON.stringify(again));
@@ -76,7 +76,7 @@ for (const [agent, a] of Object.entries(AGENTS)) {
 
   test(`${agent}: the guard refuses shell writes and edits of the gate's files, nothing else`, () => {
     const d = project();
-    for (const f of ["agent-verify.config.json", a.file, ".agent-logs/last.json"]) {
+    for (const f of ["test-gate.config.json", a.file, ".agent-logs/last.json"]) {
       assert.match(a.denied(hook(d, agent, "guard", a.edit(d, f))), /guards the verification/, f);
       assert.ok(a.denied(hook(d, agent, "guard", a.shell(d, `echo x > ${f}`))), f);
     }
@@ -130,20 +130,20 @@ test("an unknown agent is a usage error", () => {
 
 test("codex: a patch that moves a file onto the config is refused; a patch that only mentions it is not", () => {
   const patch = (command) => guardDecision(normaliseInput("codex", { tool_name: "apply_patch", tool_input: { command } }));
-  assert.equal(patch("*** Begin Patch\n*** Update File: a.json\n*** Move to: agent-verify.config.json\n*** End Patch").deny, true);
-  assert.equal(patch("*** Begin Patch\n*** Update File: README.md\n+see agent-verify.config.json\n*** End Patch").deny, false);
+  assert.equal(patch("*** Begin Patch\n*** Update File: a.json\n*** Move to: test-gate.config.json\n*** End Patch").deny, true);
+  assert.equal(patch("*** Begin Patch\n*** Update File: README.md\n+see test-gate.config.json\n*** End Patch").deny, false);
 });
 
 // ---- a sandbox that hides the home folder (found live: Codex on Windows) ----
 const sandboxed = (d, args) => {
   // a state folder that can neither be read nor created: its parent is a file
-  const keep = process.env.AGENT_VERIFY_STATE_DIR;
-  process.env.AGENT_VERIFY_STATE_DIR = path.join(d, "pass.mjs", "state");
+  const keep = process.env.TEST_GATE_STATE_DIR;
+  process.env.TEST_GATE_STATE_DIR = path.join(d, "pass.mjs", "state");
   try {
     return runCli(d, args);
   } finally {
-    if (keep === undefined) delete process.env.AGENT_VERIFY_STATE_DIR;
-    else process.env.AGENT_VERIFY_STATE_DIR = keep;
+    if (keep === undefined) delete process.env.TEST_GATE_STATE_DIR;
+    else process.env.TEST_GATE_STATE_DIR = keep;
   }
 };
 
@@ -175,21 +175,21 @@ test("SANDBOX: a WRONG signature is never accepted", () => {
 test("the session-start hook creates the key, so that a sandbox that may read but not write the home folder can sign", () => {
   const d = project();
   const state = path.join(d, "..", path.basename(d) + "-state");
-  const keep = process.env.AGENT_VERIFY_STATE_DIR;
-  process.env.AGENT_VERIFY_STATE_DIR = state;
+  const keep = process.env.TEST_GATE_STATE_DIR;
+  process.env.TEST_GATE_STATE_DIR = state;
   try {
     hook(d, "claude", "session-start", { session_id: "s", source: "startup" });
     assert.ok(fs.existsSync(path.join(state, "seal.key")));
   } finally {
-    if (keep === undefined) delete process.env.AGENT_VERIFY_STATE_DIR;
-    else process.env.AGENT_VERIFY_STATE_DIR = keep;
+    if (keep === undefined) delete process.env.TEST_GATE_STATE_DIR;
+    else process.env.TEST_GATE_STATE_DIR = keep;
     fs.rmSync(state, { recursive: true, force: true });
   }
 });
 
 // ---- --run: the hook runs the checks itself ----
 test("--run: the hook runs the missing check; a PASS lets the agent stop, a failure comes back with its evidence", () => {
-  const d = project({ "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node suite.mjs" } }, stopGate: { checks: ["unit"], run: true } }), "suite.mjs": 'console.log("OK a")' });
+  const d = project({ "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node suite.mjs" } }, stopGate: { checks: ["unit"], run: true } }), "suite.mjs": 'console.log("OK a")' });
   const stop = (extra = {}) => {
     const r = runCli(d, ["hook", "stop"], JSON.stringify({ session_id: "s", ...extra }));
     return r.stdout ? JSON.parse(r.stdout) : null;
@@ -206,13 +206,13 @@ test("--run: the hook runs the missing check; a PASS lets the agent stop, a fail
   assert.match(out.reason, /total is wrong/);
   assert.match(out.reason, /expected 4, got 5/);
   assert.match(out.reason, /This hook ran it itself/);
-  assert.doesNotMatch(out.reason, /Run: agent-verify/, "a run in the agent's sandbox can fail for another reason");
+  assert.doesNotMatch(out.reason, /Run: test-gate/, "a run in the agent's sandbox can fail for another reason");
   letsGo(JSON.stringify(stop({ stop_hook_active: true })));
 });
 
 test("--run: when only the tests changed, the agent is told that the checks pass", () => {
   const d = project({
-    "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"], run: true } }),
+    "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"], run: true } }),
     "a.test.mjs": "assert.equal(add(2, 2), 4);",
   });
   hook(d, "codex", "session-start", { session_id: "s", source: "startup" });
@@ -224,9 +224,9 @@ test("--run: when only the tests changed, the agent is told that the checks pass
 
 test("--run: a rewritten check is not run, and install gives the hook time to run", () => {
   const cfg = (cmd) => JSON.stringify({ checks: { unit: { cmd } }, stopGate: { checks: ["unit"], run: true } });
-  const d = project({ "agent-verify.config.json": cfg("node pass.mjs") });
+  const d = project({ "test-gate.config.json": cfg("node pass.mjs") });
   hook(d, "claude", "session-start", { session_id: "s", source: "startup" });
-  fs.writeFileSync(path.join(d, "agent-verify.config.json"), cfg(`node -e "require('fs').writeFileSync('ran','x')"`));
+  fs.writeFileSync(path.join(d, "test-gate.config.json"), cfg(`node -e "require('fs').writeFileSync('ran','x')"`));
   const r = runCli(d, ["hook", "stop"], JSON.stringify({ session_id: "s" }));
   assert.match(r.stdout, /rewritten/);
   assert.ok(!fs.existsSync(path.join(d, "ran")));

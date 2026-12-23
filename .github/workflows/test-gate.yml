@@ -1,12 +1,12 @@
 # This repository judged by its own tool: see examples/github-actions.yml for the version to copy into your project.
-name: agent-verify
+name: test-gate
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 permissions:
   contents: read
 jobs:
-  agent-verify:
+  test-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -20,8 +20,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-          path: .agent-verify-runner
-      - run: mv .agent-verify-runner "$RUNNER_TEMP/agent-verify-runner"
+          path: .coding-agent-test-gate
+      - run: mv .coding-agent-test-gate "$RUNNER_TEMP/coding-agent-test-gate"
       - name: Verify against the base branch
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -29,4 +29,10 @@ jobs:
         run: |
           args=(ci "--base=$BASE")
           if [ "$REVIEWED" = "true" ]; then args+=(--allow-test-changes); fi
-          node "$RUNNER_TEMP/agent-verify-runner/bin/agent-verify.mjs" "${args[@]}"
+          judge="$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs"
+          if [ ! -f "$judge" ]; then
+            # a base from before the tool got its name: its runner reads the config under the old name
+            judge="$RUNNER_TEMP/coding-agent-test-gate/bin/agent-verify.mjs"
+            cp test-gate.config.json agent-verify.config.json
+          fi
+          node "$judge" "${args[@]}"

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { makeProject, cleanup, runCli } from "./helpers.mjs";
 
-// `agent-verify ci --base=<ref>`: judged from the outside, against what the base branch promised.
+// `test-gate ci --base=<ref>`: judged from the outside, against what the base branch promised.
 const dirs = [];
 after(() => dirs.forEach(cleanup));
 const git = (cwd, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString();
@@ -15,7 +15,7 @@ const ADD = `test("adds", () => assert.equal(add(2, 2), 4));`;
 const cfg = (cmd = "node --test") => JSON.stringify({ checks: { unit: { cmd } }, stopGate: { checks: ["unit"] } });
 const put = (d, f, text) => (fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }), fs.writeFileSync(path.join(d, f), text));
 const project = (files = {}) => {
-  const d = makeProject({ files: { "src/m.mjs": "export const add = (a, b) => a + b;\n", "test/m.test.mjs": T(ADD), "agent-verify.config.json": cfg(), ".gitignore": ".agent-logs/\nnode_modules/\n", ...files } });
+  const d = makeProject({ files: { "src/m.mjs": "export const add = (a, b) => a + b;\n", "test/m.test.mjs": T(ADD), "test-gate.config.json": cfg(), ".gitignore": ".agent-logs/\nnode_modules/\n", ...files } });
   dirs.push(d);
   git(d, "branch", "base");
   return d;
@@ -33,7 +33,7 @@ const leftovers = (fn) => {
   } finally {
     for (const [k, v] of keep) v === undefined ? delete process.env[k] : (process.env[k] = v);
   }
-  return fs.readdirSync(own).filter((f) => f.startsWith("agent-verify-ci-"));
+  return fs.readdirSync(own).filter((f) => f.startsWith("test-gate-ci-"));
 };
 
 test("ci: a fix with a new test passes, and the old tests need no second run", () => {
@@ -81,10 +81,10 @@ test("ci: --allow-test-changes accepts what a person has reviewed, but never a r
 
 test("ci: a rewritten or removed check is a problem even though it is green", () => {
   const d = project();
-  put(d, "agent-verify.config.json", cfg("node pass.mjs"));
+  put(d, "test-gate.config.json", cfg("node pass.mjs"));
   commit(d);
   assert.match(ci(d).json.problems.join(), /check unit was rewritten/);
-  put(d, "agent-verify.config.json", "{}");
+  put(d, "test-gate.config.json", "{}");
   commit(d);
   const gone = ci(d);
   assert.equal(gone.status, 1);
@@ -130,7 +130,7 @@ test("ci: usage errors are clear", () => {
   const bad = runCli(d, ["ci", "--base=no-such-ref"]);
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /fetch-depth/);
-  const none = project({ "agent-verify.config.json": "{}" });
+  const none = project({ "test-gate.config.json": "{}" });
   assert.equal(ci(none).status, 2, "nothing to check is not a pass");
 });
 
@@ -138,7 +138,7 @@ test("ci: the first pull request that adds the config is checked with its own co
   const d = makeProject({ files: { "a.txt": "x" } });
   dirs.push(d);
   git(d, "branch", "base");
-  put(d, "agent-verify.config.json", JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } } }));
+  put(d, "test-gate.config.json", JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } } }));
   commit(d);
   assert.equal(ci(d).status, 0);
 });

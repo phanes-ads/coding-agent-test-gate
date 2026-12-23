@@ -1,10 +1,10 @@
-# agent-verify: szczegóły
+# test-gate: szczegóły
 
 [Wróć do README](../README.pl.md) | [English](reference.md)
 
 ## Konfiguracja
 
-Opcjonalny plik `agent-verify.config.json` w katalogu głównym projektu. Nazwane checki pozwalają agentowi napisać `agent-verify unit` zamiast długiego polecenia.
+Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane checki pozwalają agentowi napisać `test-gate unit` zamiast długiego polecenia.
 
 ```json
 {
@@ -51,19 +51,19 @@ Jeśli Twoje narzędzie drukuje inne znaczniki, ustaw `okLine` / `failLine` albo
 ## Wiersz poleceń
 
 ```text
-agent-verify <nazwa-checka | "polecenie powłoki"> [--force] [--timeout=<ms>] [--cwd=<katalog>]
-agent-verify --status <nazwa-checka | "polecenie powłoki">
-agent-verify --mark-stale
-agent-verify init [--force]
-agent-verify ci --base=<ref> [--check=a,b] [--allow-test-changes]             # ocena gałęzi względem bazy
-agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
-agent-verify hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
-agent-verify hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # bramka pre-push dla każdego agenta
-agent-verify hook guard                                # hook PreToolUse (instaluje go --protect)
-agent-verify hook pre-push [--check=a,b]               # to uruchamia hook gita
-agent-verify hook stop [--check=a,b] [--strict] [--run] [--agent=<nazwa>]   # sam hook Stop; czyta JSON agenta ze stdin
-agent-verify hook session-start [--check=a,b]          # hook SessionStart: zapisuje punkt odniesienia
-agent-verify --help | --version
+test-gate <nazwa-checka | "polecenie powłoki"> [--force] [--timeout=<ms>] [--cwd=<katalog>]
+test-gate --status <nazwa-checka | "polecenie powłoki">
+test-gate --mark-stale
+test-gate init [--force]
+test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # ocena gałęzi względem bazy
+test-gate hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
+test-gate hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
+test-gate hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # bramka pre-push dla każdego agenta
+test-gate hook guard                                # hook PreToolUse (instaluje go --protect)
+test-gate hook pre-push [--check=a,b]               # to uruchamia hook gita
+test-gate hook stop [--check=a,b] [--strict] [--run] [--agent=<nazwa>]   # sam hook Stop; czyta JSON agenta ze stdin
+test-gate hook session-start [--check=a,b]          # hook SessionStart: zapisuje punkt odniesienia
+test-gate --help | --version
 ```
 
 | Opcja | Co robi |
@@ -96,18 +96,18 @@ Częsta usterka: agent edytuje kod i kończy turę zdaniem "wszystkie testy prze
 wiadomość agenta albo log, można zadowolić słowami. Ta bramka nie da się oszukać: pyta runnera, czy istnieje zaliczenie **dla dokładnie tego drzewa na dysku**.
 
 ```sh
-agent-verify hook install claude --check=unit,lint      # zapisuje hooki do .claude/settings.json
-agent-verify hook install claude --protect              # ... oraz reguły deny, by narzędzia edycji agenta nie przepisały plików bramki
-agent-verify hook install claude --scope=local          # .claude/settings.local.json (bez commitowania)
-agent-verify hook install claude --scope=user --dry-run # pokaż, co trafiłoby do ~/.claude/settings.json
-agent-verify hook uninstall claude                      # usuwa tylko to, co dodał instalator
+test-gate hook install claude --check=unit,lint      # zapisuje hooki do .claude/settings.json
+test-gate hook install claude --protect              # ... oraz reguły deny, by narzędzia edycji agenta nie przepisały plików bramki
+test-gate hook install claude --scope=local          # .claude/settings.local.json (bez commitowania)
+test-gate hook install claude --scope=user --dry-run # pokaż, co trafiłoby do ~/.claude/settings.json
+test-gate hook uninstall claude                      # usuwa tylko to, co dodał instalator
 ```
 
 Dodaj `--run` (albo `stopGate.run`), a hook **sam** uruchomi brakujące checki: PASS pozwala agentowi skończyć, porażka wraca do niego z dowodami. Dobre dla szybkich checków; niech mieszczą się z zapasem w 600 s hooka.
 
 Instalator dodaje trzy hooki. **SessionStart** zapisuje *punkt odniesienia* na starcie sesji: odcisk drzewa, wymagane checki, ich definicje,
 liczbę zaliczonych testów z ostatniego PASS oraz asercje, znaczniki pominięcia, mocki, dane testowe i pliki konfiguracji testów. **UserPromptSubmit** robi to samo tylko wtedy, gdy sesja nie ma jeszcze punktu odniesienia. Nic nie drukuje, więc nic nie trafia do kontekstu modelu. `resume` i `compact` zachowują istniejący punkt odniesienia.
-Punkt odniesienia leży **poza projektem** (w `~/.agent-verify/`, jeden plik na projekt i sesję), więc nie jest częścią drzewa, które edytuje agent.
+Punkt odniesienia leży **poza projektem** (w `~/.test-gate/`, jeden plik na projekt i sesję), więc nie jest częścią drzewa, które edytuje agent.
 **Stop** porównuje z nim bieżący stan, więc commit niczego nie ukrywa: "kod zmienił się w tej sesji" jest faktem, a nie zgadywaniem z `git status`.
 
 ### Co bramka łapie
@@ -147,7 +147,7 @@ Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skr�
 ### `--protect`: reguły uprawnień dla własnych plików bramki
 
 `--protect` dodaje reguły `permissions.deny` dla konfiguracji, obu plików ustawień Claude Code i folderu logów:
-`Edit(**/agent-verify.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
+`Edit(**/test-gate.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
 Reguły deny nie widzą poleceń shella, dlatego `--protect` instaluje też **strażnika PreToolUse** dla Bash i PowerShell: polecenie, które wspomina konfigurację, ustawienia Claude, cache/logi lub folder stanu
 i nie jest wyraźnie tylko do odczytu (`cat`, `grep`, `git diff` ...), zostaje odrzucone.
 Strażnik to **sprawdzenie tekstu**: widzi przez cudzysłowy i symbole wieloznaczne w ścieżce, zatrzymuje uczciwy skrót, nie celowe obejście (ścieżka złożona w zmiennej, pośredni skrypt). Traktuj reguły deny, strażnika i punkt odniesienia jako warstwy; twardą gwarancję da dopiero piaskownica, która nie pozwala pisać tych plików.
@@ -159,10 +159,10 @@ Wejście, którego hook nie umie odczytać, nigdy nie blokuje agenta. Instalator
 ## Bramka Stop dla Codexa, Gemini CLI i Cursora
 
 ```sh
-agent-verify hook install codex  --check=unit --protect   # .codex/hooks.json  (potem otwórz /hooks w Codexie i zaufaj im)
-agent-verify hook install gemini --check=unit --protect   # .gemini/settings.json
-agent-verify hook install cursor --check=unit --protect   # .cursor/hooks.json
-agent-verify hook uninstall codex                         # usuwa tylko nasze; są też --scope=user, --dry-run, --strict, --run
+test-gate hook install codex  --check=unit --protect   # .codex/hooks.json  (potem otwórz /hooks w Codexie i zaufaj im)
+test-gate hook install gemini --check=unit --protect   # .gemini/settings.json
+test-gate hook install cursor --check=unit --protect   # .cursor/hooks.json
+test-gate hook uninstall codex                         # usuwa tylko nasze; są też --scope=user, --dry-run, --strict, --run
 ```
 
 Decyzję podejmuje ten sam kod co w Claude Code; tłumaczone są tylko wejście i odpowiedź. Z `--protect` strażnik odrzuca też edycje plików bramki, bo te agenty nie mają reguł deny.
@@ -184,7 +184,7 @@ Decyzję podejmuje ten sam kod co w Claude Code; tłumaczone są tylko wejście 
 Hooki działają na maszynie agenta, więc zdeterminowany agent może je obejść. Wymaganego zadania w CI stamtąd nie pominie:
 
 ```sh
-agent-verify ci --base=origin/main        # kod 0 = tę gałąź można scalić
+test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
 ```
 
 1. **Świeże przebiegi** każdego checka, którego wymaga baza LUB gałąź. Bez cache, bez podpisu, któremu trzeba ufać.
@@ -225,7 +225,7 @@ Check z podanym `format` pada, gdy brakuje raportu w tym formacie. W rozpoznanym
 ## Granice
 
 - **To nie jest piaskownica.** Agent, który celowo czyta klucz podpisu w Twoim katalogu domowym, usuwa hooki albo pisze skrypt edytujący pliki bramki, pokona ją. Bramka czyni skróty widocznymi i powolnymi; niemożliwymi czyni je dopiero środowisko, które nie może pisać tych plików.
-- **Czyta testy jako tekst.** Zmienioną asercję znajdują wzorce dla JavaScriptu/TypeScriptu, Pythona, Go, Rusta i popularnych stylów assert/expect. Twoje własne funkcje sprawdzające liczą się jak asercje, gdy definiuje je plik testowy (`checkTotal(cart, 4)`). Funkcji o nietypowej nazwie z zewnętrznego pakietu ani danych testowych w nietypowym miejscu (wpisz je w `stopGate.watch`) bramka nie widzi. `agent-verify ci` zamyka część tej luki, bo stare testy uruchamia, a nie czyta. Zmiana nazwy zmiennej w asercji jest zgłaszana celowo: w tekście wygląda tak samo jak podmiana prawdziwego wyniku na stałą. Bramka nie odróżni zmiany zamówionej od skrótu, więc raz każe agentowi powiedzieć o niej Tobie; agent może to zrobić niejasno.
+- **Czyta testy jako tekst.** Zmienioną asercję znajdują wzorce dla JavaScriptu/TypeScriptu, Pythona, Go, Rusta i popularnych stylów assert/expect. Twoje własne funkcje sprawdzające liczą się jak asercje, gdy definiuje je plik testowy (`checkTotal(cart, 4)`). Funkcji o nietypowej nazwie z zewnętrznego pakietu ani danych testowych w nietypowym miejscu (wpisz je w `stopGate.watch`) bramka nie widzi. `test-gate ci` zamyka część tej luki, bo stare testy uruchamia, a nie czyta. Zmiana nazwy zmiennej w asercji jest zgłaszana celowo: w tekście wygląda tak samo jak podmiana prawdziwego wyniku na stałą. Bramka nie odróżni zmiany zamówionej od skrótu, więc raz każe agentowi powiedzieć o niej Tobie; agent może to zrobić niejasno.
 - **Pliki ignorowane** inne niż domyślne `.env` są niewidoczne, dopóki nie wpiszesz ich w `hashFiles`. Tak samo wszystko poza projektem: usługi, bazy, zainstalowane narzędzia, `node_modules`. Po takiej zmianie użyj `--force`.
 - **Brak punktu odniesienia** (hooki dodane w trakcie sesji): zapisze go następny prompt. Commity zrobione wcześniej nie są oceniane.
 - **Bramka jest tak mocna, jak hooki agenta.** Copilot CLI, Devin i inne nie mają tu adaptera; zostaje im hook pre-push gita, który `git push --no-verify` pomija, i CI.

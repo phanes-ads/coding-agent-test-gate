@@ -6,9 +6,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // baselines are stored in the user's home by default; tests must never touch the real one
-process.env.AGENT_VERIFY_STATE_DIR ||= fs.mkdtempSync(path.join(os.tmpdir(), "agent-verify-state-"));
+process.env.TEST_GATE_STATE_DIR ||= fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-state-"));
 
-export const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "agent-verify.mjs");
+export const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "test-gate.mjs");
 
 /** Fixture scripts used by the integration tests. They print the same kind of lines real test scripts do. */
 export const FIXTURES = {
@@ -25,7 +25,7 @@ export const FIXTURES = {
  * @param {{git?: boolean, files?: Record<string,string>}} [opts]
  */
 export function makeProject({ git = true, files = {} } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-verify-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-"));
   for (const [name, content] of Object.entries({ ...FIXTURES, ...files })) {
     const abs = path.join(dir, name);
     fs.mkdirSync(path.dirname(abs), { recursive: true });

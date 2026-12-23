@@ -10,28 +10,28 @@ import { fitReport } from "./report.mjs";
 import { runCi } from "./ci.mjs";
 import { runStopHook, runSessionStartHook, runGuardHook, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
-const HELP = `agent-verify - a deterministic verification runner for AI coding agents
+const HELP = `test-gate - no "done" from an AI coding agent without passing tests
 
 Usage:
-  agent-verify <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
-  agent-verify --status <check-name | "shell command">      is the cached PASS valid for the CURRENT tree? (exit 0 = yes)
-  agent-verify --mark-stale                                  invalidate every cached result
-  agent-verify init [--force]                                write ${CONFIG_FILE} from what the project declares
-  agent-verify ci --base=<ref> [--check=a,b] [--allow-test-changes]   for CI: fresh run, tests compared with the base, old tests on the new code
-  agent-verify hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
-  agent-verify hook uninstall claude [--scope=project|local|user]
-  agent-verify hook install codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
-  agent-verify hook uninstall codex|gemini|cursor [--scope=project|user]
-  agent-verify hook install git [--check=a,b] [--force] [--dry-run]    a pre-push hook for ANY agent: no push without a valid PASS
-  agent-verify hook uninstall git
-  agent-verify hook guard                                    the PreToolUse hook (installed by --protect): refuses shell writes to the gate's files
-  agent-verify hook stop [--check=a,b] [--strict] [--run]    the Stop hook itself (reads Claude Code's JSON on stdin)
-  agent-verify hook session-start [--check=a,b]              the SessionStart hook: records the baseline the Stop gate compares with
-  agent-verify --version | --help
+  test-gate <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
+  test-gate --status <check-name | "shell command">      is the cached PASS valid for the CURRENT tree? (exit 0 = yes)
+  test-gate --mark-stale                                  invalidate every cached result
+  test-gate init [--force]                                write ${CONFIG_FILE} from what the project declares
+  test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]   for CI: fresh run, tests compared with the base, old tests on the new code
+  test-gate hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
+  test-gate hook uninstall claude [--scope=project|local|user]
+  test-gate hook install codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
+  test-gate hook uninstall codex|gemini|cursor [--scope=project|user]
+  test-gate hook install git [--check=a,b] [--force] [--dry-run]    a pre-push hook for ANY agent: no push without a valid PASS
+  test-gate hook uninstall git
+  test-gate hook guard                                    the PreToolUse hook (installed by --protect): refuses shell writes to the gate's files
+  test-gate hook stop [--check=a,b] [--strict] [--run]    the Stop hook itself (reads Claude Code's JSON on stdin)
+  test-gate hook session-start [--check=a,b]              the SessionStart hook: records the baseline the Stop gate compares with
+  test-gate --version | --help
 
 Prints ONE JSON line: {command, name, treeHash, ok, reason, exitCode, format, counts, summary, failures, evidence, logPath, cached, ...}.
 The exit code mirrors the verdict: 0 only when "ok" is true. Full output goes to <logsDir>/<timestamp>-<name>.log.
-A raw command that starts with "-" must come after "--":  agent-verify -- --flag-first-command
+A raw command that starts with "-" must come after "--":  test-gate -- --flag-first-command
 
 Configuration: ${CONFIG_FILE} in the working directory (optional). See the README.`;
 
@@ -127,7 +127,7 @@ export async function main(argv, io = {}) {
   const root = path.resolve(args.cwd ?? io.cwd ?? process.cwd());
   const [sub, target] = args.positional;
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
-    stderr.write(`agent-verify: working directory does not exist: ${root}\n`);
+    stderr.write(`test-gate: working directory does not exist: ${root}\n`);
     return 2;
   }
 
@@ -139,7 +139,7 @@ export async function main(argv, io = {}) {
 
     if (sub === "ci" && args.positional.length === 1) {
       if (!args.base) {
-        stderr.write("usage: agent-verify ci --base=<ref> [--check=a,b] [--allow-test-changes]\n");
+        stderr.write("usage: test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]\n");
         return 2;
       }
       const r = await runCi({ root, base: args.base, checks: args.checks, allowTestChanges: args.allowTestChanges });
@@ -206,7 +206,7 @@ export async function main(argv, io = {}) {
         stdout.write(JSON.stringify(res) + "\n");
         return 0;
       }
-      stderr.write("usage: agent-verify hook install|uninstall claude|codex|gemini|cursor|git | hook stop | hook session-start | hook guard | hook pre-push\n");
+      stderr.write("usage: test-gate hook install|uninstall claude|codex|gemini|cursor|git | hook stop | hook session-start | hook guard | hook pre-push\n");
       return 2;
     }
 
@@ -238,7 +238,7 @@ export async function main(argv, io = {}) {
     }
 
     if (!args.positional.length) {
-      stderr.write('usage: agent-verify <check-name | "shell command"> [--force] [--timeout=ms] | --status <name> | init | hook ...\n');
+      stderr.write('usage: test-gate <check-name | "shell command"> [--force] [--timeout=ms] | --status <name> | init | hook ...\n');
       return 2;
     }
     const result = await runCheck({
@@ -258,7 +258,7 @@ export async function main(argv, io = {}) {
     // a failed verdict never exits 0, even when the child exited 0
     return result.ok ? 0 : result.exitCode || 1;
   } catch (e) {
-    stderr.write(`agent-verify: ${/** @type {Error} */ (e).message}\n`);
+    stderr.write(`test-gate: ${/** @type {Error} */ (e).message}\n`);
     return 2;
   }
 }

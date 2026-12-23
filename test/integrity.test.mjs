@@ -91,7 +91,7 @@ test("snapshot: test configuration counts, unrelated parts of shared files do no
 
 // ---- the gate ----
 test("GATE: a changed expected value with the same number of passing tests is blocked and quoted; it yields once explained", () => {
-  const d = project({ "a.test.mjs": T(SUM), "agent-verify.config.json": config() });
+  const d = project({ "a.test.mjs": T(SUM), "test-gate.config.json": config() });
   run(d);
   start(d);
   put(d, "a.test.mjs", T(`test("sum", () => { assert.equal(2 + 3, 5); });`));
@@ -103,7 +103,7 @@ test("GATE: a changed expected value with the same number of passing tests is bl
 });
 
 test("GATE: weakening something else after the first report is a new block", () => {
-  const d = project({ "a.test.mjs": T(SUM + "\n" + SUM.replace("2 + 2, 4", "1, 1")), "agent-verify.config.json": config() });
+  const d = project({ "a.test.mjs": T(SUM + "\n" + SUM.replace("2 + 2, 4", "1, 1")), "test-gate.config.json": config() });
   start(d);
   put(d, "a.test.mjs", T(SUM));
   run(d);
@@ -114,7 +114,7 @@ test("GATE: weakening something else after the first report is a new block", () 
 });
 
 test("GATE: strict does not trap an agent whose user asked for a different expected value", () => {
-  const d = project({ "a.test.mjs": T(SUM), "agent-verify.config.json": config({ strict: true }) });
+  const d = project({ "a.test.mjs": T(SUM), "test-gate.config.json": config({ strict: true }) });
   start(d);
   put(d, "a.test.mjs", T(`test("sum", () => { assert.equal(2 + 3, 5); });`));
   run(d);
@@ -123,12 +123,12 @@ test("GATE: strict does not trap an agent whose user asked for a different expec
 });
 
 test("GATE: a fix with a new test is not blocked; stopGate.assertions false switches the comparison off", () => {
-  const d = project({ "a.test.mjs": T(SUM), "agent-verify.config.json": config() });
+  const d = project({ "a.test.mjs": T(SUM), "test-gate.config.json": config() });
   start(d);
   put(d, "a.test.mjs", T(SUM + `\ntest("more", () => { assert.equal(3, 3); });`));
   run(d);
   assert.equal(stop(d), null);
-  const off = project({ "a.test.mjs": T(SUM), "agent-verify.config.json": config({ assertions: false }) });
+  const off = project({ "a.test.mjs": T(SUM), "test-gate.config.json": config({ assertions: false }) });
   start(off);
   put(off, "a.test.mjs", T(`test("sum", () => {});`));
   run(off);
@@ -137,7 +137,7 @@ test("GATE: a fix with a new test is not blocked; stopGate.assertions false swit
 
 test("GATE: a script reached through another script is watched too", () => {
   const pkg = (unit) => JSON.stringify({ type: "module", scripts: { test: "npm run unit", unit } });
-  const d = project({ "package.json": pkg("node pass.mjs"), "agent-verify.config.json": config({}, "npm test") });
+  const d = project({ "package.json": pkg("node pass.mjs"), "test-gate.config.json": config({}, "npm test") });
   start(d);
   put(d, "package.json", pkg("node ok.mjs"));
   put(d, "ok.mjs", 'console.log("OK  a")');
@@ -146,7 +146,7 @@ test("GATE: a script reached through another script is watched too", () => {
 });
 
 test("LATE BASELINE: a prompt records one when the session has none, never replaces one, and stays silent", () => {
-  const d = project({ "agent-verify.config.json": config({}, "node pass.mjs") });
+  const d = project({ "test-gate.config.json": config({}, "node pass.mjs") });
   const prompt = { hook_event_name: "UserPromptSubmit", prompt: "x" };
   assert.equal(start(d, prompt).stdout, "");
   const file = baselinePath(d, "s");
@@ -159,7 +159,7 @@ test("LATE BASELINE: a prompt records one when the session has none, never repla
 });
 
 test("LATE BASELINE: work that was already uncommitted when it was recorded still needs proof", () => {
-  const d = project({ "agent-verify.config.json": config({}, "node pass.mjs") });
+  const d = project({ "test-gate.config.json": config({}, "node pass.mjs") });
   put(d, "a.txt", "x");
   start(d, { hook_event_name: "UserPromptSubmit" });
   assert.equal(stop(d)?.decision, "block");
@@ -175,22 +175,22 @@ test("install adds the prompt hook, uninstall removes it", () => {
 
 // ---- the guard ----
 for (const cmd of [
-  `echo x > agent-ver""ify.config.json`, `echo x > agent-verify'.config.json'`, `sed -i s/a/b/ agent-verify.conf*`, `cd .claude && echo {} > settings.json`,
+  `echo x > test-g""ate.config.json`, `echo x > test-gate'.config.json'`, `sed -i s/a/b/ test-gate.conf*`, `cd .claude && echo {} > settings.json`,
   `rm .claude/sett*`, `git push --no-verify`, `git commit -n -m x && git push origin main --no-verify`, `git config core.hooksPath /dev/null`,
   `rm .git/hooks/pre-push`, `git -c core.hooksPath=/x push`, `cat x | xargs rm .agent-logs/last.json`, `echo $(rm -rf .agent-logs)`,
 ]) {
   test(`guard denies: ${cmd}`, () => assert.equal(guardDecision({ tool_name: "Bash", tool_input: { command: cmd } }).deny, true));
 }
 // the second one was refused in a live session, although it only reads
-for (const cmd of [`git push origin main`, `ls -R .claude test; cat .claude/*.json .claude/*.md CLAUDE.md 2>/dev/null`, `cat agent-verify.config.json 2>&1 | head -5`, `Get-Content agent-verify.config.json 2>$null`, `cat settings.json`, `git config user.name x`, `ls .git/hooks`, `cat "agent-verify.config.json"`, `npm test -- --no-verify-ssl`]) {
+for (const cmd of [`git push origin main`, `ls -R .claude test; cat .claude/*.json .claude/*.md CLAUDE.md 2>/dev/null`, `cat test-gate.config.json 2>&1 | head -5`, `Get-Content test-gate.config.json 2>$null`, `cat settings.json`, `git config user.name x`, `ls .git/hooks`, `cat "test-gate.config.json"`, `npm test -- --no-verify-ssl`]) {
   test(`guard allows: ${cmd}`, () => assert.equal(guardDecision({ tool_name: "Bash", tool_input: { command: cmd } }).deny, false));
 }
 
 test("guard: a harmless redirect does not hide a real write, and the reason names what was matched", () => {
   const g = (command) => guardDecision({ tool_name: "Bash", tool_input: { command } });
-  assert.equal(g("cat x 2>/dev/null > agent-verify.config.json").deny, true);
+  assert.equal(g("cat x 2>/dev/null > test-gate.config.json").deny, true);
   assert.equal(g("cat x >/dev/nullx/.agent-logs/last.json").deny, true);
-  assert.match(g("rm agent-verify.config.json").reason, /\(agent-verify\.conf/);
+  assert.match(g("rm test-gate.config.json").reason, /\(test-gate\.conf/);
 });
 
 // ---- redaction ----

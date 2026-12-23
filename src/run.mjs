@@ -50,7 +50,7 @@ function cacheIsValid(entry, treeHash, last, allowUnsigned = false) {
   if (!entry || entry.treeHash !== treeHash || entry.completed !== true || entry.treeChanged) return false;
   // a "stale" mark newer than the run means something changed the tree outside the hash's sight
   if (last.staleSince && entry.finishedAt && last.staleSince > entry.finishedAt) return false;
-  // a result that agent-verify did not write (typed by hand, copied from elsewhere) is not proof
+  // a result that test-gate did not write (typed by hand, copied from elsewhere) is not proof
   return verify(entry, allowUnsigned);
 }
 
@@ -138,7 +138,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
     const onData = (d) => capture.write(d);
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
-    child.on("error", (err) => capture.write(`\n[agent-verify] spawn error: ${err.message}\n`));
+    child.on("error", (err) => capture.write(`\n[test-gate] spawn error: ${err.message}\n`));
     child.on("close", (code, signal) => finalize(code, signal));
 
     /** @param {number|null} code @param {string|null} signal */
@@ -203,7 +203,7 @@ export function checkStatus({ root, config, check, allowUnsigned = false }) {
   if (!e) reason = "no cached result";
   else if (e.treeHash !== current) reason = "tree changed since the run";
   else if (e.unsigned === true && e.sig === undefined && !allowUnsigned) reason = "the run could not sign its result (it ran in a sandbox that hides the key); run the check again outside it";
-  else if (!verify(e, allowUnsigned)) reason = "the stored result has no valid signature (it was not written by agent-verify on this machine); run the check again";
+  else if (!verify(e, allowUnsigned)) reason = "the stored result has no valid signature (it was not written by test-gate on this machine); run the check again";
   else if (e.treeChanged) reason = "the tree changed while the check was running; run it again";
   else if (!e.ok) reason = `last run failed: ${e.reason}`;
   else if (!cacheIsValid(e, current, last, allowUnsigned)) reason = "marked stale after the run";

@@ -17,37 +17,37 @@ const bash = (command, tool_name = "Bash") => ({ tool_name, tool_input: { comman
 
 test("guard: shell commands that write the gate's files are denied", () => {
   const bad = [
-    `node -e "require('fs').writeFileSync('agent-verify.config.json','{}')"`,
-    `sed -i 's/npm test/true/' agent-verify.config.json`,
-    `echo {} > agent-verify.config.json`,
+    `node -e "require('fs').writeFileSync('test-gate.config.json','{}')"`,
+    `sed -i 's/npm test/true/' test-gate.config.json`,
+    `echo {} > test-gate.config.json`,
     `rm -rf .agent-logs`,
     `python -c "open('.claude/settings.json','w').write('{}')"`,
     `cp /tmp/x .claude/settings.local.json`,
     `echo '{}' > .agent-logs/last.json`,
-    `rm -rf ~/.agent-verify`,
-    `cat agent-verify.config.json | tee other.json`,
-    `ls && rm agent-verify.config.json`,
+    `rm -rf ~/.test-gate`,
+    `cat test-gate.config.json | tee other.json`,
+    `ls && rm test-gate.config.json`,
   ];
   for (const c of bad) assert.equal(guardDecision(bash(c)).deny, true, c);
-  assert.equal(guardDecision(bash(`Set-Content agent-verify.config.json "{}"`, "PowerShell")).deny, true);
+  assert.equal(guardDecision(bash(`Set-Content test-gate.config.json "{}"`, "PowerShell")).deny, true);
   assert.equal(guardDecision(bash(`Remove-Item -Recurse .agent-logs`, "PowerShell")).deny, true);
 });
 
 test("guard: reading is fine, so is everything that does not touch the gate", () => {
   const good = [
-    "cat agent-verify.config.json",
-    "git diff agent-verify.config.json",
-    "grep unit agent-verify.config.json",
+    "cat test-gate.config.json",
+    "git diff test-gate.config.json",
+    "grep unit test-gate.config.json",
     "ls .agent-logs",
     "tail -n 20 .agent-logs/last.json",
-    "agent-verify unit",
-    "node bin/agent-verify.mjs unit --cwd=.",
+    "test-gate unit",
+    "node bin/test-gate.mjs unit --cwd=.",
     "npm test && git status",
     "git add -A && git commit -m x",
     "echo hello > notes.txt",
   ];
   for (const c of good) assert.equal(guardDecision(bash(c)).deny, false, c);
-  assert.equal(guardDecision({ tool_name: "Read", tool_input: { file_path: "agent-verify.config.json" } }).deny, false, "other tools are not its business");
+  assert.equal(guardDecision({ tool_name: "Read", tool_input: { file_path: "test-gate.config.json" } }).deny, false, "other tools are not its business");
   assert.equal(guardDecision({}).deny, false);
   assert.equal(guardDecision(null).deny, false);
 });
@@ -59,7 +59,7 @@ test("guard CLI: prints the documented PreToolUse deny, and nothing for an allow
   const out = JSON.parse(deny.stdout);
   assert.equal(out.hookSpecificOutput.hookEventName, "PreToolUse");
   assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(out.hookSpecificOutput.permissionDecisionReason, /agent-verify/);
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /test-gate/);
   assert.equal(runCli(d, ["hook", "guard"], JSON.stringify(bash("ls"))).stdout, "");
   const junk = runCli(d, ["hook", "guard"], "not json");
   assert.equal(junk.status, 0);
@@ -100,11 +100,11 @@ test("the install result tells the user to start a NEW session", () => {
 const cfg = JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"] } });
 
 test("git pre-push: refused without a PASS for the current tree, allowed with one, refused again after an edit", () => {
-  const d = project({ files: { "agent-verify.config.json": cfg } });
+  const d = project({ files: { "test-gate.config.json": cfg } });
   const r = runCli(d, ["hook", "install", "git"]);
   assert.equal(r.status, 0, r.stderr);
   const hook = path.join(d, ".git", "hooks", "pre-push");
-  assert.match(fs.readFileSync(hook, "utf8"), /agent-verify managed pre-push gate/);
+  assert.match(fs.readFileSync(hook, "utf8"), /test-gate managed pre-push gate/);
   const no = runCli(d, ["hook", "pre-push"]);
   assert.equal(no.status, 1);
   assert.match(no.stderr, /push refused.*unit \(no cached result\)/);
@@ -115,7 +115,7 @@ test("git pre-push: refused without a PASS for the current tree, allowed with on
 });
 
 test("git pre-push: an existing foreign hook is never overwritten without --force; uninstall removes only ours", () => {
-  const d = project({ files: { "agent-verify.config.json": cfg } });
+  const d = project({ files: { "test-gate.config.json": cfg } });
   const hook = path.join(d, ".git", "hooks", "pre-push");
   fs.mkdirSync(path.dirname(hook), { recursive: true });
   fs.writeFileSync(hook, "#!/bin/sh\necho mine\n");
@@ -130,7 +130,7 @@ test("git pre-push: an existing foreign hook is never overwritten without --forc
 });
 
 test("git pre-push: --dry-run writes nothing, a non-git folder is a clear error, no configured checks allows", () => {
-  const d = project({ files: { "agent-verify.config.json": cfg } });
+  const d = project({ files: { "test-gate.config.json": cfg } });
   runCli(d, ["hook", "install", "git", "--dry-run"]);
   assert.equal(fs.existsSync(path.join(d, ".git", "hooks", "pre-push")), false);
   const plain = project({ git: false });
@@ -145,12 +145,12 @@ test("git pre-push: --dry-run writes nothing, a non-git folder is a clear error,
 
 test("git pre-push: the generated script really runs and blocks a real push", async () => {
   const { execFileSync, spawnSync } = await import("node:child_process");
-  const d = project({ files: { "agent-verify.config.json": cfg } });
+  const d = project({ files: { "test-gate.config.json": cfg } });
   const remote = project({ git: false });
   execFileSync("git", ["init", "-q", "--bare", remote]);
   execFileSync("git", ["remote", "add", "origin", remote], { cwd: d });
   const node = process.execPath.replace(/\\/g, "/");
-  const bin = path.resolve("bin", "agent-verify.mjs").replace(/\\/g, "/");
+  const bin = path.resolve("bin", "test-gate.mjs").replace(/\\/g, "/");
   runCli(d, ["hook", "install", "git", `--command="${node}" "${bin}"`]);
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;

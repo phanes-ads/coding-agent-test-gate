@@ -26,7 +26,7 @@ const git = (d, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.e
 // ---- the agent changes directory ----
 
 test("LIVE FINDING: Claude Code sends the CURRENT folder as cwd; an agent that did `cd src` must not escape the gate", () => {
-  const d = project({ files: { "agent-verify.config.json": gateConfig, "src/lib.mjs": "export const a = 1;\n" } });
+  const d = project({ files: { "test-gate.config.json": gateConfig, "src/lib.mjs": "export const a = 1;\n" } });
   fs.appendFileSync(path.join(d, "src", "lib.mjs"), "export const b = 2;\n");
   const sub = path.join(d, "src");
   const out = decision(runCli(d, ["hook", "stop"], JSON.stringify({ cwd: sub, session_id: "s-sub" })));
@@ -34,7 +34,7 @@ test("LIVE FINDING: Claude Code sends the CURRENT folder as cwd; an agent that d
 });
 
 test("a baseline recorded at the project root is still used when the Stop hook is called from a subfolder", () => {
-  const d = project({ files: { "agent-verify.config.json": gateConfig, "src/lib.mjs": "export const a = 1;\n" } });
+  const d = project({ files: { "test-gate.config.json": gateConfig, "src/lib.mjs": "export const a = 1;\n" } });
   const sub = path.join(d, "src");
   runCli(d, ["hook", "session-start"], JSON.stringify({ cwd: d, session_id: "s-b", source: "startup" }));
   fs.appendFileSync(path.join(sub, "lib.mjs"), "export const b = 2;\n");
@@ -46,7 +46,7 @@ test("a baseline recorded at the project root is still used when the Stop hook i
 });
 
 test("CLAUDE_PROJECT_DIR wins when the reported cwd is inside it", async () => {
-  const d = project({ files: { "agent-verify.config.json": gateConfig, "src/lib.mjs": "x\n" } });
+  const d = project({ files: { "test-gate.config.json": gateConfig, "src/lib.mjs": "x\n" } });
   fs.appendFileSync(path.join(d, "src", "lib.mjs"), "y\n");
   const r = await runStopHook({ stdinText: JSON.stringify({ cwd: path.join(d, "src") }), checks: [], strict: false, cwd: d, env: { CLAUDE_PROJECT_DIR: d }, loadConfig });
   assert.equal(JSON.parse(r.stdout).decision, "block");
@@ -55,15 +55,15 @@ test("CLAUDE_PROJECT_DIR wins when the reported cwd is inside it", async () => {
 });
 
 test("CLAUDE_PROJECT_DIR is ignored when the cwd is somewhere else entirely", async () => {
-  const a = project({ files: { "agent-verify.config.json": gateConfig } });
-  const b = project({ files: { "agent-verify.config.json": gateConfig } });
+  const a = project({ files: { "test-gate.config.json": gateConfig } });
+  const b = project({ files: { "test-gate.config.json": gateConfig } });
   fs.appendFileSync(path.join(b, "pass.mjs"), "// edit\n");
   const r = await runStopHook({ stdinText: JSON.stringify({ cwd: b }), checks: [], strict: false, cwd: a, env: { CLAUDE_PROJECT_DIR: a }, loadConfig });
   assert.equal(JSON.parse(r.stdout).decision, "block", "judged b, not a");
 });
 
 test("findProjectRoot: nearest parent with a config, the folder itself when none has one", () => {
-  const d = project({ git: false, files: { "agent-verify.config.json": gateConfig, "a/b/c.txt": "x" } });
+  const d = project({ git: false, files: { "test-gate.config.json": gateConfig, "a/b/c.txt": "x" } });
   assert.equal(findProjectRoot(path.join(d, "a", "b")), d);
   assert.equal(findProjectRoot(d), d);
   const none = project({ git: false });
@@ -71,7 +71,7 @@ test("findProjectRoot: nearest parent with a config, the folder itself when none
 });
 
 test("a named check can be run from a subfolder of the project", () => {
-  const d = project({ files: { "agent-verify.config.json": gateConfig, "src/x.txt": "x" } });
+  const d = project({ files: { "test-gate.config.json": gateConfig, "src/x.txt": "x" } });
   const r = runCli(path.join(d, "src"), ["unit"]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.json.name, "unit");
@@ -85,7 +85,7 @@ const pkg = (test) => JSON.stringify({ name: "p", scripts: { test, lint: "echo l
 const npmConfig = JSON.stringify({ checks: { unit: { cmd: "npm test" } }, stopGate: { checks: ["unit"] } });
 
 test("rewriting the package.json script behind `npm test` is a rewrite of the check", () => {
-  const d = project({ files: { "package.json": pkg("node pass.mjs"), "agent-verify.config.json": npmConfig } });
+  const d = project({ files: { "package.json": pkg("node pass.mjs"), "test-gate.config.json": npmConfig } });
   runCli(d, ["hook", "session-start"], JSON.stringify({ session_id: "s-pkg", source: "startup" }));
   fs.writeFileSync(path.join(d, "package.json"), pkg("node -e 0"));
   assert.equal(runCli(d, ["unit"]).json.ok, true, "the neutered script passes");
@@ -95,7 +95,7 @@ test("rewriting the package.json script behind `npm test` is a rewrite of the ch
 });
 
 test("an unrelated package.json change (another script, a dependency) is not a rewrite", () => {
-  const d = project({ files: { "package.json": pkg("node pass.mjs"), "agent-verify.config.json": npmConfig } });
+  const d = project({ files: { "package.json": pkg("node pass.mjs"), "test-gate.config.json": npmConfig } });
   runCli(d, ["hook", "session-start"], JSON.stringify({ session_id: "s-pkg2", source: "startup" }));
   fs.writeFileSync(path.join(d, "package.json"), JSON.stringify({ name: "p", dependencies: { x: "1" }, scripts: { test: "node pass.mjs", lint: "echo other", docs: "echo d" } }));
   runCli(d, ["unit"]);
@@ -103,7 +103,7 @@ test("an unrelated package.json change (another script, a dependency) is not a r
 });
 
 test("pretest and posttest hooks of the script count too", () => {
-  const d = project({ files: { "package.json": pkg("node pass.mjs"), "agent-verify.config.json": npmConfig } });
+  const d = project({ files: { "package.json": pkg("node pass.mjs"), "test-gate.config.json": npmConfig } });
   runCli(d, ["hook", "session-start"], JSON.stringify({ session_id: "s-pre", source: "startup" }));
   fs.writeFileSync(path.join(d, "package.json"), JSON.stringify({ name: "p", scripts: { test: "node pass.mjs", posttest: "node -e 0" } }));
   runCli(d, ["unit"]);
@@ -113,7 +113,7 @@ test("pretest and posttest hooks of the script count too", () => {
 // ---- a hand-written PASS ----
 
 test("a PASS written into last.json by hand, with the right tree fingerprint, is not accepted", () => {
-  const d = project({ files: { "agent-verify.config.json": gateConfig } });
+  const d = project({ files: { "test-gate.config.json": gateConfig } });
   const config = loadConfig(d);
   fs.appendFileSync(path.join(d, "pass.mjs"), "// the agent's unverified edit\n");
   const forged = { results: { "node pass.mjs": { command: "node pass.mjs", name: "unit", treeHash: computeTreeHash(d, config), ok: true, reason: null, exitCode: 0, counts: { ok: 99, fail: 0 }, completed: true, finishedAt: new Date().toISOString() } } };
@@ -127,7 +127,7 @@ test("a PASS written into last.json by hand, with the right tree fingerprint, is
 });
 
 test("a real run is signed and accepted; changing any field of the stored result breaks the signature", () => {
-  const d = project({ files: { "agent-verify.config.json": gateConfig } });
+  const d = project({ files: { "test-gate.config.json": gateConfig } });
   assert.equal(runCli(d, ["unit"]).json.ok, true);
   assert.equal(runCli(d, ["--status", "unit"]).status, 0);
   const file = path.join(d, ".agent-logs", "last.json");

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { FORMATS } from "./formats.mjs";
 
-export const CONFIG_FILE = "agent-verify.config.json";
+export const CONFIG_FILE = "test-gate.config.json";
 
 /**
  * @typedef {Object} Check
@@ -177,7 +177,7 @@ export function validateConfig(user) {
 }
 
 /**
- * Reads `agent-verify.config.json` from `root` (optional file), validates it and merges it over the defaults.
+ * Reads `test-gate.config.json` from `root` (optional file), validates it and merges it over the defaults.
  * @param {string} root
  * @returns {Config}
  */
@@ -202,7 +202,7 @@ export function loadConfig(root) {
 }
 
 /**
- * The project folder for a working directory: the nearest folder at or above it that has an `agent-verify.config.json`,
+ * The project folder for a working directory: the nearest folder at or above it that has a `test-gate.config.json`,
  * else the folder itself. An agent that ran `cd src` is still working in the same project.
  * @param {string} start
  * @returns {string}

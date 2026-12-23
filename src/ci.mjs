@@ -70,7 +70,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     throw new Error(`cannot compare with "${base}": not a git repository, an unknown ref, or a shallow clone (in GitHub Actions use actions/checkout with fetch-depth: 0)`);
   }
   const prefix = git(root, ["rev-parse", "--show-prefix"]).trim();
-  const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "agent-verify-ci-")));
+  const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-ci-")));
   /** @type {string[]} */
   const links = [];
   try {
@@ -86,7 +86,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     const required = (c) => (checks.length ? checks.filter((n) => Object.hasOwn(c.checks, n)) : (c.stopGate?.checks ?? Object.keys(c.checks)));
     const baseNames = required(baseConfig);
     const names = [...new Set([...baseNames, ...required(config)])];
-    if (!names.length) throw new Error("no checks to run: define them in agent-verify.config.json (stopGate.checks, or every check when that is not set)");
+    if (!names.length) throw new Error("no checks to run: define them in test-gate.config.json (stopGate.checks, or every check when that is not set)");
 
     /** @type {string[]} */
     const problems = [];

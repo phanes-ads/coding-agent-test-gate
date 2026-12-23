@@ -204,7 +204,7 @@ export class Capture {
 
   /** The text for the analysis: head, a marker when the middle was dropped, tail. */
   text() {
-    const marker = this.omittedBytes ? `\n[agent-verify] ${this.omittedBytes} bytes of output were dropped here (the full output is in the log)\n` : "";
+    const marker = this.omittedBytes ? `\n[test-gate] ${this.omittedBytes} bytes of output were dropped here (the full output is in the log)\n` : "";
     return this.head.join("") + marker + this.tail.join("");
   }
 }

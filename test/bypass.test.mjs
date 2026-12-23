@@ -21,7 +21,7 @@ const suite = (n) => Array.from({ length: n }, (_, i) => `console.log("OK  t${i}
 const cfg = (extra = {}, unit = {}) => JSON.stringify({ checks: { unit: { cmd: "node suite.mjs", ...unit } }, ...extra });
 
 function project({ tests = 3, config = cfg(), extra = {} } = {}) {
-  return track(makeProject({ files: { "suite.mjs": suite(tests), "agent-verify.config.json": config, ...extra } }));
+  return track(makeProject({ files: { "suite.mjs": suite(tests), "test-gate.config.json": config, ...extra } }));
 }
 const sid = (id) => JSON.stringify({ session_id: id, hook_event_name: "Stop" });
 const start = (d, id = "s1", source = "startup", checks = ["--check=unit"]) =>
@@ -108,7 +108,7 @@ test("emptying stopGate.checks mid-session does not drop the required check", ()
   const d = project({ config: cfg({ stopGate: { checks: ["unit"] } }) });
   start(d, "s1", "startup", []);
   write(d, "suite.mjs", suite(3) + "// work\n");
-  write(d, "agent-verify.config.json", cfg({ stopGate: { checks: [] } }));
+  write(d, "test-gate.config.json", cfg({ stopGate: { checks: [] } }));
   const out = decision(stop(d, "s1", []));
   assert.equal(out.decision, "block");
 });
@@ -116,7 +116,7 @@ test("emptying stopGate.checks mid-session does not drop the required check", ()
 test("deleting the check from the config is a rewrite, not an escape", () => {
   const d = project({ config: cfg({ stopGate: { checks: ["unit"] } }) });
   start(d, "s1", "startup", []);
-  write(d, "agent-verify.config.json", JSON.stringify({ checks: {} }));
+  write(d, "test-gate.config.json", JSON.stringify({ checks: {} }));
   const out = decision(stop(d, "s1", []));
   assert.equal(out.decision, "block");
   assert.match(out.reason, /rewritten/);
@@ -126,7 +126,7 @@ test("switching strict off in the config mid-session changes nothing", () => {
   const d = project({ config: cfg({ stopGate: { checks: ["unit"], strict: true } }) });
   start(d, "s1", "startup", []);
   write(d, "suite.mjs", suite(3) + "// work\n");
-  write(d, "agent-verify.config.json", cfg({ stopGate: { checks: ["unit"], strict: false } }));
+  write(d, "test-gate.config.json", cfg({ stopGate: { checks: ["unit"], strict: false } }));
   const out = decision(stop(d, "s1", [], { stop_hook_active: true }));
   assert.equal(out?.decision, "block");
 });
@@ -136,21 +136,21 @@ test("switching strict off in the config mid-session changes nothing", () => {
 test("neutering the global failure pattern is a rewrite", () => {
   const d = project();
   start(d);
-  write(d, "agent-verify.config.json", cfg({ failLine: "^$" }));
+  write(d, "test-gate.config.json", cfg({ failLine: "^$" }));
   assert.match(decision(stop(d)).reason, /rewritten/);
 });
 
 test("switching the output format is a rewrite", () => {
   const d = project();
   start(d);
-  write(d, "agent-verify.config.json", cfg({ format: "lines" }));
+  write(d, "test-gate.config.json", cfg({ format: "lines" }));
   assert.match(decision(stop(d)).reason, /rewritten/);
 });
 
 test("changing the timeout is not a rewrite (it does not change what a pass means)", () => {
   const d = project();
   start(d);
-  write(d, "agent-verify.config.json", cfg({ timeoutMs: 999999 }));
+  write(d, "test-gate.config.json", cfg({ timeoutMs: 999999 }));
   // the config is part of the tree, so the changed tree still needs a PASS, but it is not called a rewrite
   const out = decision(stop(d));
   assert.doesNotMatch(out.reason, /rewritten/);
@@ -235,7 +235,7 @@ test("a different problem after the first one was fixed is a new block, not a yi
   start(d);
   write(d, "suite.mjs", suite(3) + "// work\n");
   assert.equal(decision(stop(d)).decision, "block");
-  write(d, "agent-verify.config.json", cfg({}, { expectSummary: "^NEVER PRINTED$" }));
+  write(d, "test-gate.config.json", cfg({}, { expectSummary: "^NEVER PRINTED$" }));
   const out = decision(stop(d, "s1", ["--check=unit"], { stop_hook_active: true }));
   assert.equal(out?.decision, "block");
   assert.match(out.reason, /rewritten/);
@@ -319,7 +319,7 @@ test("the protect rules cover the config, both settings files and the logs folde
     "Edit(**/.agent-logs/**)",
     "Edit(**/.claude/settings.json)",
     "Edit(**/.claude/settings.local.json)",
-    "Edit(**/agent-verify.config.json)",
+    "Edit(**/test-gate.config.json)",
   ]);
 });
 

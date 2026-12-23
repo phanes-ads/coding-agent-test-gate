@@ -55,7 +55,7 @@ export function detectChecks(root) {
 }
 
 /**
- * Writes agent-verify.config.json from what was detected. Never overwrites an existing file unless `force`.
+ * Writes test-gate.config.json from what was detected. Never overwrites an existing file unless `force`.
  * @param {{root: string, force?: boolean}} args
  */
 export function initConfig({ root, force = false }) {

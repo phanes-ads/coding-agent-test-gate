@@ -125,7 +125,7 @@ test("a timed-out run is never reused from the cache", () => {
 
 test("a named check from the config, with a required summary line", () => {
   const config = JSON.stringify({ checks: { smoke: { cmd: "node pass.mjs", expectSummary: "^ALL TESTS OK$" } } });
-  const d = project({ files: { "agent-verify.config.json": config } });
+  const d = project({ files: { "test-gate.config.json": config } });
   const r = runCli(d, ["smoke"]);
   assert.equal(r.status, 0);
   assert.equal(r.json.name, "smoke");
@@ -134,7 +134,7 @@ test("a named check from the config, with a required summary line", () => {
 
 test("a named check whose script never prints the summary fails even with exit 0", () => {
   const config = JSON.stringify({ checks: { smoke: { cmd: "node nosummary.mjs", expectSummary: "^ALL TESTS OK$" } } });
-  const d = project({ files: { "agent-verify.config.json": config } });
+  const d = project({ files: { "test-gate.config.json": config } });
   const r = runCli(d, ["smoke"]);
   assert.equal(r.json.ok, false);
   assert.match(r.json.reason, /missing summary line/);
@@ -215,14 +215,14 @@ test("--cwd runs the check in another directory", () => {
 });
 
 test("an invalid config is a clear error with exit code 2", () => {
-  const d = project({ files: { "agent-verify.config.json": "{ nope" } });
+  const d = project({ files: { "test-gate.config.json": "{ nope" } });
   const r = runCli(d, [PASS]);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /not valid JSON/);
 });
 
 test("a named check without cmd is a clear error", () => {
-  const d = project({ files: { "agent-verify.config.json": JSON.stringify({ checks: { broken: {} } }) } });
+  const d = project({ files: { "test-gate.config.json": JSON.stringify({ checks: { broken: {} } }) } });
   const r = runCli(d, ["broken"]);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /no "cmd"/);
@@ -240,7 +240,7 @@ test("--help and --version print and exit 0", () => {
   const d = project();
   const help = runCli(d, ["--help"]);
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /agent-verify/);
+  assert.match(help.stdout, /test-gate/);
   const v = runCli(d, ["--version"]);
   assert.equal(v.status, 0);
   assert.match(v.stdout.trim(), /^\d+\.\d+\.\d+$/);

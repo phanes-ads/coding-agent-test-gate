@@ -4,9 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-/** Where per-user state lives (baselines, the signing key). `AGENT_VERIFY_STATE_DIR` overrides it (used by the tests). */
+/** Where per-user state lives (baselines, the signing key). `TEST_GATE_STATE_DIR` overrides it (used by the tests). */
 export function stateDir() {
-  return process.env.AGENT_VERIFY_STATE_DIR || path.join(os.homedir(), ".agent-verify");
+  return process.env.TEST_GATE_STATE_DIR || path.join(os.homedir(), ".test-gate");
 }
 
 /** @returns {Buffer|null} the signing key, created on first use; null when the state folder cannot be written */

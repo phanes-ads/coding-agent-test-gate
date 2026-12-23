@@ -15,7 +15,7 @@ function flaky(times, gate = {}) {
   const d = makeProject({
     files: {
       "s.mjs": `import fs from "node:fs";\nconst n = Number(fs.readFileSync(${left}, "utf8"));\nfs.writeFileSync(${left}, String(n - 1));\nif (n > 0) { console.log("FAIL port is taken"); process.exit(1); }\nconsole.log("OK a");\n`,
-      "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node s.mjs" } }, stopGate: { checks: ["unit"], ...gate } }),
+      "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node s.mjs" } }, stopGate: { checks: ["unit"], ...gate } }),
     },
   });
   dirs.push(outside, d);

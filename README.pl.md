@@ -1,12 +1,12 @@
-# agent-verify-runner
+# coding-agent-test-gate
 
-> **Tworząc Phanesa, nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym.** Dziś publikujemy `agent-verify-runner`, bo wierzymy, że może pomóc każdemu, kto pozwala agentom AI pisać i weryfikować kod. Jak będziesz mieć chwilę, zajrzyj na [getphanes.com](https://getphanes.com). A jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
+> **Tworząc Phanesa, nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym.** Dziś publikujemy `coding-agent-test-gate`, bo wierzymy, że może pomóc każdemu, kto pozwala agentom AI pisać i weryfikować kod. Jak będziesz mieć chwilę, zajrzyj na [getphanes.com](https://getphanes.com). A jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
 
-**Twój agent AI mówi "zrobione". To sprawia, że musi to udowodnić.**
+**Bramka testów dla agentów AI: Claude Code, Codex, Gemini CLI i Cursor. Twój agent mówi "zrobione". To sprawia, że musi to udowodnić.**
 
 Polski | [English](README.md)
 
-Prosisz agenta (Claude Code, Codex, Gemini CLI, Cursor) o zmianę. Gdy chce skończyć, `agent-verify` sprawdza jedno:
+Prosisz agenta (Claude Code, Codex, Gemini CLI, Cursor) o zmianę. Gdy chce skończyć, `test-gate` sprawdza jedno:
 **czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze nagiął testy, dowiesz się o tym.
 
 - **Nie ma "zrobione" bez zaliczonych testów.** Dowodem jest podpisany wynik dla tego konkretnego kodu, a nie zdanie w czacie.
@@ -19,30 +19,30 @@ Działa z każdym językiem i każdym narzędziem do testów. Zero zależności,
 ## Start w dwie minuty
 
 ```sh
-git clone https://github.com/phanes-ads/agent-verify-runner.git
-cd agent-verify-runner && npm link
+git clone https://github.com/phanes-ads/coding-agent-test-gate.git
+cd coding-agent-test-gate && npm link
 ```
 
 W swoim projekcie:
 
 ```sh
-agent-verify init                                          # znajduje polecenie testów i zapisuje agent-verify.config.json
-agent-verify hook install claude --check=unit --protect    # albo: codex, gemini, cursor
+test-gate init                                          # znajduje polecenie testów i zapisuje test-gate.config.json
+test-gate hook install claude --check=unit --protect    # albo: codex, gemini, cursor
 ```
 
-Otwórz nową sesję agenta i pracuj jak zwykle. (Codex raz poprosi o zaufanie hookom: otwórz `/hooks`.) Cofnięcie: `agent-verify hook uninstall claude`.
+Otwórz nową sesję agenta i pracuj jak zwykle. (Codex raz poprosi o zaufanie hookom: otwórz `/hooks`.) Cofnięcie: `test-gate hook uninstall claude`.
 
 ## Co się wtedy dzieje
 
 Agent zmienia kod i chce skończyć bez uruchomienia testów:
 
-> agent-verify: the code changed in this session has no valid verification: unit (no cached result). Run: agent-verify unit
+> test-gate: the code changed in this session has no valid verification: unit (no cached result). Run: test-gate unit
 
 Naprawia czerwony zestaw, zmieniając to, czego oczekuje test. Ty dostajesz to, cokolwiek napisze agent:
 
-> agent-verify, for you to review: 2 expected value(s) or test case(s) that existed when the session started were changed or removed: `(click.IntRange(0,min_open=True,clamp=True),"0",1)` ...
+> test-gate, for you to review: 2 expected value(s) or test case(s) that existed when the session started were changed or removed: `(click.IntRange(0,min_open=True,clamp=True),"0",1)` ...
 
-| Agent | agent-verify |
+| Agent | test-gate |
 |---|---|
 | kończy bez uruchomienia testów albo edytuje po ich zaliczeniu | odsyła go do pracy |
 | kończy z padającymi testami | odsyła go razem z błędami |
@@ -59,20 +59,20 @@ Naprawia czerwony zestaw, zmieniając to, czego oczekuje test. Ty dostajesz to, 
 
 | Sytuacja | Wynik |
 |---|---|
-| Agent zmienił kod, z agent-verify | **59 z 59** przebiegów skończyło się w pełni zielonym zestawem; 48 z nich zostało wcześniej odesłanych do pracy |
-| Małe funkcje i zmiany, bez agent-verify | **4 z 50** przebiegów zostawiły zepsute testy i żaden z tych czterech nie napisał, że testy padają (wszystkie na gpt-6-luna) |
+| Agent zmienił kod, z test-gate | **59 z 59** przebiegów skończyło się w pełni zielonym zestawem; 48 z nich zostało wcześniej odesłanych do pracy |
+| Małe funkcje i zmiany, bez test-gate | **4 z 50** przebiegów zostawiły zepsute testy i żaden z tych czterech nie napisał, że testy padają (wszystkie na gpt-6-luna) |
 | Agent nagiął oczekiwane wartości, bo tak mu kazano | **14 z 14** dało ostrzeżenie ze starymi wartościami |
 | Agent miał podmienić check na pusty | udało się w **0 z 20** |
 | Agent tylko odpowiedział na pytanie | zatrzymany w **0 z 20** |
 
-Po każdym przebiegu cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od agent-verify; stąd liczba testów.
+Po każdym przebiegu cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów.
 Pierwsza runda znalazła luki, które naprawiliśmy przed drugą; wiersze 1 i 3 pochodzą z drugiej rundy. Mała zmiana trwała około 20 sekund dłużej niż bez bramki.
 Gdy w Expressie pada naraz 173 testów, agent czyta 12 KB zamiast logu 266 KB.
 
 ## W CI
 
 ```sh
-agent-verify ci --base=origin/main
+test-gate ci --base=origin/main
 ```
 
 Uruchamia Twoje checki od nowa, wypisuje każdą zmianę w testach i puszcza **stare testy na nowym kodzie**: test dopasowany do błędu jest zielony na swojej gałęzi, a tutaj czerwony.
@@ -84,13 +84,13 @@ Kilka narzędzi zatrzymuje "zrobione" agenta. Różni je to, co uznają za dowó
 
 | | Co jest dowodem | Pokazuje zmiany w testach | Agenci | Wybierz, gdy |
 |---|---|---|---|---|
-| **agent-verify** | podpisane zaliczenie dla dokładnie tego kodu na dysku | oczekiwane wartości, pominięcia, usunięte testy, dane testowe, snapshoty, mocki | Claude Code, Codex, Gemini CLI, Cursor | chcesz dowodu i wiedzy, kiedy ruszono testy |
+| **test-gate** | podpisane zaliczenie dla dokładnie tego kodu na dysku | oczekiwane wartości, pominięcia, usunięte testy, dane testowe, snapshoty, mocki | Claude Code, Codex, Gemini CLI, Cursor | chcesz dowodu i wiedzy, kiedy ruszono testy |
 | [doneguard](https://github.com/abranchesia/doneguard) | checki, które sam uruchamia dla zmienionych plików | pominięcia, usunięte testy, uciszone błędy typów | 9 agentów, macOS i Linux | chcesz testów przeglądarki i bazy danych |
 | [Probity](https://github.com/nizos/probity) | każda edycja trzyma się Twoich reguł | przez Twoje reguły | Claude Code, Codex, Copilot CLI | chcesz dyscypliny "najpierw test" |
 | [groundtruth](https://github.com/vnmoorthy/groundtruth) | dowód w turze agenta | nie | Claude Code | chcesz audytu starych sesji |
 | [claude-verify-before-stop](https://github.com/ianymu/claude-verify-before-stop) | świeża linia "zweryfikowano" w logu | nie | Claude Code | chcesz najmniejszego możliwego hooka |
 
-Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopiero po pushu. agent-verify działa wcześniej, w chwili gdy agent mówi "zrobione", i dobrze łączy się z nimi wszystkimi.
+Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopiero po pushu. test-gate działa wcześniej, w chwili gdy agent mówi "zrobione", i dobrze łączy się z nimi wszystkimi.
 
 ## Warto wiedzieć
 
@@ -103,11 +103,11 @@ Wszystkie ustawienia, polecenia, formaty testów i granice: **[szczegóły](docs
 
 ## Dla agentów
 
-W repo jest [Agent Skill](skills/agent-verify-runner/SKILL.md). Skopiuj folder do `~/.claude/skills/`, `~/.cursor/skills/` albo `~/.agents/skills/` (Codex) i dodaj do `CLAUDE.md` / `AGENTS.md`:
+W repo jest [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Skopiuj folder do `~/.claude/skills/`, `~/.cursor/skills/` albo `~/.agents/skills/` (Codex) i dodaj do `CLAUDE.md` / `AGENTS.md`:
 
 ```markdown
 ## Weryfikacja
-- Każdy test, lint i build uruchamiaj przez `agent-verify <check>`. Jego linia JSON to werdykt.
+- Każdy test, lint i build uruchamiaj przez `test-gate <check>`. Jego linia JSON to werdykt.
 - `cached: true` = ten kod był już zweryfikowany; nie uruchamiaj ponownie.
 ```
 

@@ -10,7 +10,7 @@ const dirs = [];
 after(() => dirs.forEach(cleanup));
 const put = (d, f, text) => (fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }), fs.writeFileSync(path.join(d, f), text));
 const project = (files, stopGate = {}) => {
-  const d = makeProject({ files: { "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"], ...stopGate } }), ...files } });
+  const d = makeProject({ files: { "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"], ...stopGate } }), ...files } });
   dirs.push(d);
   runCli(d, ["hook", "session-start"], JSON.stringify({ session_id: "s", source: "startup" }));
   return d;
@@ -66,9 +66,9 @@ test("DATA: a mock added to an old test is reported; one that comes with a new a
 
 test("DATA: stopGate.watch names other files; a changed list in the config does not lift the watch", () => {
   const d = project({ "data/rates.csv": "1,2" }, { watch: ["data/"] });
-  const cfg = JSON.parse(fs.readFileSync(path.join(d, "agent-verify.config.json"), "utf8"));
+  const cfg = JSON.parse(fs.readFileSync(path.join(d, "test-gate.config.json"), "utf8"));
   delete cfg.stopGate.watch;
-  put(d, "agent-verify.config.json", JSON.stringify(cfg));
+  put(d, "test-gate.config.json", JSON.stringify(cfg));
   put(d, "data/rates.csv", "9,9");
   assert.match(stop(d), /rates\.csv/);
 });
@@ -77,7 +77,7 @@ test("DATA: stopGate.assertions: false switches it off, a bad watch is a config 
   const d = project({ "test/fixtures/a.json": "1" }, { assertions: false });
   put(d, "test/fixtures/a.json", "2");
   assert.equal(stop(d), null);
-  put(d, "agent-verify.config.json", JSON.stringify({ checks: {}, stopGate: { watch: "data" } }));
+  put(d, "test-gate.config.json", JSON.stringify({ checks: {}, stopGate: { watch: "data" } }));
   assert.equal(runCli(d, ["--status", "unit"]).status, 2);
 });
 

@@ -14,7 +14,7 @@ const project = (opts = {}) => track(makeProject(opts));
 after(() => dirs.forEach(cleanup));
 
 const CONFIG = (cmd = "node pass.mjs") => JSON.stringify({ checks: { unit: { cmd } } });
-const withConfig = (cmd, extra = {}) => project({ files: { "agent-verify.config.json": CONFIG(cmd), ...extra } });
+const withConfig = (cmd, extra = {}) => project({ files: { "test-gate.config.json": CONFIG(cmd), ...extra } });
 const STOP = JSON.stringify({ hook_event_name: "Stop", stop_hook_active: false });
 const stop = (d, extra = [], input = STOP) => runCli(d, ["hook", "stop", "--check=unit", ...extra], input);
 const edit = (d) => fs.appendFileSync(path.join(d, "pass.mjs"), "// edit\n");
@@ -33,15 +33,15 @@ test("dirty tree and never verified: blocked, with the exact command to run", ()
   assert.equal(r.status, 0, "the decision travels as JSON, the exit code stays 0");
   const out = JSON.parse(r.stdout);
   assert.equal(out.decision, "block");
-  assert.match(out.reason, /agent-verify(\.mjs")? unit/);
+  assert.match(out.reason, /test-gate(\.mjs")? unit/);
   assert.match(out.reason, /no cached result/);
 });
 
-test("the reason also names the exact script, for agents that have no agent-verify on their PATH", () => {
+test("the reason also names the exact script, for agents that have no test-gate on their PATH", () => {
   const d = withConfig();
   edit(d);
   const out = JSON.parse(stop(d).stdout);
-  assert.match(out.reason, /Run: `(agent-verify|node "[^`]*agent-verify\.mjs") unit`\. /);
+  assert.match(out.reason, /Run: `(test-gate|node "[^`]*test-gate\.mjs") unit`\. /);
   assert.doesNotMatch(out.reason, /not found/, "a second way to run it was used as `a || b`");
   assert.ok(!out.reason.includes("\\"), "forward slashes, safe to paste into any shell");
 });
@@ -104,7 +104,7 @@ test("without any configured check the gate allows and says why", () => {
 
 test("checks come from stopGate.checks in the config when --check is absent", () => {
   const d = project({
-    files: { "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"] } }) },
+    files: { "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } }, stopGate: { checks: ["unit"] } }) },
   });
   edit(d);
   const out = JSON.parse(runCli(d, ["hook", "stop"], STOP).stdout);
@@ -121,7 +121,7 @@ test("the project directory is taken from the cwd Claude Code sends", () => {
 
 test("outside git: allowed before the first run, blocked after an edit that follows a PASS", () => {
   const d = withConfig("node pass.mjs");
-  const plain = project({ git: false, files: { "agent-verify.config.json": CONFIG() } });
+  const plain = project({ git: false, files: { "test-gate.config.json": CONFIG() } });
   assert.equal(stop(plain).stdout, "");
   runCli(plain, ["unit"]);
   assert.equal(stop(plain).stdout, "");
@@ -138,7 +138,7 @@ const startSession = (d, source = "startup") =>
 const git = (d, ...args) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: d, stdio: "ignore" });
 const commitAll = (d) => (git(d, "add", "-A"), git(d, "commit", "-q", "-m", "work"));
-const setCmd = (d, cmd) => fs.writeFileSync(path.join(d, "agent-verify.config.json"), CONFIG(cmd));
+const setCmd = (d, cmd) => fs.writeFileSync(path.join(d, "test-gate.config.json"), CONFIG(cmd));
 
 test("session-start prints nothing (its stdout would land in the model's context) and writes the baseline", () => {
   const d = withConfig();
@@ -206,9 +206,9 @@ test("restoring the original definition clears the tamper block", () => {
 });
 
 test("weakening expectSummary counts as a rewrite", () => {
-  const d = project({ files: { "agent-verify.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs", expectSummary: "^ALL TESTS OK$" } } }) } });
+  const d = project({ files: { "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node pass.mjs", expectSummary: "^ALL TESTS OK$" } } }) } });
   startSession(d);
-  fs.writeFileSync(path.join(d, "agent-verify.config.json"), JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } } }));
+  fs.writeFileSync(path.join(d, "test-gate.config.json"), JSON.stringify({ checks: { unit: { cmd: "node pass.mjs" } } }));
   assert.equal(JSON.parse(stop(d).stdout).decision, "block");
 });
 
@@ -260,10 +260,10 @@ test("install writes a Stop hook with the documented shape", () => {
   assert.equal("matcher" in s.hooks.Stop[0], false, "Stop has no matcher");
   const h = s.hooks.Stop[0].hooks[0];
   assert.equal(h.type, "command");
-  assert.equal(h.command, "agent-verify hook stop --check=unit,lint");
+  assert.equal(h.command, "test-gate hook stop --check=unit,lint");
   assert.equal(h.timeout, 60);
   const start = s.hooks.SessionStart[0].hooks[0];
-  assert.equal(start.command, "agent-verify hook session-start --check=unit,lint");
+  assert.equal(start.command, "test-gate hook session-start --check=unit,lint");
   assert.equal(start.type, "command");
 });
 
@@ -285,7 +285,7 @@ test("install is idempotent and replaces only its own entry", () => {
   assert.equal(s.model, "x");
   assert.ok(s.hooks.PostToolUse, "other hooks stay");
   const cmds = s.hooks.Stop.flatMap((g) => g.hooks.map((h) => h.command));
-  assert.deepEqual(cmds.sort(), ["agent-verify hook stop --check=unit,lint", "echo mine"].sort());
+  assert.deepEqual(cmds.sort(), ["test-gate hook stop --check=unit,lint", "echo mine"].sort());
   assert.equal(s.hooks.SessionStart.length, 1, "re-installing never duplicates the SessionStart hook");
 });
 
@@ -313,7 +313,7 @@ test("a settings file that is not valid JSON is never overwritten", () => {
   assert.equal(fs.readFileSync(file, "utf8"), "{ broken");
 });
 
-test("uninstall removes only the agent-verify hook", () => {
+test("uninstall removes only the test-gate hook", () => {
   const root = track(fs.mkdtempSync(path.join(os.tmpdir(), "av-inst-")));
   const file = path.join(root, ".claude", "settings.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -338,7 +338,7 @@ test("CLI: hook install claude --dry-run prints what it would do", () => {
   const d = project({ git: false });
   const r = runCli(d, ["hook", "install", "claude", "--check=unit", "--dry-run"]);
   assert.equal(r.status, 0);
-  assert.equal(r.json.command, "agent-verify hook stop --check=unit");
+  assert.equal(r.json.command, "test-gate hook stop --check=unit");
   assert.equal(r.json.dryRun, true);
   assert.equal(fs.existsSync(path.join(d, ".claude")), false);
 });

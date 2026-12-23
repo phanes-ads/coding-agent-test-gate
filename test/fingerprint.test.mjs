@@ -74,7 +74,7 @@ test("hashFiles takes folders: ignored build output can be made to count", () =>
 });
 
 test("hashEnv: a named environment variable is part of the hash, its value is never stored", () => {
-  const d = project({ files: { "agent-verify.config.json": JSON.stringify({ hashEnv: ["AV_TEST_DB"], checks: { u: { cmd: "node pass.mjs" } } }) } });
+  const d = project({ files: { "test-gate.config.json": JSON.stringify({ hashEnv: ["AV_TEST_DB"], checks: { u: { cmd: "node pass.mjs" } } }) } });
   process.env.AV_TEST_DB = "db-value-one";
   try {
     assert.equal(runCli(d, ["u"]).json.ok, true);

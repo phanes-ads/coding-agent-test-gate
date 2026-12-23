@@ -16,7 +16,7 @@ const project = (opts) => {
   return d;
 };
 after(() => dirs.forEach(cleanup));
-const cfg = (o) => ({ "agent-verify.config.json": JSON.stringify(o) });
+const cfg = (o) => ({ "test-gate.config.json": JSON.stringify(o) });
 
 // ---- config validation ----
 

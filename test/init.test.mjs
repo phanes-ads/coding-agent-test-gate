@@ -52,7 +52,7 @@ test("CLI init writes the config and refuses to overwrite it", () => {
   assert.equal(r.status, 0);
   assert.deepEqual(r.json.checks, ["unit"]);
   assert.equal(r.json.note, "add .agent-logs/ to .gitignore");
-  const written = JSON.parse(fs.readFileSync(path.join(d, "agent-verify.config.json"), "utf8"));
+  const written = JSON.parse(fs.readFileSync(path.join(d, "test-gate.config.json"), "utf8"));
   assert.equal(written.checks.unit.cmd, "npm test");
 
   const again = runCli(d, ["init"]);

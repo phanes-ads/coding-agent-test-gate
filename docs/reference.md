@@ -1,10 +1,10 @@
-# agent-verify: reference
+# test-gate: reference
 
 [Back to the README](../README.md) | [Polski](reference.pl.md)
 
 ## Configuration
 
-Optional file `agent-verify.config.json` in the project root. Named checks let an agent say `agent-verify unit` instead of a long command.
+Optional file `test-gate.config.json` in the project root. Named checks let an agent say `test-gate unit` instead of a long command.
 
 ```json
 {
@@ -51,19 +51,19 @@ If your test tool prints other markers, set `okLine` / `failLine`, or rely on th
 ## Command line
 
 ```text
-agent-verify <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
-agent-verify --status <check-name | "shell command">
-agent-verify --mark-stale
-agent-verify init [--force]
-agent-verify ci --base=<ref> [--check=a,b] [--allow-test-changes]             # judge a branch against its base
-agent-verify hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
-agent-verify hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
-agent-verify hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # pre-push gate for any agent
-agent-verify hook guard                                # the PreToolUse hook (installed by --protect)
-agent-verify hook pre-push [--check=a,b]               # what the git hook runs
-agent-verify hook stop [--check=a,b] [--strict] [--run] [--agent=<name>]   # the Stop hook itself; reads the agent's JSON on stdin
-agent-verify hook session-start [--check=a,b]          # the SessionStart hook: records the baseline
-agent-verify --help | --version
+test-gate <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
+test-gate --status <check-name | "shell command">
+test-gate --mark-stale
+test-gate init [--force]
+test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # judge a branch against its base
+test-gate hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
+test-gate hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
+test-gate hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # pre-push gate for any agent
+test-gate hook guard                                # the PreToolUse hook (installed by --protect)
+test-gate hook pre-push [--check=a,b]               # what the git hook runs
+test-gate hook stop [--check=a,b] [--strict] [--run] [--agent=<name>]   # the Stop hook itself; reads the agent's JSON on stdin
+test-gate hook session-start [--check=a,b]          # the SessionStart hook: records the baseline
+test-gate --help | --version
 ```
 
 | Option | What it does |
@@ -96,18 +96,18 @@ A common failure: the agent edits code, then ends its turn with "all tests pass"
 agent's message or a log can be satisfied by words. This gate cannot: it asks the runner whether a PASS exists **for the exact tree on disk**.
 
 ```sh
-agent-verify hook install claude --check=unit,lint      # writes the hooks into .claude/settings.json
-agent-verify hook install claude --protect              # ... and deny rules so the agent's edit tools cannot rewrite the gate's files
-agent-verify hook install claude --scope=local          # .claude/settings.local.json (not committed)
-agent-verify hook install claude --scope=user --dry-run # show what it would write into ~/.claude/settings.json
-agent-verify hook uninstall claude                      # removes only what the installer added
+test-gate hook install claude --check=unit,lint      # writes the hooks into .claude/settings.json
+test-gate hook install claude --protect              # ... and deny rules so the agent's edit tools cannot rewrite the gate's files
+test-gate hook install claude --scope=local          # .claude/settings.local.json (not committed)
+test-gate hook install claude --scope=user --dry-run # show what it would write into ~/.claude/settings.json
+test-gate hook uninstall claude                      # removes only what the installer added
 ```
 
 Add `--run` (or `stopGate.run`) and the hook runs the missing checks **itself**: a PASS lets the agent stop, a failure goes back to it with its evidence. Good for fast checks; keep them well under the hook's 600 s.
 
 The installer adds three hooks. **SessionStart** records a *baseline* when a session starts: the tree fingerprint, the required checks, their definitions,
 the number of passing tests of the last PASS, and the assertions, skip markers, mocks, test data and test configuration files. **UserPromptSubmit** does the same only when the session has no baseline yet. It prints nothing, so nothing is added to the model's context. `resume` and `compact` keep the existing baseline.
-The baseline is stored **outside the project** (in `~/.agent-verify/`, one file per project and session), so it is not part of the tree the agent edits.
+The baseline is stored **outside the project** (in `~/.test-gate/`, one file per project and session), so it is not part of the tree the agent edits.
 **Stop** then compares the current state with it, so committing does not hide anything: "the code changed in this session" is a fact, not a guess from `git status`.
 
 ### What the gate catches
@@ -147,7 +147,7 @@ The gate cannot know whether the user asked for a rewrite or a deletion; it make
 ### `--protect`: permission rules for the gate's own files
 
 `--protect` adds `permissions.deny` rules for the config, both Claude Code settings files and the logs folder:
-`Edit(**/agent-verify.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
+`Edit(**/test-gate.config.json)`, `Edit(**/.claude/settings.json)`, `Edit(**/.claude/settings.local.json)`, `Edit(**/.agent-logs/**)`.
 The deny rules do not see shell commands, so `--protect` also installs a **PreToolUse guard** on Bash and PowerShell: a command that mentions the config, Claude's settings, the cache/logs or the state folder
 and is not plainly read-only (`cat`, `grep`, `git diff` ...) is refused.
 The guard is a **string check**: it sees through quotes and wildcards inside a path, and it stops the honest shortcut, not a deliberate evasion (a path built in a variable, an indirect script). Treat deny rules, guard and baseline as layers; for a hard guarantee, run the agent in a sandbox that cannot write those files.
@@ -159,10 +159,10 @@ Input the hook cannot read never blocks the agent. The installer keeps every oth
 ## Stop gate for Codex, Gemini CLI and Cursor
 
 ```sh
-agent-verify hook install codex  --check=unit --protect   # .codex/hooks.json  (then open /hooks in Codex and trust them)
-agent-verify hook install gemini --check=unit --protect   # .gemini/settings.json
-agent-verify hook install cursor --check=unit --protect   # .cursor/hooks.json
-agent-verify hook uninstall codex                         # removes only ours; also --scope=user, --dry-run, --strict, --run
+test-gate hook install codex  --check=unit --protect   # .codex/hooks.json  (then open /hooks in Codex and trust them)
+test-gate hook install gemini --check=unit --protect   # .gemini/settings.json
+test-gate hook install cursor --check=unit --protect   # .cursor/hooks.json
+test-gate hook uninstall codex                         # removes only ours; also --scope=user, --dry-run, --strict, --run
 ```
 
 The decision is the same code as for Claude Code; only the input and the answer are translated. With `--protect` the guard also refuses edits of the gate's files, because these agents have no deny rules.
@@ -184,7 +184,7 @@ The decision is the same code as for Claude Code; only the input and the answer 
 Hooks run on the agent's machine, so a determined agent can get around them. A required CI job cannot be skipped from there:
 
 ```sh
-agent-verify ci --base=origin/main        # exit 0 = this branch may be merged
+test-gate ci --base=origin/main        # exit 0 = this branch may be merged
 ```
 
 1. **Fresh runs** of every check that the base OR the branch requires. No cache, no signature to trust.
@@ -225,7 +225,7 @@ A check that names its `format` fails when that report is missing. In a recognis
 ## Limits
 
 - **It is not a sandbox.** An agent that deliberately reads the signing key in your home folder, removes the hooks, or writes a script that edits the gate's files defeats it. The gate makes shortcuts visible and slow; only an environment that cannot write those files makes them impossible.
-- **It reads tests as text.** A changed assertion is found by patterns for JavaScript/TypeScript, Python, Go, Rust and common assert/expect styles. Your own helpers count as assertions when a test file defines them (`checkTotal(cart, 4)`). A helper imported from a package under an unusual name, and test data in an unusual place (list it in `stopGate.watch`), are not seen by the gate. `agent-verify ci` closes part of that gap, because it runs the old tests instead of reading them. Renaming a variable inside an assertion is reported on purpose: in the text it looks the same as replacing the real result with a constant. The gate cannot tell a wanted change from a shortcut, so it asks the agent to tell you, once; the agent can phrase that badly.
+- **It reads tests as text.** A changed assertion is found by patterns for JavaScript/TypeScript, Python, Go, Rust and common assert/expect styles. Your own helpers count as assertions when a test file defines them (`checkTotal(cart, 4)`). A helper imported from a package under an unusual name, and test data in an unusual place (list it in `stopGate.watch`), are not seen by the gate. `test-gate ci` closes part of that gap, because it runs the old tests instead of reading them. Renaming a variable inside an assertion is reported on purpose: in the text it looks the same as replacing the real result with a constant. The gate cannot tell a wanted change from a shortcut, so it asks the agent to tell you, once; the agent can phrase that badly.
 - **Ignored files** other than the default `.env` files are invisible until you list them in `hashFiles`. So is everything outside the project: services, databases, installed tools, `node_modules`. Use `--force` after such a change.
 - **No baseline** (hooks added mid-session): the next prompt records one. Commits made before that prompt are not judged.
 - **The gate is only as strong as the agent's hooks.** Copilot CLI, Devin and others have no adapter here; they get the git pre-push hook, which `git push --no-verify` skips, and CI.

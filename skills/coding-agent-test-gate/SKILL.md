@@ -1,17 +1,17 @@
 ---
-name: agent-verify-runner
-description: Use when you need to run tests, lint, build or any verification in a project, or when asked to set up agent-verify. Runs the check through agent-verify so you get ONE JSON verdict (never a false pass, cached per exact tree), instead of dumping raw logs into your context.
+name: coding-agent-test-gate
+description: Use when you need to run tests, lint, build or any verification in a project, or when asked to set up test-gate. Runs the check through test-gate so you get ONE JSON verdict (never a false pass, cached per exact tree), instead of dumping raw logs into your context.
 ---
 
-# Verify through agent-verify
+# Verify through test-gate
 
-`agent-verify` runs a command, keeps the full log on disk and prints ONE JSON line with the verdict. Use it for every
+`test-gate` runs a command, keeps the full log on disk and prints ONE JSON line with the verdict. Use it for every
 test, lint, build or smoke run, so that raw output never floods your context and you never trust a run that did not prove itself.
 
 ## Rules for you (the agent)
 
-1. **Run checks through the runner**, not raw: `agent-verify <check-name>` or `agent-verify "<shell command>"`.
-   If `agent-verify` is not on the PATH, use `node <path-to-repo>/bin/agent-verify.mjs ...`.
+1. **Run checks through the runner**, not raw: `test-gate <check-name>` or `test-gate "<shell command>"`.
+   If `test-gate` is not on the PATH, use `node <path-to-repo>/bin/test-gate.mjs ...`.
 2. **The verdict is `ok` in the JSON and the exit code.** Exit 0 only when `ok` is true. Never decide from the log, never count lines yourself.
 3. **Read in this order:** `ok` and `reason` first, then `failures` (every failing line with its context), then `evidence`
    (error lines and the tail, present only when no failing line explains itself). Open the log file (`logPath`) only when those do not explain it.
@@ -20,7 +20,7 @@ test, lint, build or smoke run, so that raw output never floods your context and
 5. **Only a PASS is cached.** A failed run is always run again, so a flaky test gets a fresh try. Use `--force` for a PASS that may be stale
    because of a change the tree cannot see (a service, an environment variable, an ignored file).
 6. **While iterating, run only the check that covers what you changed.** Run the full set once before you push or release.
-7. **Gate a push or release with `agent-verify --status <check>`.** Exit 0 means the cached PASS is valid for the CURRENT tree.
+7. **Gate a push or release with `test-gate --status <check>`.** Exit 0 means the cached PASS is valid for the CURRENT tree.
    Exit 1 means run it again; do not push on a stale PASS.
 8. **Timeouts and signals are failures.** A run that was killed, timed out or never printed its required summary line did not pass.
    Report it as a failure; never describe it as "probably fine".
@@ -52,8 +52,8 @@ test, lint, build or smoke run, so that raw output never floods your context and
 
 ## Set it up in a project
 
-1. Install: clone the repository and run `npm link` inside it (Node 18 or newer), or call `node bin/agent-verify.mjs` directly.
-2. Run `agent-verify init` at the project root: it writes `agent-verify.config.json` from what the project declares (package.json scripts, pytest, Go, Cargo).
+1. Install: clone the repository and run `npm link` inside it (Node 18 or newer), or call `node bin/test-gate.mjs` directly.
+2. Run `test-gate init` at the project root: it writes `test-gate.config.json` from what the project declares (package.json scripts, pytest, Go, Cargo).
    Or write it by hand (optional - raw commands work without it):
 
 ```json
@@ -74,16 +74,16 @@ If your tool prints other pass/fail markers, set `okLine` / `failLine` (regexes,
 
 ```markdown
 ## Verification
-- Run every test, lint and build through `agent-verify <check>` (see agent-verify.config.json). Its JSON line is the verdict.
+- Run every test, lint and build through `test-gate <check>` (see test-gate.config.json). Its JSON line is the verdict.
 - `cached: true` = this exact tree was already verified; do not rerun. After an edit the check reruns by itself.
-- While iterating run only the check for the module you changed. Before a push run the full set once, then gate the push with `agent-verify --status <check>`.
+- While iterating run only the check for the module you changed. Before a push run the full set once, then gate the push with `test-gate --status <check>`.
 ```
 
-4. Optional: `agent-verify hook install claude|codex|gemini|cursor --check=unit --protect` adds a Stop gate (and deny rules for the gate's own files). The agent then cannot end a turn
+4. Optional: `test-gate hook install claude|codex|gemini|cursor --check=unit --protect` adds a Stop gate (and deny rules for the gate's own files). The agent then cannot end a turn
    while the code it changed has no valid PASS, while a required check was rewritten, or while the number of passing tests dropped, and it has to tell the user about weakened assertions (use `--dry-run` first to see what is written).
    With `--run` the hook runs the checks itself (the default for Codex, whose sandbox can fail a healthy suite). Codex runs the hooks only after the user trusted them in `/hooks`.
-   In CI: `agent-verify ci --base=<ref>` compares a branch with its base and runs the old tests on the new code (template: `examples/github-actions.yml`).
-   For any other agent (or a person): `agent-verify hook install git --check=unit` writes a pre-push hook that refuses a push without a valid PASS for the current tree.
+   In CI: `test-gate ci --base=<ref>` compares a branch with its base and runs the old tests on the new code (template: `examples/github-actions.yml`).
+   For any other agent (or a person): `test-gate hook install git --check=unit` writes a pre-push hook that refuses a push without a valid PASS for the current tree.
 5. Make sure `.agent-logs/` is in `.gitignore` (the runner stays correct without it, but the logs do not belong in the repository).
 
 ## Notes

@@ -1,10 +1,10 @@
 {
-  "name": "agent-verify-runner",
+  "name": "coding-agent-test-gate",
   "version": "0.1.0",
   "description": "Test gate for AI coding agents (Claude Code, Codex, Gemini CLI, Cursor): the agent cannot say done until your tests pass on the exact code on disk, and you are told when it changed the tests.",
   "type": "module",
   "bin": {
-    "agent-verify": "bin/agent-verify.mjs"
+    "test-gate": "bin/test-gate.mjs"
   },
   "main": "src/index.mjs",
   "exports": {

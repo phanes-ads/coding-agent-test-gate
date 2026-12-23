@@ -1,4 +1,4 @@
-# Copy to .github/workflows/agent-verify.yml and make the job "agent-verify" a required status check of your main branch.
+# Copy to .github/workflows/test-gate.yml and make the job "test-gate" a required status check of your main branch.
 #
 # The agent works on a branch; this job judges the branch from the outside, against what the base branch promised:
 # fresh runs of the required checks, no rewritten checks, no weakened tests, and the OLD tests against the NEW code.
@@ -8,16 +8,16 @@
 #
 # Protect this file and the config as well, otherwise a pull request can change its own judge. In .github/CODEOWNERS:
 #   /.github/                    @your-team
-#   /agent-verify.config.json    @your-team
+#   /test-gate.config.json    @your-team
 # and require a review from code owners in the branch protection rules.
-name: agent-verify
+name: test-gate
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 permissions:
   contents: read
 jobs:
-  agent-verify:
+  test-gate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -30,10 +30,10 @@ jobs:
       # A pinned copy of the runner, outside the project, so that the pull request cannot replace it.
       - uses: actions/checkout@v7
         with:
-          repository: phanes-ads/agent-verify-runner
+          repository: phanes-ads/coding-agent-test-gate
           ref: main # better: a full commit SHA
-          path: .agent-verify-runner
-      - run: mv .agent-verify-runner "$RUNNER_TEMP/agent-verify-runner"
+          path: .coding-agent-test-gate
+      - run: mv .coding-agent-test-gate "$RUNNER_TEMP/coding-agent-test-gate"
       - name: Verify against the base branch
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -41,4 +41,4 @@ jobs:
         run: |
           args=(ci "--base=$BASE")
           if [ "$REVIEWED" = "true" ]; then args+=(--allow-test-changes); fi
-          node "$RUNNER_TEMP/agent-verify-runner/bin/agent-verify.mjs" "${args[@]}"
+          node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" "${args[@]}"

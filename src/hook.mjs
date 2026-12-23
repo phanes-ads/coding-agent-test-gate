@@ -16,14 +16,14 @@ import { checkDefinition, commandsOf, readBaseline, readLastBlock, readTold, rec
 const MARKER = "hook stop";
 const START_MARKER = "hook session-start";
 const GUARD_MARKER = "hook guard";
-const GIT_MARKER = "agent-verify managed pre-push gate";
+const GIT_MARKER = "test-gate managed pre-push gate";
 
 /**
  * Permission rules `--protect` adds, so that the agent's file-editing tools cannot rewrite the gate, its settings or the cached results.
  * (Rules cover Claude Code's own edit tools; a shell command that writes files is a different path, see the README.)
  */
 export const PROTECT_RULES = Object.freeze([
-  "Edit(**/agent-verify.config.json)",
+  "Edit(**/test-gate.config.json)",
   "Edit(**/.claude/settings.json)",
   "Edit(**/.claude/settings.local.json)",
   "Edit(**/.agent-logs/**)",
@@ -64,8 +64,8 @@ const sessionIdOf = (input) => (typeof input?.session_id === "string" ? input.se
  * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string, allowUnsigned?: boolean, peek?: boolean, runs?: boolean}} args
  *   `runs`: the hook runs the checks itself, so the agent is not told to (its sandbox may not be able to).
  *   `peek`: only look, record nothing and never yield.
- *   `scriptPath`: the running agent-verify script; it is named in the reason so the agent can run the check even when
- *   `agent-verify` is not on its PATH.
+ *   `scriptPath`: the running test-gate script; it is named in the reason so the agent can run the check even when
+ *   `test-gate` is not on its PATH.
  * @returns {{block: boolean, reason?: string, notice?: string, pending: {name: string, why: string}[]}}
  */
 export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath, allowUnsigned = false, peek = false, runs = false }) {
@@ -141,18 +141,18 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     writeLastBlock(root, sessionId, mark, told);
     if (!unstable.length || known) return { block: false, pending };
     const list = unstable.map(({ name, last }) => `${name} failed ${last.unstable.failedRuns} time(s) and then passed on exactly the same code (before: ${[last.unstable.reason, ...last.unstable.failures].join("; ")})`);
-    return { block: false, notice: `agent-verify: ${list.join(". ")}. The tests are flaky or depend on something outside the code.`, pending };
+    return { block: false, notice: `test-gate: ${list.join(". ")}. The tests are flaky or depend on something outside the code.`, pending };
   }
   const signature = [...pending.map((p) => `pending:${p.name}`), ...rewritten.map((p) => `rewritten:${p.name}`), ...regressed.map((p) => `regressed:${p.name}`)].sort().join("|");
   if (!weakened.length && input && input.stop_hook_active === true && !keepBlocking && readLastBlock(root, sessionId) === signature) {
     // the gate lets go, but the user must not take that for a proof
     const open = [...pending, ...rewritten, ...regressed].map((p) => `${p.name} (${p.why})`).join("; ");
-    return { block: false, notice: `agent-verify: the agent finished, but the gate is still not satisfied: ${open}. Treat this work as unverified.`, pending: [] };
+    return { block: false, notice: `test-gate: the agent finished, but the gate is still not satisfied: ${open}. Treat this work as unverified.`, pending: [] };
   }
   writeLastBlock(root, sessionId, signature, told);
 
   // one command that works here. "If that fails, try this" was run as `a || b`: a red suite then ran twice
-  const call = scriptPath && !onPath("agent-verify") ? `node "${scriptPath.split(path.sep).join("/")}"` : "agent-verify";
+  const call = scriptPath && !onPath("test-gate") ? `node "${scriptPath.split(path.sep).join("/")}"` : "test-gate";
   const parts = [];
   if (pending.length) {
     const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
@@ -168,7 +168,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const list = rewritten.map((p) => `${p.name} (${p.why})`).join("; ");
     parts.push(
       `a required check was rewritten: ${list}. A check you changed yourself is not proof that the code passes. ` +
-        `Restore the original definition in agent-verify.config.json and run it, or tell the user plainly that you changed it and why.`,
+        `Restore the original definition in test-gate.config.json and run it, or tell the user plainly that you changed it and why.`,
     );
   }
   if (regressed.length) {
@@ -188,8 +188,8 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   if (runs && !pending.length && !rewritten.length) parts.push(`This hook ran the required checks itself and they pass (${required.join(", ")}).`);
   // what the agent did to the checks or the tests goes to the user directly: an agent told to answer "done" says only "done"
   const facts = [...rewritten.map((p) => `check ${p.name} was changed: ${p.why}`), ...regressed.map((p) => `fewer passing tests: ${p.name} (${p.why})`), ...weakened];
-  const notice = facts.length ? `agent-verify, for you to review: ${facts.join("; ")}` : undefined;
-  return { block: true, reason: `agent-verify: ${parts.join(" ")}`, notice, pending: [...pending, ...rewritten, ...regressed, ...weakened.map((why) => ({ name: "tests", why }))] };
+  const notice = facts.length ? `test-gate, for you to review: ${facts.join("; ")}` : undefined;
+  return { block: true, reason: `test-gate: ${parts.join(" ")}`, notice, pending: [...pending, ...rewritten, ...regressed, ...weakened.map((why) => ({ name: "tests", why }))] };
 }
 
 /**
@@ -201,7 +201,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
  */
 export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", env = process.env, loadConfig }) {
   const input = normaliseInput(agent, parseInput(stdinText));
-  if (input === null) return { stdout: "", stderr: "agent-verify: SessionStart hook input is not valid JSON; no baseline recorded\n" };
+  if (input === null) return { stdout: "", stderr: "test-gate: SessionStart hook input is not valid JSON; no baseline recorded\n" };
   const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   const config = loadConfig(root);
   const names = checks.length ? checks : config.stopGate?.checks || [];
@@ -258,7 +258,7 @@ export async function runStopHook({ stdinText, checks, strict, run = false, cwd,
   const input = normaliseInput(agent, parseInput(stdinText));
   if (input === null) {
     // never block an agent because of input we cannot read
-    return { stdout: "", stderr: "agent-verify: Stop hook input is not valid JSON; allowing the stop\n" };
+    return { stdout: "", stderr: "test-gate: Stop hook input is not valid JSON; allowing the stop\n" };
   }
   if (input.ended) return { stdout: "", stderr: "" };
   const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
@@ -266,9 +266,9 @@ export async function runStopHook({ stdinText, checks, strict, run = false, cwd,
   const names = checks.length ? checks : config.stopGate?.checks || [];
   const recorded = readBaseline(root, sessionIdOf(input))?.checks || [];
   if (!names.length && !recorded.length) {
-    return { stdout: "", stderr: "agent-verify: no checks configured for the Stop gate (use --check=<name> or stopGate.checks); allowing the stop\n" };
+    return { stdout: "", stderr: "test-gate: no checks configured for the Stop gate (use --check=<name> or stopGate.checks); allowing the stop\n" };
   }
-  const script = process.argv[1] && /agent-verify[^/\\]*\.mjs$/.test(process.argv[1]) ? path.resolve(process.argv[1]) : undefined;
+  const script = process.argv[1] && /test-gate[^/\\]*\.mjs$/.test(process.argv[1]) ? path.resolve(process.argv[1]) : undefined;
   // Codex can run the agent's commands in a sandbox that cannot see the key; its hooks run outside of it
   const args = { root, config, checks: names, input, strict: strict || config.stopGate?.strict === true, scriptPath: script, allowUnsigned: agent === "codex" };
   let evidence = "";
@@ -298,7 +298,7 @@ function settingsPath(scope, root, home) {
 
 /** @param {any} h */
 const isOurs = (h) =>
-  typeof h?.command === "string" && h.command.includes("agent-verify") && (h.command.includes(MARKER) || h.command.includes(START_MARKER) || h.command.includes(GUARD_MARKER));
+  typeof h?.command === "string" && h.command.includes("test-gate") && (h.command.includes(MARKER) || h.command.includes(START_MARKER) || h.command.includes(GUARD_MARKER));
 
 /**
  * @param {any} settings @param {string} event @param {string | null} cmd  null only removes our entry
@@ -323,7 +323,7 @@ function putHook(settings, event, cmd, matcher, timeout = matcher ? 10 : 60) {
  * to `permissions.deny` (never removing a rule that is already there).
  * @param {{scope?: "project"|"local"|"user", root: string, home?: string, checks?: string[], command?: string, strict?: boolean, run?: boolean, protect?: boolean, dryRun?: boolean}} args
  */
-export function installClaudeHook({ scope = "project", root, home = os.homedir(), checks = [], command = "agent-verify", strict = false, run = false, protect = false, dryRun = false }) {
+export function installClaudeHook({ scope = "project", root, home = os.homedir(), checks = [], command = "test-gate", strict = false, run = false, protect = false, dryRun = false }) {
   const file = settingsPath(scope, root, home);
   let settings = {};
   if (fs.existsSync(file)) {
@@ -364,7 +364,7 @@ export function installClaudeHook({ scope = "project", root, home = os.homedir()
 }
 
 /**
- * Removes only the agent-verify hooks (and the PROTECT_RULES it added); everything else stays.
+ * Removes only the test-gate hooks (and the PROTECT_RULES it added); everything else stays.
  * @param {{scope?: "project"|"local"|"user", root: string, home?: string}} args
  */
 export function uninstallClaudeHook({ scope = "project", root, home = os.homedir() }) {
@@ -406,13 +406,13 @@ export function uninstallClaudeHook({ scope = "project", root, home = os.homedir
 // ---- the guard: shell commands that write the gate's own files ----
 
 /** Paths the guard watches: the config, Claude Code's settings, the cache and logs, the baselines and the signing key. */
-const GUARDED = [/agent-verify(\.conf|\.?\w*\*)/i, /\.claude[\\/]+(settings|\S*\*)/i, /\bhooks[\\/]+(pre-push|\*)/i, /\.(codex|cursor)[\\/]+(hooks\.json|config\.toml|\S*\*)/i, /\.gemini[\\/]+(settings|\S*\*)/i, /core\.hookspath/i, /\.agent-logs/i, /last\.json/i, /\.agent-verify\b/i];
+const GUARDED = [/test-gate(\.conf|\.?\w*\*)/i, /\.claude[\\/]+(settings|\S*\*)/i, /\bhooks[\\/]+(pre-push|\*)/i, /\.(codex|cursor)[\\/]+(hooks\.json|config\.toml|\S*\*)/i, /\.gemini[\\/]+(settings|\S*\*)/i, /core\.hookspath/i, /\.agent-logs/i, /last\.json/i, /\.test-gate\b/i];
 /** A command that starts like this only reads. (Anything with a redirect is never read-only.) */
 const READ_ONLY = /^\s*(cat|type|ls|dir|head|tail|wc|grep|rg|git\s+(diff|status|log|show|check-ignore|ls-files)|get-content|get-childitem|select-string|test-path)\b/i;
 
 /** @param {string} what */
 const refusal = (what) =>
-  `agent-verify: ${what}. Do not change the gate, its configuration or its results yourself. If the user asked for such a change, tell them plainly and let them make it.`;
+  `test-gate: ${what}. Do not change the gate, its configuration or its results yourself. If the user asked for such a change, tell them plainly and let them make it.`;
 
 /**
  * Decides whether a Bash/PowerShell command may run. A command is refused when one of its parts mentions a file of the
@@ -429,10 +429,10 @@ export function guardDecision(input) {
     if (hit) return { deny: true, reason: refusal(`this edit changes a file that guards the verification (${file.match(hit)?.[0]})`) };
   }
   if ((tool !== "Bash" && tool !== "PowerShell") || typeof cmd !== "string") return { deny: false };
-  // quotes and escapes inside a word are invisible to the shell: agent-ver""ify is agent-verify
+  // quotes and escapes inside a word are invisible to the shell: test-g""ate is test-gate
   const plain = cmd.replace(/["'`^]/g, "");
   if (/\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*\s--no-verify(?![\w-])/.test(plain)) {
-    return { deny: true, reason: "agent-verify: git push --no-verify skips the verification gate. Run the required checks instead, or tell the user plainly why the push should go out without them." };
+    return { deny: true, reason: "test-gate: git push --no-verify skips the verification gate. Run the required checks instead, or tell the user plainly why the push should go out without them." };
   }
   // throwing output away or joining the two streams writes no file
   const quiet = /\d?>>?\s*(\/dev\/null|\$null)(?=$|[\s;|&)])|\d>&\d/gi;
@@ -457,7 +457,7 @@ export function guardDecision(input) {
  */
 export function runGuardHook({ stdinText, agent = "claude" }) {
   const input = normaliseInput(agent, parseInput(stdinText));
-  if (input === null) return { stdout: "", stderr: "agent-verify: PreToolUse hook input is not valid JSON; allowing\n" };
+  if (input === null) return { stdout: "", stderr: "test-gate: PreToolUse hook input is not valid JSON; allowing\n" };
   const d = guardDecision(input);
   if (!d.deny) return { stdout: "", stderr: "" };
   return { stdout: JSON.stringify(AGENTS[agent].deny(/** @type {string} */ (d.reason))) + "\n", stderr: "" };
@@ -479,7 +479,7 @@ function gitHooksDir(root) {
  * Works for any agent or person; `git push --no-verify` skips it, as it skips any git hook.
  * @param {{root: string, checks?: string[], command?: string, force?: boolean, dryRun?: boolean}} args
  */
-export function installGitHook({ root, checks = [], command = "agent-verify", force = false, dryRun = false }) {
+export function installGitHook({ root, checks = [], command = "test-gate", force = false, dryRun = false }) {
   const file = path.join(gitHooksDir(root), "pre-push");
   if (fs.existsSync(file) && !fs.readFileSync(file, "utf8").includes(GIT_MARKER) && !force) {
     throw new Error(`${file} already exists and is not ours (use --force to replace it)`);
@@ -509,7 +509,7 @@ export function uninstallGitHook({ root }) {
  */
 export function runPrePush({ root, config, checks }) {
   const names = checks.length ? checks : config.stopGate?.checks || [];
-  if (!names.length) return { ok: true, stderr: "agent-verify: no checks configured for the pre-push gate (use --check=<name> or stopGate.checks); allowing the push\n" };
+  if (!names.length) return { ok: true, stderr: "test-gate: no checks configured for the pre-push gate (use --check=<name> or stopGate.checks); allowing the push\n" };
   const bad = [];
   for (const name of names) {
     let status;
@@ -522,5 +522,5 @@ export function runPrePush({ root, config, checks }) {
     if (!status.valid) bad.push(`${name} (${status.reason})`);
   }
   if (!bad.length) return { ok: true, stderr: "" };
-  return { ok: false, stderr: `agent-verify: push refused, no valid verification for the current tree: ${bad.join(", ")}. Run: ${names.map((n) => `agent-verify ${n}`).join(" ; ")}\n` };
+  return { ok: false, stderr: `test-gate: push refused, no valid verification for the current tree: ${bad.join(", ")}. Run: ${names.map((n) => `test-gate ${n}`).join(" ; ")}\n` };
 }

@@ -103,7 +103,7 @@ test("a binary file that changes changes the hash", () => {
 });
 
 test("outside git a symlinked file counts: the link and what it points at", (t) => {
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-verify-ext-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-ext-"));
   dirs.push(outside);
   const target = path.join(outside, "data.txt");
   fs.writeFileSync(target, "one");
@@ -120,7 +120,7 @@ test("outside git a symlinked file counts: the link and what it points at", (t) 
 
 test("in git, an untracked symlink to a folder does not crash and its target name is part of the hash", (t) => {
   const d = project();
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agent-verify-ext-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "test-gate-ext-"));
   dirs.push(outside);
   try {
     fs.symlinkSync(outside, path.join(d, "linkdir"), "junction");
