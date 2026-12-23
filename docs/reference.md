@@ -28,7 +28,7 @@ Optional file `test-gate.config.json` in the project root. Named checks let an a
 | `okLine` | `OK`, `PASS`, `PASSED`, `✓ ✔ ✅` at the start of a line (indented too) | Regex for a passing line (counted in `counts.ok`). |
 | `failLine` | `FAIL`, `FAILED`, `✗ ✘ ✖ ❌` at the start of a line (indented too), not `FAILED: 0` | Regex for a failing line. Any match makes the run fail. |
 | `format` | `auto` | `auto`, one of the formats above, or `lines` (line patterns only). Per check too. |
-| `stopGate.checks` | none | Checks the Stop hook requires (when `--check=` is not given). |
+| `stopGate.checks` | every check | Checks the gate requires (when `--check=` is not given). `[]` requires nothing. |
 | `stopGate.strict` | `false` | Keep blocking even while `stop_hook_active` is set. |
 | `stopGate.assertions` | `true` | Compare assertions, skip markers, mocks, test data and test configuration with the session start. |
 | `stopGate.run` | `false` | The Stop hook runs missing checks itself (same as `--run`; install with `--run` so that the hook gets 600 s). |

@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveCheck, hookProjectRoot } from "./config.mjs";
+import { resolveCheck, hookProjectRoot, requiredChecks } from "./config.mjs";
 import { AGENTS, normaliseInput } from "./agents.mjs";
 import { computeTreeHash, isDirty } from "./hash.mjs";
 import { checkStatus, lastResult, runCheck } from "./run.mjs";
@@ -204,7 +204,7 @@ export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", 
   if (input === null) return { stdout: "", stderr: "test-gate: SessionStart hook input is not valid JSON; no baseline recorded\n" };
   const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   const config = loadConfig(root);
-  const names = checks.length ? checks : config.stopGate?.checks || [];
+  const names = requiredChecks(config, checks);
   if (!names.length) return { stdout: "", stderr: "" };
   // UserPromptSubmit: a safety net for a session that has no baseline (it began before the hooks, or SessionStart failed)
   const late = input.hook_event_name === "UserPromptSubmit";
@@ -263,7 +263,7 @@ export async function runStopHook({ stdinText, checks, strict, run = false, cwd,
   if (input.ended) return { stdout: "", stderr: "" };
   const root = hookProjectRoot(typeof input.cwd === "string" && input.cwd ? input.cwd : cwd, env);
   const config = loadConfig(root);
-  const names = checks.length ? checks : config.stopGate?.checks || [];
+  const names = requiredChecks(config, checks);
   const recorded = readBaseline(root, sessionIdOf(input))?.checks || [];
   if (!names.length && !recorded.length) {
     return { stdout: "", stderr: "test-gate: no checks configured for the Stop gate (use --check=<name> or stopGate.checks); allowing the stop\n" };
@@ -508,7 +508,7 @@ export function uninstallGitHook({ root }) {
  * @returns {{ok: boolean, stderr: string}}
  */
 export function runPrePush({ root, config, checks }) {
-  const names = checks.length ? checks : config.stopGate?.checks || [];
+  const names = requiredChecks(config, checks);
   if (!names.length) return { ok: true, stderr: "test-gate: no checks configured for the pre-push gate (use --check=<name> or stopGate.checks); allowing the push\n" };
   const bad = [];
   for (const name of names) {

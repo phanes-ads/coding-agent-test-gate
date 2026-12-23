@@ -28,7 +28,7 @@ Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane c
 | `okLine` | `OK`, `PASS`, `PASSED`, `✓ ✔ ✅` na początku linii (także z wcięciem) | Regex linii zaliczonej (liczy się w `counts.ok`). |
 | `failLine` | `FAIL`, `FAILED`, `✗ ✘ ✖ ❌` na początku linii (także z wcięciem), ale nie `FAILED: 0` | Regex linii nieudanej. Każde trafienie oblewa przebieg. |
 | `format` | `auto` | `auto`, jeden z formatów powyżej albo `lines` (same wzorce linii). Także per check. |
-| `stopGate.checks` | brak | Checki wymagane przez hook Stop (gdy nie podano `--check=`). |
+| `stopGate.checks` | wszystkie checki | Checki wymagane przez bramkę (gdy nie podano `--check=`). `[]` nie wymaga niczego. |
 | `stopGate.strict` | `false` | Blokuj dalej, nawet gdy ustawione jest `stop_hook_active`. |
 | `stopGate.assertions` | `true` | Porównuj asercje, znaczniki pominięcia, mocki, dane testowe i konfigurację testów ze startem sesji. |
 | `stopGate.run` | `false` | Hook Stop sam uruchamia brakujące checki (to samo co `--run`; instaluj z `--run`, żeby hook dostał 600 s). |

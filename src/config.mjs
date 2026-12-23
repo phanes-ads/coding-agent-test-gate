@@ -252,3 +252,9 @@ export function resolveCheck(config, positional) {
   const cmd = positional.join(" ");
   return { name: cmd.replace(/[^\w:.-]+/g, "_").slice(0, 60), cmd };
 }
+
+/**
+ * The checks a gate requires: those it was given, else stopGate.checks, else every check of the config.
+ * @param {Config} config @param {string[]} given
+ */
+export const requiredChecks = (config, given) => (given.length ? given : (config.stopGate?.checks ?? Object.keys(config.checks)));

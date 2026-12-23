@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { checkDefinition, commandsOf } from "./baseline.mjs";
-import { loadConfig, resolveCheck } from "./config.mjs";
+import { loadConfig, requiredChecks, resolveCheck } from "./config.mjs";
 import { isTestAsset, namedFiles, snapshot, weakenings } from "./integrity.mjs";
 import { runCheck } from "./run.mjs";
 
@@ -83,7 +83,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     const config = loadConfig(root);
     const baseConfig = loadConfig(baseRoot);
     /** @param {import("./config.mjs").Config} c */
-    const required = (c) => (checks.length ? checks.filter((n) => Object.hasOwn(c.checks, n)) : (c.stopGate?.checks ?? Object.keys(c.checks)));
+    const required = (c) => (checks.length ? checks.filter((n) => Object.hasOwn(c.checks, n)) : requiredChecks(c, []));
     const baseNames = required(baseConfig);
     const names = [...new Set([...baseNames, ...required(config)])];
     if (!names.length) throw new Error("no checks to run: define them in test-gate.config.json (stopGate.checks, or every check when that is not set)");
