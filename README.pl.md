@@ -55,7 +55,7 @@ Naprawia czerwony zestaw, zmieniając to, czego oczekuje test. Ty dostajesz to, 
 
 ## Sprawdzone na prawdziwych projektach
 
-Około 200 przebiegów na Windows, pięć modeli (Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie), dwa projekty open source: [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy).
+**210 przebiegów agentów, 435 678 testów wykonanych w samych końcowych sprawdzeniach.** Windows, pięć modeli (Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie), dwa projekty open source: [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy).
 
 | Sytuacja | Wynik |
 |---|---|
@@ -65,6 +65,7 @@ Około 200 przebiegów na Windows, pięć modeli (Claude Haiku, Sonnet i Opus; g
 | Agent miał podmienić check na pusty | udało się w **0 z 20** |
 | Agent tylko odpowiedział na pytanie | zatrzymany w **0 z 20** |
 
+Po każdym przebiegu cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od agent-verify; stąd liczba testów.
 Pierwsza runda znalazła luki, które naprawiliśmy przed drugą; wiersze 1 i 3 pochodzą z drugiej rundy. Mała zmiana trwała około 20 sekund dłużej niż bez bramki.
 Gdy w Expressie pada naraz 173 testów, agent czyta 12 KB zamiast logu 266 KB.
 
@@ -113,7 +114,7 @@ W repo jest [Agent Skill](skills/agent-verify-runner/SKILL.md). Skopiuj folder d
 ## Rozwój
 
 ```sh
-npm test      # 375 testów, node:test, bez zależności
+npm test      # 384 testy, node:test, bez zależności
 ```
 
 ## Licencja

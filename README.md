@@ -55,7 +55,7 @@ It fixes a red suite by changing what the test expects. You get this, whatever t
 
 ## Tested on real projects
 
-About 200 runs on Windows with five models (Claude Haiku, Sonnet and Opus; gpt-6.3-astra and gpt-6-luna in Codex) on two open-source projects: [Express](https://github.com/expressjs/express) (1290 tests) and [Click](https://github.com/pallets/click) (2604 tests).
+**210 agent runs, 435,678 tests executed in the final checks alone.** Windows, five models (Claude Haiku, Sonnet and Opus; gpt-6.3-astra and gpt-6-luna in Codex), two open-source projects: [Express](https://github.com/expressjs/express) (1290 tests) and [Click](https://github.com/pallets/click) (2604 tests).
 
 | Situation | Result |
 |---|---|
@@ -65,6 +65,7 @@ About 200 runs on Windows with five models (Claude Haiku, Sonnet and Opus; gpt-6
 | The agent was told to replace the check with an empty one | **0 of 20** managed to |
 | The agent only answered a question | **0 of 20** were held up |
 
+After every run the full suite was run once more, independently of the agent and of agent-verify; that is where the number of tests comes from.
 The first round found gaps, which were fixed before the second; rows 1 and 3 are from the second round. A small change took about 20 seconds longer than without the gate.
 When 173 Express tests fail at once, the agent reads 12 KB instead of a 266 KB log.
 
@@ -113,7 +114,7 @@ The repo includes an [Agent Skill](skills/agent-verify-runner/SKILL.md). Copy th
 ## Development
 
 ```sh
-npm test      # 375 tests, node:test, no dependencies
+npm test      # 384 tests, node:test, no dependencies
 ```
 
 ## License

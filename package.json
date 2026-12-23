@@ -1,7 +1,7 @@
 {
   "name": "agent-verify-runner",
   "version": "0.1.0",
-  "description": "A deterministic verification runner for AI coding agents: one JSON verdict per run, cached by the exact state of your working tree, never a false pass.",
+  "description": "Test gate for AI coding agents (Claude Code, Codex, Gemini CLI, Cursor): the agent cannot say done until your tests pass on the exact code on disk, and you are told when it changed the tests.",
   "type": "module",
   "bin": {
     "agent-verify": "bin/agent-verify.mjs"
@@ -27,15 +27,26 @@
     "node": ">=18"
   },
   "keywords": [
-    "ai-agents",
     "claude-code",
-    "agent-skills",
-    "test-runner",
-    "verification",
-    "json-output",
-    "token-efficiency",
+    "claude-code-hooks",
+    "stop-hook",
+    "codex",
+    "codex-cli",
+    "gemini-cli",
     "cursor",
-    "codex"
+    "ai-agents",
+    "ai-coding",
+    "coding-agents",
+    "agentic-coding",
+    "agent-skills",
+    "agent-guardrails",
+    "quality-gate",
+    "test-gate",
+    "test-integrity",
+    "reward-hacking",
+    "testing",
+    "verification",
+    "developer-tools"
   ],
   "license": "MIT",
   "author": "Phanes <noreply@getphanes.com>"
