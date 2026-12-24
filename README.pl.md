@@ -126,7 +126,7 @@ Checki są w `test-gate.config.json`:
 
 **210 przebiegów agentów na dwóch znanych projektach open source, 435 678 testów wykonanych w samych końcowych sprawdzeniach.** Projekty: [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy). Modele: Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie. Agenci pracowali na Windows.
 
-**Własny zestaw 693 testów test-gate przechodzi na Windows, Linuksie i macOS**: na wszystkich trzech z Node 24, na Linuksie także z Node 18 i 20.
+**Własny zestaw 694 testów test-gate przechodzi na Windows, Linuksie i macOS**: na wszystkich trzech z Node 24, na Linuksie także z Node 18 i 20.
 
 | Sytuacja | Wynik |
 |---|---|
@@ -188,7 +188,7 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 ## Rozwój
 
 ```sh
-npm test      # 693 testy, node:test, bez zależności
+npm test      # 694 testy, node:test, bez zależności
 ```
 
 Znalazłeś lukę bezpieczeństwa? Zgłoś ją prywatnie: [SECURITY.md](SECURITY.md) (po angielsku).

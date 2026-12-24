@@ -126,7 +126,7 @@ The checks live in `test-gate.config.json`:
 
 **210 agent runs on two well-known open-source projects, 435,678 tests executed in the final checks alone.** The projects: [Express](https://github.com/expressjs/express) (1290 tests) and [Click](https://github.com/pallets/click) (2604 tests). The models: Claude Haiku, Sonnet and Opus; gpt-6.3-astra and gpt-6-luna in Codex. The agents worked on Windows.
 
-**test-gate's own suite of 693 tests passes on Windows, Linux and macOS**: Node 24 on all three, on Linux also Node 18 and 20.
+**test-gate's own suite of 694 tests passes on Windows, Linux and macOS**: Node 24 on all three, on Linux also Node 18 and 20.
 
 | Situation | Result |
 |---|---|
@@ -188,7 +188,7 @@ The plugin brings an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). With
 ## Development
 
 ```sh
-npm test      # 693 tests, node:test, no dependencies
+npm test      # 694 tests, node:test, no dependencies
 ```
 
 Found a security problem? Please report it privately: [SECURITY.md](SECURITY.md).
