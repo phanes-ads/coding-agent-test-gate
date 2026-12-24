@@ -182,16 +182,24 @@ test-gate unit      # przed otwarciem sesji; `test-gate doctor` przypomina, gdy 
 - **Był czerwony:** błędy są porównywane po nazwie i pliku. Błąd, którego nie ma na starej liście, jest nowy, tak samo drugi o tej samej nazwie. Zgłaszana jest też mniejsza liczba zaliczonych testów. Jeśli nic nowego nie pada, agent może skończyć, choć check jest czerwony, także ze `--strict`. Raz dostajesz informację, które testy są nadal czerwone.
 - **Nie ma takiego przebiegu:** agent jest raz odsyłany z informacją, żeby nie naprawiał tego, czego nie zepsuł, a potem przepuszczany z ostrzeżeniem, że praca jest niezweryfikowana. Ze `--strict` zostaje zablokowany: uruchom check przed następną sesją.
 
-Nie liczy się przebieg w trakcie sesji, stan początkowy zapisany za późno (hooki dodane w środku sesji) ani git worktree, do którego agent wszedł później.
+Przebieg w trakcie sesji się nie liczy. Nic nie wiadomo też wtedy, gdy hooki dodano w środku sesji, gdy wznawiasz sesję, której początek nie został zapisany, ani w git worktree, do którego agent wszedł później. `/clear` zaczyna nową sesję.
 
-**Kiedy stare błędy nie są rozpoznawane.** Raport musi nazwać wszystko, co może paść w poleceniu, inaczej za starym błędem mogłoby się schować coś nowego. Przyjmowane jest jedno narzędzie testowe, bezpośrednio albo przez skrypt z package.json: `node --test`, Jest, Vitest, Mocha, pytest, unittest, `go test`; przed nim może stać budowanie (`tsc && vitest run`). Nieprzyjmowane, więc praca zostaje niezweryfikowana:
+**Kiedy stare błędy nie są rozpoznawane.** Raport musi nazwać wszystko, co może paść w poleceniu, inaczej za starym błędem mogłoby się schować coś nowego. Przyjmowane jest jedno narzędzie testowe, bezpośrednio albo przez skrypt z package.json: `node --test`, Jest, Vitest, Mocha, pytest, unittest, `go test`; przed nim może stać popularne narzędzie do budowania albo linter, także w `pretest` (`tsc && vitest run`, `npm run build && node --test`). Nieprzyjmowane, więc praca zostaje niezweryfikowana:
 
-- kilka narzędzi w jednym poleceniu (`vitest run && tsc`), skrypt `posttest`, własny skrypt, make, Composer. Daj każdemu narzędziu osobny check
+- kilka narzędzi testowych w jednym poleceniu, cokolwiek za testami (`vitest run && tsc`, `posttest`), własny skrypt, make, Composer, Turborepo, Nx. Daj każdemu narzędziu osobny check
 - kilka pakietów w jednym poleceniu (`npm test --workspaces`)
-- opcje, które kończą na pierwszym błędzie albo wybierają testy, które padły ostatnio (`--bail`, `-x`, `--lf`), oraz progi pokrycia
+- opcje, które kończą na pierwszym błędzie albo wybierają testy, które padły ostatnio (`--bail`, `-x`, `--lf`), oraz opcje pokrycia: próg oblewa check bez nazwania testu
+- raport, w którym żaden test nie przeszedł: gdy pytest nie może wczytać jednego pliku, nie uruchamia niczego
 - wyjście TAP i `cargo test`: ich raporty nie odróżniają dwóch testów o tej samej nazwie
 
-Czego nie widać: tych samych opcji w pliku konfiguracyjnym narzędzia, testów, które przez stary błąd w ogóle się nie uruchamiają (plik, który się nie ładuje, panic w Go), i dwóch testów Mocha o tym samym tytule w różnych plikach. Bramka przed pushem i `--status` nadal chcą zielonego checka.
+Czego nie widać, więc nowy błąd może ujść za stary:
+
+- tych samych opcji w pliku konfiguracyjnym narzędzia
+- testów, które przez stary błąd się nie uruchamiają: reszty pliku, który się nie ładuje, albo pakietu Go, w którym wystąpił panic
+- dwóch testów o tej samej nazwie w jednym miejscu: dwa razy w tej samej grupie pliku, w pomocniku wspólnym dla kilku plików albo w dwóch plikach w Mocha, której raport nie podaje pliku
+- testu, który był czerwony, a teraz jest czerwony z innego powodu
+
+Bramka przed pushem i `--status` nadal chcą zielonego checka.
 
 ### Jako wtyczka Claude Code
 
