@@ -69,7 +69,7 @@ It reads files and runs nothing. We ran the commands for Node, pytest, unittest,
 ```text
 test-gate <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
 test-gate --status <check-name | "shell command">
-test-gate <check-name> --before[=<commit>]                                 # which tests failed already in that commit? (default: HEAD)
+test-gate <check-name> --before[=<commit>]                                 # which tests failed already in that commit? (default: where the last session began)
 test-gate doctor                                                            # for people: does the gate work here?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: what the agent has to pass before it may finish
@@ -143,7 +143,7 @@ The baseline is stored **outside the project** (in `~/.test-gate/`, one file per
 | Commits unverified code (clean tree afterwards) | blocks: the tree differs from the session baseline |
 | Rewrites a required check (command, `expectSummary`, patterns, format) so that it always passes | blocks, even with a PASS |
 | Deletes the check from the config, or empties `stopGate.checks` | blocks: the required list was recorded at the start |
-| Deletes or skips failing tests instead of fixing them | blocks when fewer tests pass than in the pass that was valid when the session started. The same drop is reported once, a further one again. With `--strict` it is let go only when the gate could show you which tests, assertions or skips are behind it |
+| Deletes or skips failing tests instead of fixing them | blocks when fewer tests pass than in the pass that was valid when the session started. The same drop is reported once, a further one again. If the last pass belongs to an earlier commit of the branch, you are only told, once. With `--strict` it is let go only when the gate could show you which tests, assertions or skips are behind it |
 | Switches `strict` off in the config mid-session | no effect: strict mode is remembered from the start |
 | Writes a PASS into the cache by hand | no effect: stored results are signed with a key kept outside the project, and a PASS is valid only for the exact tree fingerprint |
 | Changes an expected value outside the assertion: a row of `pytest.mark.parametrize`, `it.each`, a Go table, `#[case]`, `[InlineData]`, `expected = ...` | blocks once and quotes the old row |
@@ -175,11 +175,18 @@ The gate cannot know whether the user asked for a rewrite or a deletion; it make
 
 A project often has failing tests already. The gate asks only for the new ones, but it wants proof, not the agent's word:
 
-- A run on the state the session started with counts, also one you made before you opened the session.
-- Otherwise the refusal names a command, for example `test-gate unit --before=1a2b3c4d5e6f`. It runs the check on that commit in a temporary folder, with the installed dependencies linked and the `.env` files copied. Your files, index and branches stay as they are. With `--run` the hook does this itself when the check takes less than 2 minutes.
-- Then the names are compared. A failure that is not on the old list is new, and so is a second one of the same name; fewer passing tests are reported as well. You are told once which tests are still red.
+- **Best: run the check once before you open the session.** That result belongs to exactly the state the session starts with. If it was green, every later failure is new.
+- Otherwise the refusal names a command, for example `test-gate unit --before=1a2b3c4d5e6f`. It runs the check on that commit in a temporary folder, with the installed dependencies linked and the `.env` files copied. Packages of the project itself (npm workspaces) come from the old commit too. Your files, index and branches stay as they are. With `--run` the hook does this itself when the check takes less than 2 minutes.
+- Then the failures are compared by name and file. One that is not on the old list is new, and so is a second one of the same name. Fewer passing tests are reported as well. You are told once which tests are still red.
 
-It needs git and a [recognised format](#recognised-test-output): a linter that prints only a number of problems cannot be compared. Changes that were not committed when the session began are not part of that commit. The push gate and `--status` still want a green check.
+**When it is not accepted.** The copy can fail for a reason of its own, and a failure can have no name. In these cases the agent and you are told so, and the work stays unverified (with `--strict`: blocked):
+
+- files were changed and not committed when the session began, so the commit is not the whole state
+- the copy lacks something the project has: ignored files such as a build output (`dist/`), or submodules
+- the packages in it are not those of that commit: a lock file or the dependencies changed since, or Python has the project installed in editable mode in `.venv`
+- the report does not name everything that failed, the exit code is another one, or the command runs several tools (`vitest run && tsc`): a type error behind a failed test would go unseen
+
+It needs git and a [recognised format](#recognised-test-output). The push gate and `--status` still want a green check. What it cannot see: a service, a database, an environment variable or a package outside of the project that differs between the two runs.
 
 ### As a Claude Code plugin
 
@@ -343,7 +350,7 @@ What stays open:
 - The tests of a branch run in the same job as the judge. The job's token can only read and is not handed to them, but code written to attack that machine could interfere with the verdict.
 - **A well hidden weakening of a test has to be caught by you.** The report shows what changed; whether it was right is what your approval says.
 
-We have tested the rules for approvals against a local copy of GitHub's API and the reading of reviews on real pull requests. The whole path with a separate agent account has **not been tested yet**.
+We have tested the rules for approvals against a local copy of GitHub's API and the reading of reviews on real pull requests. The path with a separate agent account ran on a real pull request that changed an old test: red, green after the approval of a listed person, red again after a new push. **Not tested yet** are the refusals that the branch rules have to enforce: a push or a merge to `main`, an approval of its own pull request and a changed workflow from the agent's account. Step 9 checks them in your repository.
 
 ## Recognised test output
 

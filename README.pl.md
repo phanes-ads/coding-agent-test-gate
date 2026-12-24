@@ -72,7 +72,7 @@ Otwórz nową sesję agenta i pracuj jak zwykle; `test-gate doctor` powie Ci, cz
 | przepisuje sam check (`npm test` zmienia się w `exit 0`) | odrzuca edycję albo odsyła go do pracy |
 | powtarza czerwony zestaw, aż będzie zielony | mówi Ci, że wynik jest niestabilny |
 | poddaje się albo nie może spełnić checka | pozwala skończyć i ostrzega Cię, że praca jest niezweryfikowana |
-| zmienił kod, a testy były czerwone już przed sesją | udowadnia, które błędy są stare, i wymaga naprawy tylko nowych |
+| zmienił kod, a testy były czerwone już przed sesją | musi naprawić tylko nowe błędy, gdy przebieg udowodni, które są stare ([kiedy to możliwe](docs/reference.pl.md#testy-czerwone-już-przed-sesją)) |
 | tylko odpowiedział na pytanie | nic nie robi |
 
 Zamówiona zmiana testów jest w porządku. Zobaczysz ją raz, a agent pracuje dalej, także w trybie strict.
@@ -93,7 +93,7 @@ Hook nigdy nie czyta wiadomości agenta, więc nie da się go zagadać.
 | Hook sam uruchamia checki | `--run` albo `"run": true` w `stopGate` | szybkie checki; agent nie musi o nich pamiętać |
 | Tryb strict | `--strict` albo `"strict": true` w `stopGate` | długie zadania: nigdy nie przepuszcza niezweryfikowanej pracy (samo Claude Code puszcza po 8 odmowach z rzędu bez użycia narzędzia pomiędzy nimi) |
 | Przed pushem | `test-gate hook install git --check=unit` | każdy agent, a także ludzie; odmawia też, gdy plik potrzebny testom nie trafił do commita |
-| Stare błędy | `test-gate unit --before` | pokazuje, które testy padały już w ostatnim commicie |
+| Stare błędy | `test-gate unit --before` | pokazuje, które testy padały już na starcie sesji |
 | Czy to tu działa? | `test-gate doctor` | checki, hooki i ostatnia sesja, zwykłymi słowami |
 | Ręcznie | `test-gate unit`, `test-gate --status unit` | "czy to, co tu mam, jest przetestowane?" |
 
@@ -177,7 +177,7 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 ## Rozwój
 
 ```sh
-npm test      # 670 testów, node:test, bez zależności
+npm test      # 698 testów, node:test, bez zależności
 ```
 
 Znalazłeś lukę bezpieczeństwa? Zgłoś ją prywatnie: [SECURITY.md](SECURITY.md) (po angielsku).

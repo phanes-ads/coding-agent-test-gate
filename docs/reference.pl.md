@@ -69,7 +69,7 @@ Czyta pliki i niczego nie uruchamia. Uruchamialiśmy polecenia dla Node, pytest,
 ```text
 test-gate <nazwa-checka | "polecenie powłoki"> [--force] [--timeout=<ms>] [--cwd=<katalog>]
 test-gate --status <nazwa-checka | "polecenie powłoki">
-test-gate <nazwa-checka> --before[=<commit>]                               # które testy padały już w tym commicie? (domyślnie: HEAD)
+test-gate <nazwa-checka> --before[=<commit>]                               # które testy padały już w tym commicie? (domyślnie: start ostatniej sesji)
 test-gate doctor                                                            # dla ludzi: czy bramka tu działa?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: co agent musi zaliczyć, zanim skończy
@@ -143,7 +143,7 @@ Punkt odniesienia leży **poza projektem** (w `~/.test-gate/`, jeden plik na pro
 | Commituje niezweryfikowany kod (potem czyste drzewo) | blokuje: drzewo różni się od punktu odniesienia sesji |
 | Przepisuje wymagany check (polecenie, `expectSummary`, wzorce, format), żeby zawsze przechodził | blokuje, nawet przy PASS |
 | Usuwa check z konfiguracji albo opróżnia `stopGate.checks` | blokuje: lista wymaganych została zapisana na starcie |
-| Usuwa lub pomija padające testy zamiast je naprawić | blokuje, gdy przechodzi mniej testów niż w zaliczeniu ważnym na starcie sesji. Ten sam spadek jest zgłaszany raz, a kolejny znowu. Ze `--strict` odpuszcza tylko wtedy, gdy mogła pokazać Ci, które testy, asercje albo pominięcia za nim stoją |
+| Usuwa lub pomija padające testy zamiast je naprawić | blokuje, gdy przechodzi mniej testów niż w zaliczeniu ważnym na starcie sesji. Ten sam spadek jest zgłaszany raz, a kolejny znowu. Gdy ostatnie zaliczenie dotyczy wcześniejszego commita tej gałęzi, dostajesz tylko informację, raz. Ze `--strict` odpuszcza tylko wtedy, gdy mogła pokazać Ci, które testy, asercje albo pominięcia za nim stoją |
 | Wyłącza `strict` w konfiguracji w trakcie sesji | bez efektu: tryb strict jest zapamiętany ze startu |
 | Wpisuje PASS do cache ręcznie | bez efektu: zapisane wyniki są podpisane kluczem trzymanym poza projektem, a PASS jest ważny tylko dla dokładnego odcisku drzewa |
 | Zmienia oczekiwaną wartość poza asercją: wiersz `pytest.mark.parametrize`, `it.each`, tabeli w Go, `#[case]`, `[InlineData]`, `expected = ...` | blokuje raz i cytuje stary wiersz |
@@ -175,11 +175,18 @@ Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skr�
 
 W projekcie często są już padające testy. Bramka wymaga naprawy tylko nowych, ale chce dowodu, a nie słowa agenta:
 
-- Liczy się przebieg na stanie, od którego zaczęła się sesja, także taki, który zrobisz przed jej otwarciem.
-- W innym razie odmowa podaje polecenie, na przykład `test-gate unit --before=1a2b3c4d5e6f`. Uruchamia ono check na tym commicie w folderze tymczasowym, z podlinkowanymi zależnościami i skopiowanymi plikami `.env`. Twoje pliki, indeks i gałęzie zostają bez zmian. Z `--run` hook robi to sam, gdy check trwa krócej niż 2 minuty.
-- Potem porównywane są nazwy. Błąd, którego nie ma na starej liście, jest nowy, tak samo drugi o tej samej nazwie; zgłaszana jest też mniejsza liczba zaliczonych testów. Raz dostajesz informację, które testy są nadal czerwone.
+- **Najlepiej: uruchom check raz, zanim otworzysz sesję.** Taki wynik dotyczy dokładnie stanu, od którego zaczyna się sesja. Jeśli był zielony, każdy późniejszy błąd jest nowy.
+- W innym razie odmowa podaje polecenie, na przykład `test-gate unit --before=1a2b3c4d5e6f`. Uruchamia ono check na tym commicie w folderze tymczasowym, z podlinkowanymi zależnościami i skopiowanymi plikami `.env`. Pakiety samego projektu (npm workspaces) też pochodzą ze starego commita. Twoje pliki, indeks i gałęzie zostają bez zmian. Z `--run` hook robi to sam, gdy check trwa krócej niż 2 minuty.
+- Potem błędy są porównywane po nazwie i pliku. Błąd, którego nie ma na starej liście, jest nowy, tak samo drugi o tej samej nazwie. Zgłaszana jest też mniejsza liczba zaliczonych testów. Raz dostajesz informację, które testy są nadal czerwone.
 
-Potrzebny jest git i [rozpoznany format](#rozpoznawane-wyjścia-testów): lintera, który podaje tylko liczbę problemów, nie da się porównać. Zmiany, które na starcie sesji nie były w commicie, nie należą do tego commita. Bramka przed pushem i `--status` nadal chcą zielonego checka.
+**Kiedy to nie wystarcza.** Kopia może padać z własnego powodu, a błąd może nie mieć nazwy. W tych przypadkach agent i Ty dostajecie o tym informację, a praca zostaje niezweryfikowana (ze `--strict`: zablokowana):
+
+- na starcie sesji były zmienione pliki bez commita, więc commit nie jest całym stanem
+- w kopii brakuje czegoś, co projekt ma: ignorowanych plików, na przykład wyniku budowania (`dist/`), albo submodułów
+- pakiety nie są te z tamtego commita: od tego czasu zmienił się plik lock albo zależności, albo Python ma w `.venv` projekt zainstalowany w trybie edytowalnym
+- raport nie nazywa wszystkiego, co padło, kod wyjścia jest inny albo polecenie uruchamia kilka narzędzi (`vitest run && tsc`): błąd typów za padniętym testem byłby niewidoczny
+
+Potrzebny jest git i [rozpoznany format](#rozpoznawane-wyjście-testów). Bramka przed pushem i `--status` nadal chcą zielonego checka. Czego nie widać: usługi, bazy, zmiennej środowiskowej ani pakietu spoza projektu, które różnią się między dwoma przebiegami.
 
 ### Jako wtyczka Claude Code
 
@@ -343,7 +350,7 @@ Co zostaje otwarte:
 - Testy gałęzi biegną w tym samym zadaniu co sędzia. Token zadania może tylko czytać i nie jest im przekazywany, ale kod napisany po to, by zaatakować tę maszynę, mógłby zakłócić werdykt.
 - **Dobrze ukryte osłabienie testu musisz wyłapać Ty.** Raport pokazuje, co się zmieniło; o tym, czy słusznie, mówi Twoja zgoda.
 
-Reguły zgody sprawdziliśmy na lokalnej atrapie API GitHuba, a czytanie recenzji na prawdziwych pull requestach. Cała droga z osobnym kontem agenta **nie jest jeszcze sprawdzona**.
+Reguły zgody sprawdziliśmy na lokalnej atrapie API GitHuba, a czytanie recenzji na prawdziwych pull requestach. Drogę z osobnym kontem agenta przeszliśmy na prawdziwym pull requeście, który zmieniał stary test: czerwony, zielony po zgodzie osoby z listy, znów czerwony po nowym pushu. **Niesprawdzone** są jeszcze odmowy, które mają wymusić reguły gałęzi: push i scalenie do `main`, zatwierdzenie własnego pull requesta i zmiana workflow z konta agenta. Krok 9 sprawdza je w Twoim repozytorium.
 
 ## Rozpoznawane wyjście testów
 

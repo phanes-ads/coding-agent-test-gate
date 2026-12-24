@@ -34,7 +34,7 @@ minutes at most. If it finds nothing, write `test-gate.config.json` by hand:
 
 ## 2. Try it
 
-Run `test-gate unit` once. If tests are red, do not repair them: tell the user which ones. The gate tells old failures from new ones.
+Run `test-gate unit` once. If tests are red, do not repair them: tell the user which ones. With this run on record the gate can tell old failures from new ones.
 
 ## 3. Switch the gate on
 

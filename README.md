@@ -72,7 +72,7 @@ Start a new agent session and work as usual; `test-gate doctor` tells you whethe
 | rewrites the check itself (`npm test` becomes `exit 0`) | refuses the edit, or sends it back |
 | reruns a red suite until it is green | tells you the result is unstable |
 | gives up, or cannot meet the check | lets it stop and warns you that the work is unverified |
-| changed code while tests were red already before the session | proves which failures are old and asks for the new ones only |
+| changed code while tests were red already before the session | is asked for the new failures only, as soon as a run proves which ones are old ([when that is possible](docs/reference.md#tests-that-were-red-before-the-session)) |
 | only answered a question | does nothing |
 
 A wanted change of the tests is fine. You see it once, and the agent carries on, also in strict mode.
@@ -93,7 +93,7 @@ The hook never reads the agent's message, so there is nothing to talk it into.
 | The hook runs the checks | `--run`, or `"run": true` in `stopGate` | fast checks; the agent does not have to remember them |
 | Strict | `--strict`, or `"strict": true` in `stopGate` | long tasks: it never waves unverified work through (Claude Code itself lets go after 8 refusals in a row without a tool call in between) |
 | Before a push | `test-gate hook install git --check=unit` | any agent, and people too; it also refuses when a file the tests needed was never committed |
-| Old failures | `test-gate unit --before` | shows which tests failed already in the last commit |
+| Old failures | `test-gate unit --before` | shows which tests failed already when the session began |
 | Does it work here? | `test-gate doctor` | checks, hooks and the last session, in plain words |
 | By hand | `test-gate unit`, `test-gate --status unit` | "is what I have here tested?" |
 
@@ -177,7 +177,7 @@ The plugin brings an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). With
 ## Development
 
 ```sh
-npm test      # 670 tests, node:test, no dependencies
+npm test      # 698 tests, node:test, no dependencies
 ```
 
 Found a security problem? Please report it privately: [SECURITY.md](SECURITY.md).

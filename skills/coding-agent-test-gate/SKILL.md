@@ -42,11 +42,12 @@ Never start it a second time "to be sure": while it runs, the same command only 
 Do not repair them unasked, and never bend them. Prove that they are old:
 
 ```sh
-test-gate unit --before            # runs the check on the last commit, in a temporary folder; your files stay as they are
+test-gate unit --before            # runs the check on the commit where the session began, in a temporary folder; your files stay as they are
 ```
 
-After a refusal use the exact command from the message: it names the commit at which the session began. Failures that were there already are then not
-held against you; new ones are. Finish, and tell the user which tests were red before.
+After a refusal use the exact command from the message. Then read `meaning` in the answer: it says whether the gate accepts this as proof. If it does,
+finish and tell the user which tests were red before. If it does not (uncommitted files at the start, a build output that the copy lacks), do not try to
+get around it: tell the user which tests fail, why it cannot be proved, and that the change is unverified.
 
 ## One test
 
