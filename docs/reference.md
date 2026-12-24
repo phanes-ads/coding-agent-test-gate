@@ -184,9 +184,9 @@ test-gate unit      # before you open the session; `test-gate doctor` reminds yo
 
 A run during the session does not count. Nothing is known either when the hooks were added in the middle of a session, when a session is resumed for which no start was recorded, or in a git worktree entered later. `/clear` begins a new session.
 
-**When old failures are not recognised.** The report has to name everything that can fail in the command, otherwise something new could hide behind an old failure. Accepted is one test runner, directly or behind a package.json script: `node --test`, Jest, Vitest, Mocha, pytest, unittest, `go test`; a common build tool or linter may stand in front, also in a `pretest` (`tsc && vitest run`, `npm run build && node --test`). Not accepted, so the work stays unverified:
+**When old failures are not recognised.** The report has to name everything that can fail in the command, otherwise something new could hide behind an old failure. Accepted is one test runner, directly or behind a package.json script: `node --test`, Jest, Vitest, Mocha, pytest, unittest, `go test -v` (without `-v` Go names no passing test, only packages); a common build tool or linter may stand in front, also in a `pretest` (`tsc && vitest run`, `npm run build && node --test`). Not accepted, so the work stays unverified:
 
-- several test tools in one command, anything behind the tests (`vitest run && tsc`, a `posttest`), a script of your own, make, Composer, Turborepo, Nx. Give each tool a check of its own
+- several test tools in one command, anything behind the tests (`vitest run && tsc`, a `posttest`), a script of your own, a variable in the command (`jest $ARGS`), make, Composer, Turborepo, Nx. Give each tool a check of its own
 - several packages in one command (`npm test --workspaces`)
 - options that stop at the first failure or pick the tests that failed last (`--bail`, `-x`, `--lf`), and coverage options: a threshold fails without naming a test
 - a report in which no test passed: when pytest cannot load one file, it runs nothing at all
@@ -197,6 +197,7 @@ What it cannot see, so a new failure can pass as an old one:
 - the same options in the configuration file of the tool
 - tests that an old failure keeps from running: the rest of a file that cannot load, of a Go package that panics
 - two tests of the same name in one place: twice in the same group of a file, in a helper that several files share, or in two files with Mocha, whose report names no file
+- a setup or teardown for all tests that fails, when it is set in the configuration file (`globalTeardown` in Jest)
 - a test that was red and is now red for another reason
 
 The push gate and `--status` still want a green check.

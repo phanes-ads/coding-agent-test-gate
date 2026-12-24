@@ -184,9 +184,9 @@ test-gate unit      # przed otwarciem sesji; `test-gate doctor` przypomina, gdy 
 
 Przebieg w trakcie sesji się nie liczy. Nic nie wiadomo też wtedy, gdy hooki dodano w środku sesji, gdy wznawiasz sesję, której początek nie został zapisany, ani w git worktree, do którego agent wszedł później. `/clear` zaczyna nową sesję.
 
-**Kiedy stare błędy nie są rozpoznawane.** Raport musi nazwać wszystko, co może paść w poleceniu, inaczej za starym błędem mogłoby się schować coś nowego. Przyjmowane jest jedno narzędzie testowe, bezpośrednio albo przez skrypt z package.json: `node --test`, Jest, Vitest, Mocha, pytest, unittest, `go test`; przed nim może stać popularne narzędzie do budowania albo linter, także w `pretest` (`tsc && vitest run`, `npm run build && node --test`). Nieprzyjmowane, więc praca zostaje niezweryfikowana:
+**Kiedy stare błędy nie są rozpoznawane.** Raport musi nazwać wszystko, co może paść w poleceniu, inaczej za starym błędem mogłoby się schować coś nowego. Przyjmowane jest jedno narzędzie testowe, bezpośrednio albo przez skrypt z package.json: `node --test`, Jest, Vitest, Mocha, pytest, unittest, `go test -v` (bez `-v` Go nie nazywa testów, które przeszły, tylko pakiety); przed nim może stać popularne narzędzie do budowania albo linter, także w `pretest` (`tsc && vitest run`, `npm run build && node --test`). Nieprzyjmowane, więc praca zostaje niezweryfikowana:
 
-- kilka narzędzi testowych w jednym poleceniu, cokolwiek za testami (`vitest run && tsc`, `posttest`), własny skrypt, make, Composer, Turborepo, Nx. Daj każdemu narzędziu osobny check
+- kilka narzędzi testowych w jednym poleceniu, cokolwiek za testami (`vitest run && tsc`, `posttest`), własny skrypt, zmienna w poleceniu (`jest $ARGS`), make, Composer, Turborepo, Nx. Daj każdemu narzędziu osobny check
 - kilka pakietów w jednym poleceniu (`npm test --workspaces`)
 - opcje, które kończą na pierwszym błędzie albo wybierają testy, które padły ostatnio (`--bail`, `-x`, `--lf`), oraz opcje pokrycia: próg oblewa check bez nazwania testu
 - raport, w którym żaden test nie przeszedł: gdy pytest nie może wczytać jednego pliku, nie uruchamia niczego
@@ -197,6 +197,7 @@ Czego nie widać, więc nowy błąd może ujść za stary:
 - tych samych opcji w pliku konfiguracyjnym narzędzia
 - testów, które przez stary błąd się nie uruchamiają: reszty pliku, który się nie ładuje, albo pakietu Go, w którym wystąpił panic
 - dwóch testów o tej samej nazwie w jednym miejscu: dwa razy w tej samej grupie pliku, w pomocniku wspólnym dla kilku plików albo w dwóch plikach w Mocha, której raport nie podaje pliku
+- wspólnego przygotowania albo sprzątania po testach, które pada, gdy jest ustawione w pliku konfiguracyjnym (`globalTeardown` w Jest)
 - testu, który był czerwony, a teraz jest czerwony z innego powodu
 
 Bramka przed pushem i `--status` nadal chcą zielonego checka.

@@ -63,6 +63,7 @@ This is for iterating. It does not satisfy the gate: that needs the named check.
 |---|---|
 | `failures`, `evidence` | what failed and why. `shortened` counts what was left out; the log has everything |
 | `notProof` | files changed while the check ran, so this pass does not count. It names the files and says what to do |
+| `cameAndWent` | these failed in an earlier run on the same code and not in this one: tell the user that they are flaky |
 | `unstable` | it failed, then passed on the same code: tell the user that the test is flaky |
 | `unsigned` | the run could not reach the signing key (a sandbox): run it outside the sandbox |
 | `notStored` | the verdict was not saved: run it again |

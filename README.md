@@ -13,6 +13,8 @@
 
 <sub>A real Claude Code session with Claude Haiku 5.5, drawn from its log. Waiting time and a few steps are cut.</sub>
 
+Building [Phanes](https://getphanes.com), we do not only make commercial things - we also share what may help others. If this repo is useful to you, please leave a star.
+
 `test-gate` checks one thing when an agent wants to finish: **did your tests pass on exactly the code that is on disk now?** If not, the agent goes back to work. If it changed the tests along the way, you see what was there before.
 
 Any language, any test tool, Windows, macOS and Linux. Tested live in **Claude Code** and **Codex**. **Gemini CLI** was tested with a scripted model and **Cursor** with the input its hook documentation describes; Cursor cannot refuse a stop, so there the agent gets a follow-up message.
@@ -181,9 +183,5 @@ npm test      # 693 tests, node:test, no dependencies
 ```
 
 Found a security problem? Please report it privately: [SECURITY.md](SECURITY.md).
-
-## Who makes this
-
-Building [Phanes](https://getphanes.com), we do not only make commercial things - we also share what may help others. If this repo is useful to you, please leave a star.
 
 MIT license.

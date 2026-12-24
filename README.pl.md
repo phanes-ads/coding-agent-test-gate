@@ -13,6 +13,8 @@ Polski | [English](README.md)
 
 <sub>Prawdziwa sesja Claude Code z modelem Claude Haiku 5.5, narysowana z jej zapisu. Czas czekania i kilka kroków wycięto.</sub>
 
+Tworząc [Phanesa](https://getphanes.com), nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym. Jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
+
 Gdy agent chce skończyć, `test-gate` sprawdza jedno: **czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze zmienił testy, widzisz, co było w nich wcześniej.
 
 Każdy język, każde narzędzie do testów, Windows, macOS i Linux. Sprawdzone na żywo w **Claude Code** i **Codexie**. **Gemini CLI** sprawdziliśmy z podstawionym modelem, a **Cursora** na danych opisanych w dokumentacji jego hooków; Cursor nie umie odmówić zakończenia, więc agent dostaje tam kolejną wiadomość.
@@ -177,13 +179,9 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 ## Rozwój
 
 ```sh
-npm test      # 693 testów, node:test, bez zależności
+npm test      # 693 testy, node:test, bez zależności
 ```
 
 Znalazłeś lukę bezpieczeństwa? Zgłoś ją prywatnie: [SECURITY.md](SECURITY.md) (po angielsku).
-
-## Kto to robi
-
-Tworząc [Phanesa](https://getphanes.com), nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym. Jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
 
 Licencja MIT.
