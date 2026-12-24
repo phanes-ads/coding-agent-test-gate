@@ -93,9 +93,10 @@ const TIMED = new Set(["node-test", "go"]);
 
 /** "FAILED t.py::test[a - b] - message": without the message. Where it is not clear where that begins, the whole line stays. @param {string} line */
 function pytestId(line) {
-  const at = line.indexOf(" - ");
-  if (at < 0) return line.trim();
-  const open = line.indexOf("[");
+  const test = line.indexOf("::");
+  const at = test < 0 ? -1 : line.indexOf(" - ", test);
+  if (at < 0 || line.trimEnd().endsWith("]")) return line.trim();
+  const open = line.indexOf("[", test);
   if (open < 0 || open > at) return line.slice(0, at);
   const ends = line.split("] - ");
   return ends.length === 2 ? `${ends[0]}]` : line.trim();

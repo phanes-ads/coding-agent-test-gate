@@ -34,7 +34,10 @@ test("the same when the hook runs the check itself", () => {
   put(d, "lib.mjs", "2;\n");
   assert.match(stop(d).systemMessage, PROOF);
   put(d, "b.test.mjs", suite("bad new"));
-  assert.match(stop(d).reason, /new since the session started: ✖ bad new/);
+  const { reason } = stop(d);
+  assert.match(reason, /new since the session started: ✖ bad new/);
+  assert.match(reason, /Repair only what is new/);
+  assert.doesNotMatch(reason, /Run it anyway/);
 });
 
 test("without a run before the session nothing is called old; the gate says why, and what helps", () => {
@@ -205,7 +208,15 @@ test("a time or an address in a report does not make an old failure new", () => 
   const id = (v) => `=== short test summary info ===\nFAILED t.py::test_r[2020 - ${v}] - assert 0\n=== 1 failed, 1 passed in 0.01s ===\n`;
   assert.match(compare("jest", id("2021"), id("2021")).systemMessage, PROOF);
   assert.match(compare("jest", id("2021"), id("2019")).reason, /new since .*2020 - 2019\]/, "a part of the name");
+  const line = (v) => `=== short test summary info ===\nFAILED ${v}\n=== 1 failed, 1 passed in 0.01s ===\n`;
+  assert.match(compare("jest", line("unit - old/t.py::test_a - x"), line("unit - old/t.py::test_b - x")).reason, /new since .*test_b/, "a folder with a dash");
+  assert.match(compare("jest", line("t.py::test[[a] - b]"), line("t.py::test[[a] - c]")).reason, /new since .*- c\]/, "an id without a message");
   assert.match(compare("jest", spec(1, "waits (10 ms)"), spec(1, "waits (200 ms)")).reason, /new since .*200 ms/, "a time in the title");
+  const none = project(printer("jest", pytest("0x1").replace(", 1 passed", "")));
+  unit(none);
+  start(none);
+  put(none, "x.txt", "1");
+  assert.doesNotMatch(stop(none).reason, /was red already/, "no promise that the gate would not keep");
   assert.match(compare("jest", pytest("0x1").replace(", 1 passed", ""), pytest("0x1").replace(", 1 passed", "")).reason, /no test passed/);
   assert.match(compare("jest", go("m/a", "0.01"), go("m/a", "0.02")).systemMessage, PROOF);
   assert.match(compare("jest", go("m/a", "0.01"), go("m/b", "0.01")).reason, /new since .*m\/b/, "the same name in another package");
@@ -214,14 +225,14 @@ test("a time or an address in a report does not make an old failure new", () => 
 test("only a command that names every failure can show old ones", () => {
   const yes = [
     NODE, "node --import tsx --test", "npx jest --ci", "vitest run", "npx vitest run --reporter=default", "pytest -q", "python -m pytest tests", ".venv/bin/python -m unittest discover", "uv run pytest", "go test ./...", "node_modules/.bin/mocha --exit",
-    "node --experimental-vm-modules node_modules/jest/bin/jest.js", "NODE_ENV=test jest", "npx cross-env CI=1 jest", "tsc && node --test", "npx eslint . && vitest run", "vite build && node --test 2>&1", "node -r ./a.js --test", '"node" --test "my tests/a.mjs"', "go vet ./... && go test ./...", 'mocha "test/a;b.js"', "go test -race -run Fix ./...",
+    "node --experimental-vm-modules node_modules/jest/bin/jest.js", "NODE_ENV=test jest", "npx cross-env CI=1 jest", "tsc && node --test", "npx eslint . && vitest run", "vue-tsc && vitest run", "node --test test\\unit-a", "vite build && node --test 2>&1", "node -r ./a.js --test", '"node" --test "my tests/a.mjs"', "go vet ./... && go test ./...", 'mocha "test/a;b.js"', "go test -race -run Fix ./...",
   ];
   const no = [
     "node check.mjs", "make test", "composer test", "cargo test", "cargo test --no-fail-fast", "node --test ; node x", "node --test && node x.mjs", "node --test && tsc", "jest && vitest run", "jest & tsc", "node --test | tee log",
     "python -m unittest -f", "pytest -x", "pytest -xvs", "pytest --maxfail=1", "jest --bail", "mocha -b", "go test -failfast ./...", "pytest --lf", "jest --coverage", "pytest --cov=src", "run-p test lint", "npm-run-all test tsc", "my-jest-like", "node x/jest-check.mjs",
     "npm test", "node a.mjs && node --test b", "nyc mocha && vitest run", "python manage.py test && pytest", "npx c8 node --test && jest", "npm exec -- node all.mjs", "python -m unittest -vf", "node --no-warnings all.mjs --test",
     "pnpm turbo run test", "yarn nx run-many -t test", "yarn workspaces run test", "pnpm recursive run test", "yarn workspace web test", "bun scripts/check.ts", "bun test", "npm run gone", "jest -ib", 'jest "--bail"', "jest --collectCoverage --coverageThreshold=x",
-    "node --test --test-rerun-failures=x", "node --test\nnode x.mjs", "node --test $(cat list)", "PYTEST_ADDOPTS=-x pytest", "pytest --maxf=1", "node --test \"open",
+    "node --test --test-rerun-failures=x", "node --test\nnode x.mjs", "node --test $(cat list)", "PYTEST_ADDOPTS=-x pytest", "pytest --maxf=1", "python -m unittest %OPTS%", "pytest $OPTS", "jest ${ARGS}", "node --test --test-global-setup=./g.mjs", "pytest --sw-skip", "python -m unittest --fa", "go test -test.failfast", "go test ./... -args -test.failfast", "GOFLAGS=-failfast go test", "jest --b", "vitest --bail 1", "pytest @args.txt", "jest \\--bail", "jest -\\-bail", 'tsup --onSuccess "node --test a" && node --test b', "node --test \"open",
   ];
   for (const cmd of yes) assert.equal(namesAll({ cmd }), true, cmd);
   for (const cmd of no) assert.equal(namesAll({ cmd }), false, cmd);

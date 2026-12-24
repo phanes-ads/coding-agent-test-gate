@@ -232,9 +232,9 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
           : `Run: ${cmds}.${waits ? " It waits for the run that is going on, it does not start a second one." : ""} Do not stop until each of them returns "ok": true for the current tree.`) +
         // known from a run before the session: the agent must not wait for a green it was not asked to make
         pending
-          .map((p) => ({ name: p.name, old: baseline?.red?.[p.name]?.failing ?? [] }))
+          .map((p) => ({ name: p.name, old: baseline?.red?.[p.name]?.ok ? baseline.red[p.name].failing : [] }))
           .filter((p) => p.old.length && namesAll(baseline?.defs?.[p.name]) && !replaced.some((r) => r.name === p.name))
-          .map((p) => ` ${p.name} was red already when this session began (${p.old.slice(0, 5).join(", ")}${p.old.length > 5 ? ` and ${p.old.length - 5} more` : ""}): do not repair that unasked. Run it anyway, repair only what is new, name the old failures to the user and finish.`)
+          .map((p) => ` ${p.name} was red already when this session began (${p.old.slice(0, 5).join(", ")}${p.old.length > 5 ? ` and ${p.old.length - 5} more` : ""}): do not repair that unasked. ${runs ? "Repair" : "Run it anyway, repair"} only what is new, name the old failures to the user and finish.`)
           .join(""),
     );
   }

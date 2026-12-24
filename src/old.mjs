@@ -3,16 +3,18 @@
 /** @typedef {{words: string[], plain: string}} Command */
 
 /** Tools that build or look at the code and run no test: they may stand in front. */
-const BUILD = new Set(["tsc", "tsup", "swc", "babel", "esbuild", "rollup", "webpack", "eslint", "prettier", "biome", "rimraf", "cd", "echo", "mkdir", "cp", "rm"]);
+const BUILD = new Set(["tsc", "vue-tsc", "tsup", "swc", "babel", "esbuild", "rollup", "webpack", "eslint", "prettier", "biome", "rimraf", "cd", "echo", "mkdir", "cp", "rm"]);
 /** Options of node that take the next word. */
 const NODE_VALUE = new Set(["--import", "-r", "--require", "--loader", "--experimental-loader", "-C", "--conditions"]);
 /** They stop at the first failure, pick the tests by the last result, or fail for a reason that is no test. */
-const PARTIAL = ["bail", "failfast", "failedfirst", "exitfirst", "maxfail", "stepwise", "sw", "lf", "ff", "lastfailed", "onlyfailures", "onlychanged", "changed", "lastcommit", "findrelatedtests", "coverage", "collectcoverage", "cov", "checkcoverage", "experimentaltestcoverage", "testcoverage", "testrerunfailures", "overrideini"];
+const PARTIAL = ["bail", "failfast", "failedfirst", "exitfirst", "maxfail", "stepwise", "sw", "lf", "ff", "lastfailed", "onlyfailures", "onlychanged", "changed", "lastcommit", "findrelatedtests", "coverage", "collectcoverage", "cov", "checkcoverage", "experimentaltestcoverage", "testcoverage", "testrerunfailures", "testglobalsetup", "swskip", "swreset", "overrideini"];
 /** The same as single letters, which can be joined: `-vf`. @type {Record<string, RegExp>} */
 const LETTERS = { jest: /[bfo]/, mocha: /b/, pytest: /[xo]/, unittest: /f/ };
 
 /** The words of a command line without their quotes, for each step between `&&`; null for anything with more than that. @param {string} text @returns {string[][] | null} */
 function stepsOf(text) {
+  // what a variable holds, and what a backslash hides, is not visible here
+  if (/[$%]|\\-|(^|\s)-\S*\\/.test(text)) return null;
   /** @type {string[][]} */
   const steps = [[]];
   let word = "";
@@ -29,7 +31,7 @@ function stepsOf(text) {
       word += text.slice(i + 1, to);
       open = true;
       i = to;
-    } else if (/[;|`\r\n^]/.test(c) || (c === "$" && text[i + 1] === "(")) return null;
+    } else if (/[;|`\r\n^]/.test(c)) return null;
     else if (c === "&") {
       if (text[i - 1] === ">") word += c; // 2>&1
       else if (text[i + 1] !== "&") return null;
@@ -54,12 +56,13 @@ const tool = (word = "") => (word.split(/[\\/]/).pop() ?? "").replace(/\.([cm]?j
 /** Does none of these arguments leave tests out? @param {string} runner @param {string[]} args */
 function whole(runner, args) {
   return args.every((a) => {
-    if (!a.startsWith("-")) return true;
-    const name = a.replace(/^-+/, "").split(/[=.]/)[0].replace(/-/g, "").toLowerCase();
+    const python = /pytest|unittest/.test(runner);
+    if (!a.startsWith("-")) return !(python && a.startsWith("@")); // @file: arguments in a file
+    const name = a.replace(/^-+(test\.)?/, "").split(/[=.]/)[0].replace(/-/g, "").toLowerCase();
     // Python accepts the beginning of an option as well
-    const short = /pytest|unittest/.test(runner) && a.startsWith("--") && name.length > 2;
+    const short = python && a.startsWith("--") && name.length > 0;
     if (PARTIAL.some((p) => name === p || (p.length > 2 && name.startsWith(p)) || (short && p.startsWith(name)))) return false;
-    return a.startsWith("--") || !LETTERS[runner]?.test(a.slice(1));
+    return (a.startsWith("--") && name.length > 1) || !LETTERS[runner]?.test(a.replace(/^-+/, ""));
   });
 }
 
@@ -149,6 +152,7 @@ export function namesAll(def) {
   const build = (words, depth) => {
     const call = scriptCall(words);
     if (call) return script(call.name, depth, builds);
+    if (words.some((a) => /^--(on-?success|exec)/i.test(a))) return false; // it starts something else
     const w = /^(npx|bunx|pnpx)$/.test(words[0]) ? words.slice(1) : words;
     return BUILD.has(tool(w[0])) || (/^(vite|next|nuxt|astro)$/.test(w[0]) && w[1] === "build") || (w[0] === "node" && w[1] === "-e" && w[2] === "0") || (w[0] === "go" && /^(build|vet|generate)$/.test(w[1] ?? ""));
   };
