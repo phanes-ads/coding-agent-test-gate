@@ -191,6 +191,17 @@ function compare(runner, was, now, codes = [1, 1]) {
 const jest = (file, title) => `FAIL ${file}\n  ● ${title}\n\n    Cannot find module 'x'\n\nTest Suites: 1 failed, 1 passed, 2 total\nTests:       ${/^Test suite/.test(title) ? "" : "1 failed, "}1 passed, 2 total\nTime:        1 s\n`;
 const spec = (n, ...bad) => `✔ fine (1ms)\n${bad.map((b) => `✖ ${b} (1ms)\n`).join("")}ℹ tests 9\nℹ pass 1\nℹ fail ${n}\n`;
 
+test("a test is named with its file in the project, however the Node version writes the address", () => {
+  // file:///C:/a.mjs and file:///tmp/a.mjs; Node 18 writes file:/tmp/a.mjs
+  for (const slashes of ["/", "///"]) {
+    const d = project({ "tools/jest.js": `const file = "file:${slashes}" + process.cwd().replaceAll("\\\\", "/").replace(/^\\//, "") + "/a.test.mjs";\nconsole.log("✔ fine (1ms)\\n✖ bad (1ms)\\nℹ tests 2\\nℹ pass 1\\nℹ fail 1\\n\\n✖ failing tests:\\n\\ntest at " + file + ":2:1\\n✖ bad (1ms)\\n  Error: x");\nprocess.exitCode = 1;\n`, "package.json": '{"type":"module"}', "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node tools/jest.js" } }, stopGate: { checks: ["unit"] } }) });
+    unit(d);
+    start(d);
+    put(d, "x.txt", "1");
+    assert.match(stop(d).reason, /was red already when this session began \(✖ bad \(a\.test\.mjs\)\)/, slashes);
+  }
+});
+
 test("what is not named is not called old", () => {
   const cant = "Test suite failed to run";
   assert.match(compare("jest", jest("old.test.js", cant), jest("new.test.js", cant)).reason, /new since .*new\.test\.js/, "another suite that cannot load");

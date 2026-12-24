@@ -104,7 +104,7 @@ function pytestId(line) {
 
 /** The same with its file, as far as the report names one: every suite that cannot load has the same title. @param {any} f @param {string} root @param {string} format */
 function testName(f, root, format) {
-  const plain = (/** @type {string} */ s) => s.replace(/^file:\/\/\/?(?=[A-Za-z]:|\/)/, "").replace(/\\/g, "/");
+  const plain = (/** @type {string} */ s) => s.replace(/^file:(\/\/)?\/?(?=[A-Za-z]:|\/)/, "").replace(/\\/g, "/");
   // Jest adds the time of a slow suite to its file, Go to a package
   const file = plain(String(f.location ?? "").replace(/(:\d+){1,2}$/, "").replace(/\s*\([\d.]+ m?s\)$/, ""));
   const base = plain(root) + "/";
