@@ -69,7 +69,6 @@ It reads files and runs nothing. We ran the commands for Node, pytest, unittest,
 ```text
 test-gate <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
 test-gate --status <check-name | "shell command">
-test-gate <check-name> --before[=<commit>]                                 # which tests failed already in that commit? (default: where the last session began)
 test-gate doctor                                                            # for people: does the gate work here?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: what the agent has to pass before it may finish
@@ -173,20 +172,26 @@ The gate cannot know whether the user asked for a rewrite or a deletion; it make
 
 ### Tests that were red before the session
 
-A project often has failing tests already. The gate asks only for the new ones, but it wants proof, not the agent's word:
+A project often has failing tests already. The gate can ask for the new ones only, but it wants proof, not the agent's word. The one proof is a run on the project itself, on exactly the state the session starts with:
 
-- **Best: run the check once before you open the session.** That result belongs to exactly the state the session starts with. If it was green, every later failure is new.
-- Otherwise the refusal names a command, for example `test-gate unit --before=1a2b3c4d5e6f`. It runs the check on that commit in a temporary folder, with the installed dependencies linked and the `.env` files copied. Packages of the project itself (npm workspaces) come from the old commit too. Your files, index and branches stay as they are. With `--run` the hook does this itself when the check takes less than 2 minutes.
-- Then the failures are compared by name and file. One that is not on the old list is new, and so is a second one of the same name. Fewer passing tests are reported as well. You are told once which tests are still red.
+```sh
+test-gate unit      # before you open the session; `test-gate doctor` reminds you when it is missing
+```
 
-**When it is not accepted.** The copy can fail for a reason of its own, and a failure can have no name. In these cases the agent and you are told so, and the work stays unverified (with `--strict`: blocked):
+- **It was green:** every later failure is new.
+- **It was red:** the failures are compared by name and file. One that is not on the old list is new, and so is a second one of the same name. Fewer passing tests are reported as well. If nothing new fails, the agent may finish although the check stays red, also with `--strict`. You are told once which tests are still red.
+- **There is no such run:** the agent is sent back once, told not to repair what it did not break, and then let go with the warning that the work is unverified. With `--strict` it stays blocked: run the check before the next session.
 
-- files were changed and not committed when the session began, so the commit is not the whole state
-- the copy lacks something the project has: ignored files such as a build output (`dist/`), or submodules
-- the packages in it are not those of that commit: a lock file or the dependencies changed since, or Python has the project installed in editable mode in `.venv`
-- the report does not name everything that failed, the exit code is another one, or the command runs several tools (`vitest run && tsc`): a type error behind a failed test would go unseen
+A run during the session does not count, nor does a baseline that was recorded late (hooks added in the middle of a session) or a git worktree entered later.
 
-It needs git and a [recognised format](#recognised-test-output). The push gate and `--status` still want a green check. What it cannot see: a service, a database, an environment variable or a package outside of the project that differs between the two runs.
+**When old failures are not recognised.** The report has to name everything that can fail in the command, otherwise something new could hide behind an old failure. Accepted is one test runner, directly or behind a package.json script: `node --test`, Jest, Vitest, Mocha, pytest, unittest, `go test`; a build may stand in front (`tsc && vitest run`). Not accepted, so the work stays unverified:
+
+- several tools in one command (`vitest run && tsc`), a `posttest` script, a script of your own, make, Composer. Give each tool a check of its own
+- several packages in one command (`npm test --workspaces`)
+- options that stop at the first failure or pick the tests that failed last (`--bail`, `-x`, `--lf`), and coverage thresholds
+- TAP output and `cargo test`: their reports do not tell two tests of the same name apart
+
+What it cannot see: the same options in the configuration file of the tool, tests that an old failure keeps from running at all (a file that cannot load, a panic in Go), and two Mocha tests of the same title in different files. The push gate and `--status` still want a green check.
 
 ### As a Claude Code plugin
 

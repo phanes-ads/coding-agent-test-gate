@@ -69,7 +69,6 @@ Czyta pliki i niczego nie uruchamia. Uruchamialiśmy polecenia dla Node, pytest,
 ```text
 test-gate <nazwa-checka | "polecenie powłoki"> [--force] [--timeout=<ms>] [--cwd=<katalog>]
 test-gate --status <nazwa-checka | "polecenie powłoki">
-test-gate <nazwa-checka> --before[=<commit>]                               # które testy padały już w tym commicie? (domyślnie: start ostatniej sesji)
 test-gate doctor                                                            # dla ludzi: czy bramka tu działa?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: co agent musi zaliczyć, zanim skończy
@@ -173,20 +172,26 @@ Bramka nie wie, czy użytkownik prosił o przepisanie lub usunięcie; czyni skr�
 
 ### Testy czerwone już przed sesją
 
-W projekcie często są już padające testy. Bramka wymaga naprawy tylko nowych, ale chce dowodu, a nie słowa agenta:
+W projekcie często są już padające testy. Bramka może wymagać naprawy tylko nowych, ale chce dowodu, a nie słowa agenta. Jedynym dowodem jest przebieg na samym projekcie, dokładnie w stanie, od którego zaczyna się sesja:
 
-- **Najlepiej: uruchom check raz, zanim otworzysz sesję.** Taki wynik dotyczy dokładnie stanu, od którego zaczyna się sesja. Jeśli był zielony, każdy późniejszy błąd jest nowy.
-- W innym razie odmowa podaje polecenie, na przykład `test-gate unit --before=1a2b3c4d5e6f`. Uruchamia ono check na tym commicie w folderze tymczasowym, z podlinkowanymi zależnościami i skopiowanymi plikami `.env`. Pakiety samego projektu (npm workspaces) też pochodzą ze starego commita. Twoje pliki, indeks i gałęzie zostają bez zmian. Z `--run` hook robi to sam, gdy check trwa krócej niż 2 minuty.
-- Potem błędy są porównywane po nazwie i pliku. Błąd, którego nie ma na starej liście, jest nowy, tak samo drugi o tej samej nazwie. Zgłaszana jest też mniejsza liczba zaliczonych testów. Raz dostajesz informację, które testy są nadal czerwone.
+```sh
+test-gate unit      # przed otwarciem sesji; `test-gate doctor` przypomina, gdy go brakuje
+```
 
-**Kiedy to nie wystarcza.** Kopia może padać z własnego powodu, a błąd może nie mieć nazwy. W tych przypadkach agent i Ty dostajecie o tym informację, a praca zostaje niezweryfikowana (ze `--strict`: zablokowana):
+- **Był zielony:** każdy późniejszy błąd jest nowy.
+- **Był czerwony:** błędy są porównywane po nazwie i pliku. Błąd, którego nie ma na starej liście, jest nowy, tak samo drugi o tej samej nazwie. Zgłaszana jest też mniejsza liczba zaliczonych testów. Jeśli nic nowego nie pada, agent może skończyć, choć check jest czerwony, także ze `--strict`. Raz dostajesz informację, które testy są nadal czerwone.
+- **Nie ma takiego przebiegu:** agent jest raz odsyłany z informacją, żeby nie naprawiał tego, czego nie zepsuł, a potem przepuszczany z ostrzeżeniem, że praca jest niezweryfikowana. Ze `--strict` zostaje zablokowany: uruchom check przed następną sesją.
 
-- na starcie sesji były zmienione pliki bez commita, więc commit nie jest całym stanem
-- w kopii brakuje czegoś, co projekt ma: ignorowanych plików, na przykład wyniku budowania (`dist/`), albo submodułów
-- pakiety nie są te z tamtego commita: od tego czasu zmienił się plik lock albo zależności, albo Python ma w `.venv` projekt zainstalowany w trybie edytowalnym
-- raport nie nazywa wszystkiego, co padło, kod wyjścia jest inny albo polecenie uruchamia kilka narzędzi (`vitest run && tsc`): błąd typów za padniętym testem byłby niewidoczny
+Nie liczy się przebieg w trakcie sesji, stan początkowy zapisany za późno (hooki dodane w środku sesji) ani git worktree, do którego agent wszedł później.
 
-Potrzebny jest git i [rozpoznany format](#rozpoznawane-wyjście-testów). Bramka przed pushem i `--status` nadal chcą zielonego checka. Czego nie widać: usługi, bazy, zmiennej środowiskowej ani pakietu spoza projektu, które różnią się między dwoma przebiegami.
+**Kiedy stare błędy nie są rozpoznawane.** Raport musi nazwać wszystko, co może paść w poleceniu, inaczej za starym błędem mogłoby się schować coś nowego. Przyjmowane jest jedno narzędzie testowe, bezpośrednio albo przez skrypt z package.json: `node --test`, Jest, Vitest, Mocha, pytest, unittest, `go test`; przed nim może stać budowanie (`tsc && vitest run`). Nieprzyjmowane, więc praca zostaje niezweryfikowana:
+
+- kilka narzędzi w jednym poleceniu (`vitest run && tsc`), skrypt `posttest`, własny skrypt, make, Composer. Daj każdemu narzędziu osobny check
+- kilka pakietów w jednym poleceniu (`npm test --workspaces`)
+- opcje, które kończą na pierwszym błędzie albo wybierają testy, które padły ostatnio (`--bail`, `-x`, `--lf`), oraz progi pokrycia
+- wyjście TAP i `cargo test`: ich raporty nie odróżniają dwóch testów o tej samej nazwie
+
+Czego nie widać: tych samych opcji w pliku konfiguracyjnym narzędzia, testów, które przez stary błąd w ogóle się nie uruchamiają (plik, który się nie ładuje, panic w Go), i dwóch testów Mocha o tym samym tytule w różnych plikach. Bramka przed pushem i `--status` nadal chcą zielonego checka.
 
 ### Jako wtyczka Claude Code
 

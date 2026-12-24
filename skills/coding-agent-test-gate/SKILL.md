@@ -39,15 +39,11 @@ Never start it a second time "to be sure": while it runs, the same command only 
 
 ## Tests that failed before you came
 
-Do not repair them unasked, and never bend them. Prove that they are old:
+Do not repair them unasked, and never bend them. The gate knows which failures are old only when the check was run before the session:
 
-```sh
-test-gate unit --before            # runs the check on the commit where the session began, in a temporary folder; your files stay as they are
-```
-
-After a refusal use the exact command from the message. Then read `meaning` in the answer: it says whether the gate accepts this as proof. If it does,
-finish and tell the user which tests were red before. If it does not (uncommitted files at the start, a build output that the copy lacks), do not try to
-get around it: tell the user which tests fail, why it cannot be proved, and that the change is unverified.
+- It says `still red, as it was before this session`: finish, and tell the user which tests were red before.
+- It says that nobody can prove which failures are old: do not try to get around it. Repair what you broke, tell the user which tests still fail and that the
+  change is unverified, and suggest running the check once before the next session.
 
 ## One test
 
