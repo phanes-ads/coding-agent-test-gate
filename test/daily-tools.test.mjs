@@ -189,9 +189,9 @@ test("-- behind a command stays in the command", () => {
   assert.equal(runCli(d, ["--", "node args.mjs"]).json.command, "node args.mjs");
 });
 
-test("single quotes on Windows are pointed out", { skip: process.platform !== "win32" && "cmd.exe only" }, () => {
+test("single quotes are pointed out on Windows, where they are no quotes, and nowhere else", () => {
   const d = project({});
-  assert.match(runCli(d, ["node --test --test-name-pattern='no such'"]).json.note, /use double quotes/);
+  assert.match(runCli(d, ["node --test --test-name-pattern='no such'"]).json.note ?? "none", process.platform === "win32" ? /use double quotes/ : /^none$/);
   assert.equal(runCli(d, ['node -e "console.log(\'it\')"']).json.note, undefined);
 });
 
