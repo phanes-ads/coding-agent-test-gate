@@ -398,6 +398,7 @@ Check z podanym `format` pada, gdy brakuje raportu w tym formacie. W rozpoznanym
 
 210 przebiegów agentów na Expressie i Clicku. Po każdym cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów w README.
 Wiersze 1 i 3 tamtejszej tabeli pochodzą z drugiej rundy (110 przebiegów), po naprawieniu luk z pierwszej (90 przebiegów); pozostałe obejmują obie. Ostatnie 10 przebiegów powtórzyło dwa przypadki na Clicku po jeszcze jednej poprawce.
+19 do 26 sekund to różnica między medianą czasu z bramką i bez niej, osobno dla każdego projektu i każdego z dwóch rodzajów zadań (mała funkcja, mała zmiana), w dwóch pierwszych rundach.
 Gdy w Expressie padają naraz 173 testy, agent czyta 12 KB zamiast logu 266 KB.
 
 ## Co poszło źle w naszych testach

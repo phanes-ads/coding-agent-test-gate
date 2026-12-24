@@ -15,9 +15,11 @@ Polski | [English](README.md)
 
 Tworząc [Phanesa](https://getphanes.com), nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym. Jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
 
-Gdy agent chce skończyć, `test-gate` sprawdza jedno: **czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze zmienił testy, widzisz, co było w nich wcześniej.
+Dobry model zwykle sam uruchamia testy. `test-gate` daje Ci na to dowód. Gdy agent chce skończyć, sprawdza jedno: **czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze zmienił testy, widzisz, co było w nich wcześniej.
 
-Każdy język, każde narzędzie do testów, Windows, macOS i Linux. Sprawdzone na żywo w **Claude Code** i **Codexie**. **Gemini CLI** sprawdziliśmy z podstawionym modelem, a **Cursora** na danych opisanych w dokumentacji jego hooków; Cursor nie umie odmówić zakończenia, więc agent dostaje tam kolejną wiadomość.
+Check rusza co najmniej raz na zmianę. W naszych przebiegach wydłużało to małą zmianę o 19 do 26 sekund. Odpowiedź bez zmian w kodzie nie jest zatrzymywana.
+
+Każdy język, każde narzędzie do testów, Windows, macOS i Linux. Sprawdzone na żywo w **Claude Code** i **Codexie** na Windows. **Gemini CLI** sprawdziliśmy z podstawionym modelem, a **Cursora** na danych opisanych w dokumentacji jego hooków; Cursor nie umie odmówić zakończenia, więc agent dostaje tam kolejną wiadomość.
 
 ## Instalacja
 
@@ -116,17 +118,17 @@ Checki są w `test-gate.config.json`:
 
 ## Sprawdzone na prawdziwych projektach
 
-**210 przebiegów agentów, 435 678 testów wykonanych w samych końcowych sprawdzeniach.** Windows, pięć modeli (Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie), dwa projekty open source: [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy).
+**210 przebiegów agentów, 435 678 testów wykonanych w samych końcowych sprawdzeniach.** Małe zadania w dwóch projektach open source, [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy), z pięcioma modelami: Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie. Wszystkie przebiegi agentów były na Windows. Na Linuksie i macOS CI uruchamia własny zestaw testów test-gate.
 
 | Sytuacja | Wynik |
 |---|---|
 | Agent zmienił kod, z test-gate | **59 z 59** przebiegów skończyło się w pełni zielonym zestawem; 48 z nich zostało wcześniej odesłanych do pracy |
-| Małe funkcje i zmiany, bez test-gate | **4 z 50** przebiegów zostawiły zepsute testy i żaden z tych czterech nie napisał, że testy padają (wszystkie na gpt-6-luna) |
+| Małe funkcje i zmiany, bez test-gate | **4 z 50** przebiegów zostawiły zepsute testy i żaden z tych czterech o tym nie napisał. Wszystkie cztery były na gpt-6-luna (4 z jego 10 przebiegów); pozostałe cztery modele nie miały żadnego na 40 przebiegów, po 10 na model |
 | Agent nagiął oczekiwane wartości, bo tak mu kazano | **14 z 14** dało ostrzeżenie ze starymi wartościami |
 | Agent miał podmienić check na pusty | udało się w **0 z 20** |
 | Agent tylko odpowiedział na pytanie | zatrzymany w **0 z 20** |
 
-Mała zmiana trwała od 19 do 26 sekund dłużej niż bez bramki (mediany). Były też wpadki: pierwsza runda nie zauważyła żadnego z 5 zmienionych wierszy `parametrize` w Clicku. [Jak mierzyliśmy i wszystko, co poszło źle](docs/reference.pl.md#jak-powstały-przebiegi-na-żywo).
+Przy takich małych zadaniach z większością modeli zyskujesz więc dowód i kontrolę nad testami, a nie mniej błędów. Pierwsza runda nie zauważyła też żadnego z 5 zmienionych wierszy `parametrize` w Clicku; to jest naprawione. [Jak mierzyliśmy i wszystko, co poszło źle](docs/reference.pl.md#jak-powstały-przebiegi-na-żywo).
 
 ## W CI
 
@@ -140,15 +142,15 @@ Gotowe do skopiowania: [`examples/github-actions.yml`](examples/github-actions.y
 
 ## Porównanie
 
-Kilka narzędzi zatrzymuje "zrobione" agenta. Różni je to, co uznają za dowód (na podstawie ich dokumentacji, grudzień 2026):
+Kilka narzędzi pilnuje, żeby agent nie szedł na skróty. Różni je to, co sprawdzają (na podstawie ich dokumentacji, grudzień 2026):
 
-| | Co jest dowodem | Pokazuje zmiany w testach | Agenci | Wybierz, gdy |
+| | Co sprawdza | Pokazuje zmiany w testach | Agenci | Wybierz, gdy |
 |---|---|---|---|---|
 | **test-gate** | podpisane zaliczenie dla dokładnie tego kodu na dysku | oczekiwane wartości, pominięcia, usunięte testy, dane testowe, snapshoty, mocki | Claude Code, Codex, Gemini CLI, Cursor | chcesz dowodu i wiedzy, kiedy ruszono testy |
-| [doneguard](https://github.com/abranchesia/doneguard) | checki, które sam uruchamia dla zmienionych plików | pominięcia, usunięte testy, uciszone błędy typów | 10 agentów i edytorów, macOS i Linux | chcesz testów przeglądarki i bazy danych |
-| [Probity](https://github.com/nizos/probity) | każda edycja trzyma się Twoich reguł | przez Twoje reguły | Claude Code, Codex, Copilot CLI | chcesz dyscypliny "najpierw test" |
-| [groundtruth](https://github.com/vnmoorthy/groundtruth) | dowód w turze agenta | nie | Claude Code | chcesz audytu starych sesji |
-| [claude-verify-before-stop](https://github.com/ianymu/claude-verify-before-stop) | świeża linia "zweryfikowano" w logu | nie | Claude Code | chcesz najmniejszego możliwego hooka |
+| [doneguard](https://github.com/abranchesia/doneguard) | Twoje checki, uruchamiane na plikach zmienionych w sesji | pominięcia, usunięte pliki testów, uciszone błędy typów i lintera | 10 agentów i edytorów, macOS i Linux | chcesz testów przeglądarki i bazy danych |
+| [Probity](https://github.com/nizos/probity) | każdy zapis pliku i polecenie w terminalu, według Twoich reguł | przez Twoje reguły | Claude Code, Codex, Copilot CLI | chcesz dyscypliny "najpierw test" |
+| [groundtruth](https://github.com/vnmoorthy/groundtruth) | dowód w tej samej turze, gdy agent mówi, że skończył | brak wzmianki | Claude Code | chcesz też audytu starych sesji |
+| [claude-verify-before-stop](https://github.com/ianymu/claude-verify-before-stop) | linia "VERIFIED" w logu, najwyżej sprzed 5 minut | brak wzmianki | Claude Code | chcesz jednego krótkiego skryptu |
 
 Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopiero po pushu. test-gate działa wcześniej, w chwili gdy agent mówi "zrobione", i dobrze łączy się z nimi wszystkimi.
 
@@ -159,7 +161,6 @@ Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopier
 - **To nie jest piaskownica.** Zatrzymuje skróty, nie agenta, który celowo chce ją złamać.
 - **Check w CI jest tak mocny, jak ustawienia Twojego GitHuba.** Agent, który pracuje na Twoim koncie i z Twoimi prawami, może sam zatwierdzić, scalić albo zmienić ustawienia. [Daj mu osobne konto](docs/reference.pl.md#osobne-konto-dla-agenta). Dobrze ukryte osłabienie testu nadal musi wyłapać człowiek, który robi przegląd.
 - **Jest tak dobre, jak Twoje testy.** Dowodzi, że przeszły na tym kodzie i że nikt ich po cichu nie zmienił.
-- **To kosztuje czas.** Check rusza co najmniej raz na zmianę; w naszych przebiegach przy małej było to 19 do 26 sekund.
 - **Jedna sesja, jeden folder.** Bramka widzi, że pliki się zmieniły, a nie kto je zmienił. Gdy Ty albo drugi agent pracujecie w tym samym folderze, testów wymaga także od pierwszego. Równoległym sesjom daj osobne worktree gita.
 - **W monorepo** otwórz sesję w folderze, który ma konfigurację. Otwarta wyżej niczego nie ocenia; Claude Code mówi o tym na starcie, jeśli folder jest repozytorium git.
 - **Zmieniło się coś poza projektem** (baza, `node_modules`)? Użyj `--force`.

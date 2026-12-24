@@ -398,6 +398,7 @@ A check that names its `format` fails when that report is missing. In a recognis
 
 210 agent runs on Express and Click. After every run the full suite was run once more, independently of the agent and of test-gate; that is where the number of tests in the README comes from.
 Rows 1 and 3 of the table there come from the second round (110 runs), after the gaps of the first one (90 runs) were fixed; the other rows cover both. The last 10 runs repeated two cases on Click after one more fix.
+The 19 to 26 seconds are the difference between the median times with and without the gate, for each project and each of two kinds of task (a small feature, a small change), over the first two rounds.
 When 173 Express tests fail at once, the agent reads 12 KB instead of a 266 KB log.
 
 ## What went wrong in our own tests

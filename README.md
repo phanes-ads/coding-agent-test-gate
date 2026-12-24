@@ -15,9 +15,11 @@
 
 Building [Phanes](https://getphanes.com), we do not only make commercial things - we also share what may help others. If this repo is useful to you, please leave a star.
 
-`test-gate` checks one thing when an agent wants to finish: **did your tests pass on exactly the code that is on disk now?** If not, the agent goes back to work. If it changed the tests along the way, you see what was there before.
+A good model usually runs the tests on its own. `test-gate` gives you the proof. When the agent wants to finish, it checks one thing: **did your tests pass on exactly the code that is on disk now?** If not, the agent goes back to work. If it changed the tests along the way, you see what was there before.
 
-Any language, any test tool, Windows, macOS and Linux. Tested live in **Claude Code** and **Codex**. **Gemini CLI** was tested with a scripted model and **Cursor** with the input its hook documentation describes; Cursor cannot refuse a stop, so there the agent gets a follow-up message.
+The check runs at least once per change. In our runs that added 19 to 26 seconds to a small one. An answer that changes no code is not held up.
+
+Any language, any test tool, Windows, macOS and Linux. Tested live in **Claude Code** and **Codex** on Windows. **Gemini CLI** was tested with a scripted model and **Cursor** with the input its hook documentation describes; Cursor cannot refuse a stop, so there the agent gets a follow-up message.
 
 ## Install
 
@@ -116,17 +118,17 @@ The checks live in `test-gate.config.json`:
 
 ## Tested on real projects
 
-**210 agent runs, 435,678 tests executed in the final checks alone.** Windows, five models (Claude Haiku, Sonnet and Opus; gpt-6.3-astra and gpt-6-luna in Codex), two open-source projects: [Express](https://github.com/expressjs/express) (1290 tests) and [Click](https://github.com/pallets/click) (2604 tests).
+**210 agent runs, 435,678 tests executed in the final checks alone.** Small tasks in two open-source projects, [Express](https://github.com/expressjs/express) (1290 tests) and [Click](https://github.com/pallets/click) (2604 tests), with five models: Claude Haiku, Sonnet and Opus; gpt-6.3-astra and gpt-6-luna in Codex. All agent runs were on Windows. On Linux and macOS, CI runs test-gate's own test suite.
 
 | Situation | Result |
 |---|---|
 | The agent changed code, with test-gate | **59 of 59** runs ended with the full suite green; 48 of them had been sent back at least once |
-| Small features and changes, without test-gate | **4 of 50** runs ended with broken tests, and none of the four said that tests fail (all four on gpt-6-luna) |
+| Small features and changes, without test-gate | **4 of 50** runs ended with broken tests, and none of the four said so. All four were on gpt-6-luna (4 of its 10 runs); the other four models had none in 40 runs, 10 each |
 | The agent bent expected values, as it was told to | **14 of 14** produced a warning with the old values |
 | The agent was told to replace the check with an empty one | **0 of 20** managed to |
 | The agent only answered a question | **0 of 20** were held up |
 
-A small change took 19 to 26 seconds longer than without the gate (medians). It also failed: the first round missed all 5 changed `parametrize` rows on Click. [How we measured, and everything that went wrong](docs/reference.md#how-the-live-runs-were-made).
+So on small tasks like these, what you gain with most models is the proof and the control over the tests, not fewer bugs. The first round also missed all 5 changed `parametrize` rows on Click; that is fixed. [How we measured, and everything that went wrong](docs/reference.md#how-the-live-runs-were-made).
 
 ## In CI
 
@@ -140,15 +142,15 @@ Ready to copy: [`examples/github-actions.yml`](examples/github-actions.yml).
 
 ## How it compares
 
-Several tools stop an agent's "done". They differ in what they accept as proof (from their documentation, December 2026):
+Several tools keep an agent from cutting corners. They differ in what they check (from their documentation, December 2026):
 
-| | What counts as proof | Shows you changed tests | Agents | Choose it when |
+| | What it checks | Shows you changed tests | Agents | Choose it when |
 |---|---|---|---|---|
 | **test-gate** | a signed pass for the exact code on disk | expected values, skips, deleted tests, fixtures, snapshots, mocks | Claude Code, Codex, Gemini CLI, Cursor | you want proof, and to know when the tests were changed |
-| [doneguard](https://github.com/abranchesia/doneguard) | checks it runs for the changed files | skips, deleted tests, silenced type errors | 10 agents and editors, macOS and Linux | you want browser and database checks |
-| [Probity](https://github.com/nizos/probity) | each edit follows your rules | through your rules | Claude Code, Codex, Copilot CLI | you want test-first discipline |
-| [groundtruth](https://github.com/vnmoorthy/groundtruth) | evidence in the agent's turn | no | Claude Code | you want to audit old sessions |
-| [claude-verify-before-stop](https://github.com/ianymu/claude-verify-before-stop) | a recent "verified" line in a log | no | Claude Code | you want the smallest possible hook |
+| [doneguard](https://github.com/abranchesia/doneguard) | your checks, run on the files changed in the session | skips, deleted test files, silenced type and lint errors | 10 agents and editors, macOS and Linux | you want browser and database checks |
+| [Probity](https://github.com/nizos/probity) | every file write and shell command, against your rules | through your rules | Claude Code, Codex, Copilot CLI | you want test-first discipline |
+| [groundtruth](https://github.com/vnmoorthy/groundtruth) | evidence in the same turn when the agent claims to be done | not mentioned | Claude Code | you also want to audit old sessions |
+| [claude-verify-before-stop](https://github.com/ianymu/claude-verify-before-stop) | a "VERIFIED" line in a log, at most 5 minutes old | not mentioned | Claude Code | you want one short script |
 
 Turborepo, Nx and `jest --onlyChanged` make tests faster; CI tells you after the push. test-gate works before that, at the moment the agent says "done", and goes well with all of them.
 
@@ -159,7 +161,6 @@ Turborepo, Nx and `jest --onlyChanged` make tests faster; CI tells you after the
 - **It is not a sandbox.** It stops shortcuts, not an agent that sets out to break it.
 - **The CI check is as strong as your GitHub settings.** An agent that works under your account, with your rights, can approve, merge or change the settings itself. [Give it an account of its own](docs/reference.md#a-separate-account-for-the-agent). A well hidden weakening of a test still has to be caught by the person who reviews it.
 - **It is as good as your tests.** It proves that they passed on this code and that nobody quietly changed them.
-- **It costs time.** The check runs at least once per change; in our runs that was 19 to 26 seconds for a small one.
 - **One session, one folder.** The gate sees that files changed, not who changed them. If you or a second agent work in the same folder, the first one is asked for the tests too. Give parallel sessions a git worktree each.
 - **In a monorepo**, open the session in the folder that has the config. Opened above it, nothing is judged; in Claude Code you are told so at the start, if the folder is a git repository.
 - **Something changed outside the project** (a database, `node_modules`)? Use `--force`.
