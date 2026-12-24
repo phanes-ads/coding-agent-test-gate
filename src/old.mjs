@@ -1,16 +1,133 @@
 // @ts-check
 
-/** A program that runs tests, names every one that fails, and does nothing else. */
-const RUNNER = new RegExp(
-  "^(?:(?:(?:npx )?cross-env )?(?:[A-Za-z_]\\w*=\\S* )*)" +
-    "(?:(?:npx|bunx|pnpx)(?: -\\S+)* |(?:pnpm|yarn|bun) (?:exec |dlx |x )?|(?:uv|poetry|pipenv|hatch) run )?" +
-    "(?:node(?: -\\S+(?: [^\\s-]\\S*)?)*? --test(?= |$)|(?:node(?: -\\S+)* )?(?:\\S*[\\\\/])?(?:jest|vitest|mocha|_mocha)(?:\\.[cm]?js|\\.cmd)?(?= |$)|(?:\\S*[\\\\/])?(?:python[\\d.]*|py)(?:\\.exe)?(?: -\\w+)* -m (?:pytest|unittest)(?= |$)|(?:\\S*[\\\\/])?pytest(?:\\.exe)?(?= |$)|go test(?= |$))",
-);
-const SCRIPT = /^(npm|pnpm|yarn|bun) /;
-/** It stops at the first failure, picks its tests by the last result, or fails for a reason that is no test. */
-const PARTIAL = /(^| )(-f|-x|-b|-o|-failfast|--(bail|failfast|exitfirst|maxfail|stepwise|sw|lf|last-failed|ff|failed-first|onlyFailures|onlyChanged|changed|lastCommit|coverage|cov|cov-fail-under|check-coverage|experimental-test-coverage)(?=[ =.-]|$)|--no-exit)/;
-/** npm test in several packages: one report for each, and the first that fails can end it. */
-const SEVERAL = /(^| )(-ws?|-r|-F|--workspaces?|--recursive|--filter|--parallel)(?=[ =]|$)/;
+/** @typedef {{words: string[], plain: string}} Command */
+
+/** Tools that build or look at the code and run no test: they may stand in front. */
+const BUILD = new Set(["tsc", "tsup", "swc", "babel", "esbuild", "rollup", "webpack", "eslint", "prettier", "biome", "rimraf", "cd", "echo", "mkdir", "cp", "rm"]);
+/** Options of node that take the next word. */
+const NODE_VALUE = new Set(["--import", "-r", "--require", "--loader", "--experimental-loader", "-C", "--conditions"]);
+/** They stop at the first failure, pick the tests by the last result, or fail for a reason that is no test. */
+const PARTIAL = ["bail", "failfast", "failedfirst", "exitfirst", "maxfail", "stepwise", "sw", "lf", "ff", "lastfailed", "onlyfailures", "onlychanged", "changed", "lastcommit", "findrelatedtests", "coverage", "collectcoverage", "cov", "checkcoverage", "experimentaltestcoverage", "testcoverage", "testrerunfailures", "overrideini"];
+/** The same as single letters, which can be joined: `-vf`. @type {Record<string, RegExp>} */
+const LETTERS = { jest: /[bfo]/, mocha: /b/, pytest: /[xo]/, unittest: /f/ };
+
+/** The words of a command line without their quotes, for each step between `&&`; null for anything with more than that. @param {string} text @returns {string[][] | null} */
+function stepsOf(text) {
+  /** @type {string[][]} */
+  const steps = [[]];
+  let word = "";
+  let open = false;
+  const end = () => {
+    if (open) steps[steps.length - 1].push(word);
+    [word, open] = ["", false];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' || c === "'") {
+      const to = text.indexOf(c, i + 1);
+      if (to < 0) return null;
+      word += text.slice(i + 1, to);
+      open = true;
+      i = to;
+    } else if (/[;|`\r\n^]/.test(c) || (c === "$" && text[i + 1] === "(")) return null;
+    else if (c === "&") {
+      if (text[i - 1] === ">") word += c; // 2>&1
+      else if (text[i + 1] !== "&") return null;
+      else {
+        end();
+        steps.push([]);
+        i++;
+      }
+    } else if (c === " " || c === "\t") end();
+    else {
+      word += c;
+      open = true;
+    }
+  }
+  end();
+  return steps.every((s) => s.length) ? steps : null;
+}
+
+/** `node_modules/.bin/jest.cmd` is jest. @param {string} [word] */
+const tool = (word = "") => (word.split(/[\\/]/).pop() ?? "").replace(/\.([cm]?js|cmd|exe)$/, "");
+
+/** Does none of these arguments leave tests out? @param {string} runner @param {string[]} args */
+function whole(runner, args) {
+  return args.every((a) => {
+    if (!a.startsWith("-")) return true;
+    const name = a.replace(/^-+/, "").split(/[=.]/)[0].replace(/-/g, "").toLowerCase();
+    // Python accepts the beginning of an option as well
+    const short = /pytest|unittest/.test(runner) && a.startsWith("--") && name.length > 2;
+    if (PARTIAL.some((p) => name === p || (p.length > 2 && name.startsWith(p)) || (short && p.startsWith(name)))) return false;
+    return a.startsWith("--") || !LETTERS[runner]?.test(a.slice(1));
+  });
+}
+
+/** Is this one test runner that names every test that fails? @param {string[]} words */
+function isRunner(words) {
+  let w = [...words];
+  const variables = () => {
+    while (/^[A-Za-z_]\w*=/.test(w[0] ?? "")) {
+      const value = w[0].slice(w[0].indexOf("=") + 1);
+      if (/ADDOPTS/i.test(w[0]) || !whole("", value.split(/\s+/))) return false;
+      w.shift();
+    }
+    return true;
+  };
+  if (!variables()) return false;
+  const launched = () => {
+    if (/^(npx|bunx|pnpx)$/.test(w[0])) {
+      w.shift();
+      while (/^(-y|--yes|--no|--no-install)$/.test(w[0] ?? "")) w.shift();
+    } else if (/^(pnpm|yarn|bun)$/.test(w[0])) {
+      w.shift();
+      if (/^(exec|dlx|x)$/.test(w[0] ?? "")) w.shift();
+      if (w[0] === "test") w = []; // the runner of Bun, or a script that is not there
+    } else if (/^(uv|poetry|pipenv|hatch)$/.test(w[0]) && w[1] === "run") w.splice(0, 2);
+  };
+  launched();
+  if (tool(w[0]) === "cross-env") {
+    w.shift();
+    if (!variables()) return false;
+    launched();
+  }
+  let runner = tool(w.shift());
+  if (runner === "node") {
+    while (w[0]?.startsWith("-") && w[0] !== "--test") {
+      if (!whole("node", [w[0]])) return false;
+      if (NODE_VALUE.has(/** @type {string} */ (w.shift()))) w.shift();
+    }
+    runner = w[0] === "--test" ? "node" : tool(w[0]);
+    if (runner === "node" ? w[0] !== "--test" : !/^(jest|vitest|mocha|_mocha)$/.test(runner)) return false;
+    w.shift();
+  } else if (/^(python[\d.]*|py)$/.test(runner)) {
+    while (/^-[A-Za-z\d.]+$/.test(w[0] ?? "") && w[0] !== "-m") w.shift();
+    if (w[0] !== "-m" || !/^(pytest|unittest)$/.test(w[1] ?? "")) return false;
+    runner = w[1];
+    w.splice(0, 2);
+  } else if (runner === "go") {
+    if (w.shift() !== "test") return false;
+  } else if (!/^(jest|vitest|mocha|_mocha|pytest)$/.test(runner)) return false;
+  return whole(runner.replace("_", ""), w);
+}
+
+/** The package.json script a command starts, and what is handed to it. @param {string[]} words @returns {{name: string, args: string[]} | null} */
+function scriptCall(words) {
+  const [program, ...w] = words.filter((a) => !/^(-s|--silent)$/.test(a));
+  if (!/^(npm|pnpm|yarn|bun)$/.test(program)) return null;
+  let run = false;
+  for (;;) {
+    if (/^--(prefix|dir|cwd)=/.test(w[0] ?? "")) w.shift();
+    else if (/^(--prefix|--dir|--cwd|-C)$/.test(w[0] ?? "")) w.splice(0, 2);
+    else if (!run && /^run(-script)?$/.test(w[0] ?? "")) run = Boolean(w.shift());
+    else break;
+  }
+  const name = w.shift();
+  if (!name || name.startsWith("-") || (program === "npm" && !run && !/^(t|tst|test)$/.test(name)) || (program === "bun" && !run)) return null;
+  // npm keeps for itself what stands before `--`: `-w`, `--workspaces`
+  if (program === "npm" && w.length && w[0] !== "--") return null;
+  return { name: program === "npm" && /^(t|tst)$/.test(name) ? "test" : name, args: w.filter((a) => a !== "--") };
+}
 
 /**
  * Would every failure of this command show up by name? Only what is known to work is accepted: one test runner, directly
@@ -18,26 +135,36 @@ const SEVERAL = /(^| )(-ws?|-r|-F|--workspaces?|--recursive|--filter|--parallel)
  * @param {any} def a check definition
  */
 export function namesAll(def) {
+  /** @type {Record<string, string>} */
   const scripts = def?.scripts ?? {};
-  const good = (/** @type {string} */ text) => {
-    const bare = String(text ?? "").replace(/"[^"]*"|'[^']*'/g, "x").replace(/\s+/g, " ").trim();
-    if (/[;|\n]|(^|[^&>])&([^&\d]|$)/.test(bare)) return false;
-    const steps = bare.split("&&").map((s) => s.trim());
-    const last = /** @type {string} */ (steps.pop());
-    // a build in front is fine: when it fails, no test runs and nothing is compared
-    if (steps.some((s) => RUNNER.test(s) || SCRIPT.test(s))) return false;
-    if (PARTIAL.test(last) || (/pytest/.test(last) && / -[a-z]*x/.test(last))) return false;
-    return RUNNER.test(last) || (SCRIPT.test(last) && !SEVERAL.test(last) && Object.keys(scripts).length > 0);
+  /** @param {string} name the script, and the scripts of that name in other folders @returns {string[]} */
+  const keys = (name) => Object.keys(scripts).filter((k) => k === name || k.endsWith(`/package.json ${name}`));
+  /** @param {string} name @param {number} depth @param {(text: string, depth: number) => boolean} judge */
+  const script = (name, depth, judge) => {
+    const own = keys(name);
+    // npm leaves out what comes after a failed test
+    return depth < 10 && own.length > 0 && !keys(`post${name}`).length && keys(`pre${name}`).every((k) => builds(scripts[k], depth + 1)) && own.every((k) => judge(scripts[k], depth + 1));
   };
-  return (
-    good(def?.cmd) &&
-    Object.entries(scripts).every(([key, text]) => {
-      const [, dir, hook, of] = key.match(/^(.* )?(pre|post)?(.+)$/) ?? [];
-      const isHook = hook && Object.hasOwn(scripts, (dir ?? "") + of);
-      // npm leaves out what comes after a failed test
-      return isHook ? hook === "pre" : good(text);
-    })
-  );
+  /** @param {string[]} words @param {number} depth @returns {boolean} */
+  const build = (words, depth) => {
+    const call = scriptCall(words);
+    if (call) return script(call.name, depth, builds);
+    const w = /^(npx|bunx|pnpx)$/.test(words[0]) ? words.slice(1) : words;
+    return BUILD.has(tool(w[0])) || (/^(vite|next|nuxt|astro)$/.test(w[0]) && w[1] === "build") || (w[0] === "node" && w[1] === "-e" && w[2] === "0") || (w[0] === "go" && /^(build|vet|generate)$/.test(w[1] ?? ""));
+  };
+  /** @param {string} text @param {number} depth @returns {boolean} */
+  const builds = (text, depth) => Boolean(stepsOf(String(text))?.every((s) => build(s, depth)));
+  /** @param {string} text @param {number} depth @returns {boolean} */
+  const tests = (text, depth) => {
+    const steps = stepsOf(String(text));
+    const last = steps?.pop();
+    // a build in front is fine: when it fails, no test runs and nothing is compared
+    if (!steps || !last || !steps.every((s) => build(s, depth))) return false;
+    const call = scriptCall(last);
+    if (call && keys(call.name).length) return whole("jest", call.args) && whole("pytest", call.args) && script(call.name, depth, tests);
+    return isRunner(last);
+  };
+  return tests(def?.cmd ?? "", 0);
 }
 
 /**
@@ -60,6 +187,8 @@ export function oldOrNew(red, old, { def, passed, late }) {
   // mocha exits with the number of failures
   const sameEnd = red.exitCode === old.exitCode || [red, old].every((r) => r.exitCode === r.fail);
   if (!named || !sameEnd || !namesAll(def)) return { why: "the tests that fail by name failed before the session too, but the report does not name everything that can fail in this command, so something new can hide behind them. Look at the log and tell the user" };
+  // one file that pytest cannot load ends the whole run
+  if (!red.ok) return { why: "these tests failed before the session too, but no test passed, so it is not known whether the others ran at all. Look at the log and tell the user" };
   if (red.ok < old.ok) return { drop: old.ok - red.ok };
   return { old: true };
 }

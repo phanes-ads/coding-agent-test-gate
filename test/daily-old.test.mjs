@@ -19,6 +19,7 @@ test("a run before the session shows which failures are old: the agent may finis
   unit(d);
   start(d);
   put(d, "lib.mjs", "2;\n");
+  assert.match(stop(d).reason, /unit was red already when this session began \(✖ bad old \(a\.test\.mjs\)\): do not repair that unasked/);
   unit(d);
   const out = stop(d);
   assert.equal(out.decision, undefined);
@@ -58,6 +59,50 @@ test("a baseline that came late proves nothing: the failure can be the agent's o
   unit(d);
   assert.match(stop(d).reason, /came into this session late/);
   assert.equal(stop(d, true).decision, "block");
+});
+
+test("a session that is resumed without a baseline proves nothing either", () => {
+  for (const source of ["resume", "compact"]) {
+    const d = project({ "a.test.mjs": suite("one", "bad two"), "test-gate.config.json": config({ strict: true }) });
+    unit(d);
+    runCli(d, ["hook", "session-start"], JSON.stringify({ session_id: "s", source, hook_event_name: "SessionStart" }));
+    put(d, "lib.mjs", "2;\n");
+    unit(d);
+    assert.match(stop(d).reason, /nobody can prove/, source);
+  }
+});
+
+test("a failure that comes and goes on the same code is not kept quiet about", () => {
+  const d = project({ "a.test.mjs": suite("one", "bad old") });
+  unit(d);
+  start(d);
+  put(d, "b.test.mjs", `import { test } from "node:test";\nimport fs from "node:fs";\ntest("sync", () => { if (!fs.existsSync(".agent-logs/once")) { fs.writeFileSync(".agent-logs/once", ""); throw new Error("x"); } });\n`);
+  unit(d);
+  unit(d, "--force");
+  assert.match(stop(d).systemMessage, /No other test reports a failure in the last run, but on the same code this failed in an earlier one: ✖ sync/);
+});
+
+test("after --mark-stale a red result says nothing about old failures", () => {
+  const d = project({ "a.test.mjs": suite("one", "bad old") });
+  unit(d);
+  start(d);
+  put(d, "lib.mjs", "2;\n");
+  unit(d);
+  runCli(d, ["--mark-stale"]);
+  assert.equal(stop(d).decision, "block");
+});
+
+test("a check that was rewritten and let go of is not compared with the old one", () => {
+  const d = project({ "a.test.mjs": suite("one", "bad old"), "b.test.mjs": suite("two"), "package.json": JSON.stringify({ scripts: { test: NODE } }), "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "npm test" } }, stopGate: { checks: ["unit"] } }) });
+  unit(d);
+  start(d);
+  put(d, "b.test.mjs", suite("bad two"));
+  put(d, "package.json", JSON.stringify({ scripts: { test: `${NODE} a.test.mjs` } }));
+  for (const n of ["1", "2", "3"]) {
+    put(d, "x.txt", n);
+    unit(d);
+    for (const active of [false, true]) assert.doesNotMatch(stop(d, active)?.systemMessage ?? "", PROOF);
+  }
 });
 
 test("tests that failed before the session do not hide a new failure, also in strict mode", () => {
@@ -157,6 +202,11 @@ test("a time or an address in a report does not make an old failure new", () => 
   const pytest = (at) => `=== short test summary info ===\nFAILED t.py::test_a - AssertionError: <X object at ${at}>\n=== 1 failed, 1 passed in 0.0${at.length}s ===\n`;
   assert.match(compare("jest", pytest("0x1"), pytest("0x22")).systemMessage, PROOF);
   const go = (pkg, s) => `--- FAIL: TestA (${s}s)\nFAIL\nFAIL\t${pkg}\t${s}s\nok  \tm/c\t0.001s\nFAIL\n`;
+  const id = (v) => `=== short test summary info ===\nFAILED t.py::test_r[2020 - ${v}] - assert 0\n=== 1 failed, 1 passed in 0.01s ===\n`;
+  assert.match(compare("jest", id("2021"), id("2021")).systemMessage, PROOF);
+  assert.match(compare("jest", id("2021"), id("2019")).reason, /new since .*2020 - 2019\]/, "a part of the name");
+  assert.match(compare("jest", spec(1, "waits (10 ms)"), spec(1, "waits (200 ms)")).reason, /new since .*200 ms/, "a time in the title");
+  assert.match(compare("jest", pytest("0x1").replace(", 1 passed", ""), pytest("0x1").replace(", 1 passed", "")).reason, /no test passed/);
   assert.match(compare("jest", go("m/a", "0.01"), go("m/a", "0.02")).systemMessage, PROOF);
   assert.match(compare("jest", go("m/a", "0.01"), go("m/b", "0.01")).reason, /new since .*m\/b/, "the same name in another package");
 });
@@ -164,18 +214,25 @@ test("a time or an address in a report does not make an old failure new", () => 
 test("only a command that names every failure can show old ones", () => {
   const yes = [
     NODE, "node --import tsx --test", "npx jest --ci", "vitest run", "npx vitest run --reporter=default", "pytest -q", "python -m pytest tests", ".venv/bin/python -m unittest discover", "uv run pytest", "go test ./...", "node_modules/.bin/mocha --exit",
-    "node --experimental-vm-modules node_modules/jest/bin/jest.js", "NODE_ENV=test jest", "npx cross-env CI=1 jest", "tsc && node --test", 'mocha "test/a;b.js"', "go test -race -run Fix ./...",
+    "node --experimental-vm-modules node_modules/jest/bin/jest.js", "NODE_ENV=test jest", "npx cross-env CI=1 jest", "tsc && node --test", "npx eslint . && vitest run", "vite build && node --test 2>&1", "node -r ./a.js --test", '"node" --test "my tests/a.mjs"', "go vet ./... && go test ./...", 'mocha "test/a;b.js"', "go test -race -run Fix ./...",
   ];
   const no = [
     "node check.mjs", "make test", "composer test", "cargo test", "cargo test --no-fail-fast", "node --test ; node x", "node --test && node x.mjs", "node --test && tsc", "jest && vitest run", "jest & tsc", "node --test | tee log",
     "python -m unittest -f", "pytest -x", "pytest -xvs", "pytest --maxfail=1", "jest --bail", "mocha -b", "go test -failfast ./...", "pytest --lf", "jest --coverage", "pytest --cov=src", "run-p test lint", "npm-run-all test tsc", "my-jest-like", "node x/jest-check.mjs",
-    "npm test",
+    "npm test", "node a.mjs && node --test b", "nyc mocha && vitest run", "python manage.py test && pytest", "npx c8 node --test && jest", "npm exec -- node all.mjs", "python -m unittest -vf", "node --no-warnings all.mjs --test",
+    "pnpm turbo run test", "yarn nx run-many -t test", "yarn workspaces run test", "pnpm recursive run test", "yarn workspace web test", "bun scripts/check.ts", "bun test", "npm run gone", "jest -ib", 'jest "--bail"', "jest --collectCoverage --coverageThreshold=x",
+    "node --test --test-rerun-failures=x", "node --test\nnode x.mjs", "node --test $(cat list)", "PYTEST_ADDOPTS=-x pytest", "pytest --maxf=1", "node --test \"open",
   ];
   for (const cmd of yes) assert.equal(namesAll({ cmd }), true, cmd);
   for (const cmd of no) assert.equal(namesAll({ cmd }), false, cmd);
   const npm = (scripts, cmd = "npm test") => namesAll({ cmd, scripts });
   assert.equal(npm({ test: "node --test" }), true);
-  assert.equal(npm({ pretest: "tsc ; echo", test: "node --test" }), true, "nothing runs when it fails");
+  assert.equal(npm({ pretest: "npm run build", build: "tsc -p .", test: "node --test" }), true, "nothing runs when it fails");
+  assert.equal(npm({ test: "npm run build && node --test", build: "vite build" }), true);
+  assert.equal(npm({ pretest: "npm run unit", unit: "node --test a", test: "node --test b" }), false, "a red pretest hides the test");
+  assert.equal(npm({ pretest: "node x.mjs", test: "node --test" }), false);
+  assert.equal(npm({ test: "npm test" }), false, "it calls itself");
+  assert.equal(npm({ "web/package.json test": "vitest run" }, "cd web && npm test"), true);
   assert.equal(npm({ test: "node --test", posttest: "node types.mjs" }), false, "npm leaves it out after a failed test");
   assert.equal(npm({ posttest: "node --test" }, "npm run posttest"), true, "only a name");
   assert.equal(npm({ test: "npm run unit", unit: "jest" }), true);

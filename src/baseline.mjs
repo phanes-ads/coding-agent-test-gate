@@ -319,8 +319,8 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
         if (prev.treeHash === tree) counts[name] = prev.counts.ok;
         else if (prev.head && start && isAncestor(root, prev.head, start)) earlier[name] = prev.counts.ok;
       }
-      // recorded in the middle of a session: the failures can be its own
-      const failed = from === root && !late ? failingNow({ root, config, check: resolveCheck(config, [name]), treeHash: tree }) : null;
+      // recorded in the middle of a session (a late prompt, a resumed session without a baseline): the failures can be its own
+      const failed = from === root && !late && !keepExisting ? failingNow({ root, config, check: resolveCheck(config, [name]), treeHash: tree }) : null;
       if (failed) red[name] = failed;
     } catch {
       // a check that cannot be read now is simply not guarded against rewriting

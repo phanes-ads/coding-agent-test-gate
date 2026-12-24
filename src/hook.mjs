@@ -8,7 +8,7 @@ import { CONFIG_FILE, readJson, resolveCheck, findProjectRoot, hookProjectRoot, 
 import { AGENTS, normaliseInput } from "./agents.mjs";
 import { computeTreeHash, foldersWith, headTime, isDirty, movedSince, otherWorktree, sameContent, uncommitted } from "./hash.mjs";
 import { checkStatus, failingNow, lastResult, runCheck, runningFor } from "./run.mjs";
-import { oldOrNew } from "./old.mjs";
+import { namesAll, oldOrNew } from "./old.mjs";
 import { tellingLines } from "./report.mjs";
 import { ensureKey, stateDir } from "./seal.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
@@ -56,7 +56,7 @@ const sessionIdOf = (input) => (typeof input?.session_id === "string" ? input.se
  *  - the check was rewritten since the session started (command, summary regex, patterns): blocked, even with a PASS;
  *  - fewer tests pass than when the session started: blocked (a deleted test is not a fix). In strict mode this holds until
  *    the user was told which tests went; an unexplained drop is never let go;
- *  - only tests fail that failed before the session as well (known from a run on that state, see before.mjs): fine;
+ *  - only tests fail that failed before the session as well (known from a run on that state, see old.mjs): fine;
  *  - assertions, skip markers or the test configuration got weaker: blocked once, so that the user is told. A changed
  *    expectation is often exactly what the user asked for, so the same finding never blocks twice, `strict` or not;
  *  - a valid PASS for the current tree: fine;
@@ -101,7 +101,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   let rewritten = [];
   /** @type {{name: string, why: string, drop: number}[]} */
   let regressed = [];
-  /** @type {{name: string, tests: string[]}[]} */
+  /** @type {{name: string, tests: string[], gone: string[]}[]} */
   const stillRed = [];
   /** checks that differ from the start of the session, which the gate let go of before */
   /** @type {{name: string, why: string}[]} */
@@ -153,8 +153,9 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     if (!needsProof) continue;
     const red = baseline ? failingNow({ root, config, check, treeHash: tree, allowUnsigned }) : null;
     if (red && baseline) {
-      const v = oldOrNew(red, baseline.red?.[name] ?? null, { def: baseline.defs?.[name], passed: typeof baseline.counts?.[name] === "number", late: baseline.late === true });
-      if (v.old) stillRed.push({ name, tests: red.failing });
+      // let go of with another definition: what that one prints cannot be compared
+      const v = replaced.some((r) => r.name === name) ? { why: "it is not the check this session began with, so its failures cannot be compared" } : oldOrNew(red, baseline.red?.[name] ?? null, { def: baseline.defs?.[name], passed: typeof baseline.counts?.[name] === "number", late: baseline.late === true });
+      if (v.old) stillRed.push({ name, tests: red.failing, gone: lastResult({ root, config, check })?.cameAndWent ?? [] });
       else if (v.drop) regressed.push({ name, why: `passing tests dropped from ${red.ok + v.drop} to ${red.ok}`, drop: v.drop });
       else pending.push({ name, why: `${status.reason}; ${v.why}` });
       continue;
@@ -195,7 +196,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const mark = unstable.length ? `unstable:${unstable.map(({ name, last }) => `${name}:${last.treeHash}`).join("|")}` : null;
     const known = mark !== null && readLastBlock(root, sessionId) === mark;
     // said once each: tests that were red before, and a check that is not the one the session began with
-    const reds = stillRed.map((r) => ({ key: `red:${r.name}:${r.tests.join("|")}`, text: `${r.name} is still red, as it was before this session: ${r.tests.slice(0, 5).join(", ")}${r.tests.length > 5 ? ` and ${r.tests.length - 5} more` : ""}. No other test reports a failure` }));
+    const reds = stillRed.map((r) => ({ key: `red:${r.name}:${r.tests.join("|")}:${r.gone.join("|")}`, text: `${r.name} is still red, as it was before this session: ${r.tests.slice(0, 5).join(", ")}${r.tests.length > 5 ? ` and ${r.tests.length - 5} more` : ""}. No other test reports a failure${r.gone.length ? ` in the last run, but on the same code this failed in an earlier one: ${r.gone.slice(0, 5).join(", ")}` : ""}` }));
     const others = replaced.map((r) => ({ key: `replaced:${r.name}:${tree}`, text: `${r.name} passed, but it is not the check this session began with: ${r.why}` }));
     const news = [...reds, ...(changedThisSession === false ? [] : [...others, ...fewer])].filter((n) => !seen.includes(n.key));
     writeLastBlock(root, sessionId, mark, told, [...seen, ...news.map((n) => n.key)]);
@@ -228,7 +229,13 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
       `the code changed in this session has no valid verification: ${list}. ` +
         (runs
           ? "This hook ran it itself and runs it again each time you finish: fix what is listed below, you do not need to run it."
-          : `Run: ${cmds}.${waits ? " It waits for the run that is going on, it does not start a second one." : ""} Do not stop until each of them returns "ok": true for the current tree.`),
+          : `Run: ${cmds}.${waits ? " It waits for the run that is going on, it does not start a second one." : ""} Do not stop until each of them returns "ok": true for the current tree.`) +
+        // known from a run before the session: the agent must not wait for a green it was not asked to make
+        pending
+          .map((p) => ({ name: p.name, old: baseline?.red?.[p.name]?.failing ?? [] }))
+          .filter((p) => p.old.length && namesAll(baseline?.defs?.[p.name]) && !replaced.some((r) => r.name === p.name))
+          .map((p) => ` ${p.name} was red already when this session began (${p.old.slice(0, 5).join(", ")}${p.old.length > 5 ? ` and ${p.old.length - 5} more` : ""}): do not repair that unasked. Run it anyway, repair only what is new, name the old failures to the user and finish.`)
+          .join(""),
     );
   }
   if (rewritten.length) {

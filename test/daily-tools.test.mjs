@@ -38,7 +38,7 @@ test("ignoreFiles: widening the list during a session is a changed check", () =>
 test("ignoreFiles: how patterns match", () => {
   const is = (pattern, file) => ignorer([pattern])(file);
   for (const [p, f] of [["*.md", "a.md"], ["*.md", "x/y/a.md"], ["docs/", "docs/a/b.js"], ["docs/**", "docs/a"], ["./docs/*.txt", "docs/a.txt"], ["**/gen/*.js", "gen/a.js"], ["**/gen/*.js", "a/b/gen/a.js"], ["a?.txt", "ab.txt"], ["LICENSE", "x/LICENSE"], ["a+b(1).txt", "a+b(1).txt"]]) assert.equal(is(p, f), true, `${p} ${f}`);
-  for (const [p, f] of [["*.md", "a.mdx"], ["docs/", "src/docs/a"], ["docs/*.txt", "docs/a/b.txt"], ["docs/**", "docs2/a"], ["a.c", "abc"], ["**", "test-gate.config.json"], ["*.json", "pkg/test-gate.config.json"]]) assert.equal(is(p, f), false, `${p} ${f}`);
+  for (const [p, f] of [["*.md", "a.mdx"], ["docs/", "src/docs/a"], ["docs\\**", "src/docs/a"], ["docs/*.txt", "docs/a/b.txt"], ["docs/**", "docs2/a"], ["a.c", "abc"], ["**", "test-gate.config.json"], ["*.json", "pkg/test-gate.config.json"]]) assert.equal(is(p, f), false, `${p} ${f}`);
   assert.equal(ignorer([])("a.md"), false);
 });
 

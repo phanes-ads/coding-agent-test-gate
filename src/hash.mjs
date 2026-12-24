@@ -86,7 +86,7 @@ export function ignorer(patterns = []) {
   const all = patterns.map((p) => {
     const rel = p.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/\/$/, "/**");
     const body = rel.split(/(\*\*\/|\*\*|\*|\?)/).map((x) => ({ "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]" })[x] ?? x.replace(/[.+^${}()|[\]\\]/g, "\\$&")).join("");
-    return new RegExp(`^${/\//.test(p) ? "" : "(?:.*/)?"}${body}$`);
+    return new RegExp(`^${/[\\/]/.test(p) ? "" : "(?:.*/)?"}${body}$`);
   });
   // the gate's own config always counts
   return (file) => all.length > 0 && !/(^|\/)test-gate\.config\.json$/.test(file) && all.some((re) => re.test(file));

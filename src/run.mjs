@@ -83,19 +83,32 @@ function pruneLogs(dir, last, added) {
 }
 
 /** A failing test's name without its duration or number. @param {string} line */
-export const label = (line) => line.replace(/\s*\([\d.]+\s*m?s\)/g, "").replace(/^not ok \d+/, "not ok").replace(/^\d+\) /, "").trim();
+export const label = (line) => line.trimEnd().replace(/\([\d.]+\s*m?s\)$/, "").replace(/^not ok \d+/, "not ok").replace(/^\d+\) /, "").trim();
 
 /** Reports that do not say which test failed: TAP names only the outer group, two crates of cargo can use the same names. */
 const UNNAMED = new Set(["tap", "cargo"]);
 
-/** The same with its file, as far as the report names one: every suite that cannot load has the same title. @param {any} f @param {string} root */
-function testName(f, root) {
+/** Reports that put the duration behind a name. In others "(10 ms)" is part of the title. */
+const TIMED = new Set(["node-test", "go"]);
+
+/** "FAILED t.py::test[a - b] - message": without the message. Where it is not clear where that begins, the whole line stays. @param {string} line */
+function pytestId(line) {
+  const at = line.indexOf(" - ");
+  if (at < 0) return line.trim();
+  const open = line.indexOf("[");
+  if (open < 0 || open > at) return line.slice(0, at);
+  const ends = line.split("] - ");
+  return ends.length === 2 ? `${ends[0]}]` : line.trim();
+}
+
+/** The same with its file, as far as the report names one: every suite that cannot load has the same title. @param {any} f @param {string} root @param {string} format */
+function testName(f, root, format) {
   const plain = (/** @type {string} */ s) => s.replace(/^file:\/\/\/?(?=[A-Za-z]:|\/)/, "").replace(/\\/g, "/");
   // Jest adds the time of a slow suite to its file, Go to a package
   const file = plain(String(f.location ?? "").replace(/(:\d+){1,2}$/, "").replace(/\s*\([\d.]+ m?s\)$/, ""));
   const base = plain(root) + "/";
   // the message behind a pytest name can hold an address or a path that is another one in every run
-  const line = label(f.line).replace(/^((?:FAILED|ERROR) \S+) - .*$/, "$1").replace(/^(FAIL\t\S+)\t.*$/, "$1");
+  const line = format === "pytest" ? pytestId(f.line) : (TIMED.has(format) ? label(f.line) : f.line.replace(/^\d+\) /, "").trim()).replace(/^(FAIL\t\S+)\t.*$/, "$1");
   return (f.group ? `${line} [${f.group}]` : line) + (file ? ` (${file.toLowerCase().startsWith(base.toLowerCase()) ? file.slice(base.length) : file})` : "");
 }
 
@@ -339,7 +352,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         ...(ruleOf(check) ? { rule: ruleOf(check) } : {}),
         ...(by ? { by } : {}),
         // the names of the failing tests, signed: with them the gate can tell old failures from new ones
-        ...(!verdict.ok && verdict.format && !UNNAMED.has(verdict.format) && !timedOut && !signal && verdict.failures.length ? { failing: verdict.failures.map((/** @type {any} */ f) => testName(f, root)) } : {}),
+        ...(!verdict.ok && verdict.format && !UNNAMED.has(verdict.format) && !timedOut && !signal && verdict.failures.length ? { failing: verdict.failures.map((/** @type {any} */ f) => testName(f, root, String(verdict.format))) } : {}),
         ...(verdict.ok && head ? { head } : {}),
         cached: false,
       };
@@ -349,6 +362,9 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
       const failedRuns = before ? (before.ok ? (before.unstable?.failedRuns ?? 0) : (before.failedRuns ?? 1)) : 0;
       if (!result.ok) result.failedRuns = failedRuns + 1;
       else if (failedRuns) result.unstable = before.unstable ?? { failedRuns, reason: before.reason, failures: (before.failures ?? []).slice(0, 5).map((/** @type {any} */ f) => String(f.line).slice(0, 200)) };
+      // failed before on this very code and not now: the last run alone would keep quiet about it
+      const seen = [...(before?.failing ?? []), ...(before?.cameAndWent ?? [])].filter((t) => !result.failing?.includes(t));
+      if (result.failing && seen.length) result.cameAndWent = [...new Set(seen)].slice(0, 50);
       result.sig = sign(result);
       // no access to the key (an agent's sandbox can hide the home folder): say so instead of leaving a riddle
       if (result.sig === undefined) result.unsigned = true;
@@ -420,7 +436,7 @@ const comparable = (e) => ({ failing: e.failing, ok: e.counts?.ok ?? 0, fail: e.
 /** What failed in the last run, when that run judged exactly this tree and can be trusted. @param {{root: string, config: import("./config.mjs").Config, check: any, treeHash: string, allowUnsigned?: boolean}} args @returns {import("./baseline.mjs").Red | null} */
 export function failingNow({ root, config, check, treeHash, allowUnsigned = false }) {
   const e = lastResult({ root, config, check });
-  return e && !e.ok && e.treeHash === treeHash && !e.treeChanged && e.completed && Array.isArray(e.failing) && verify(e, allowUnsigned) ? comparable(e) : null;
+  return e && !e.ok && Array.isArray(e.failing) && cacheIsValid(e, check, treeHash, readLast(paths(config, root).lastPath), allowUnsigned) ? comparable(e) : null;
 }
 
 /**
