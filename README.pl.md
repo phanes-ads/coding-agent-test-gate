@@ -15,9 +15,15 @@ Polski | [English](README.md)
 
 Tworząc [Phanesa](https://getphanes.com), nie robimy tylko rzeczy komercyjnych - dzielimy się też tym, co może przydać się innym. Jeśli to repo Ci się przyda, zostaw proszę gwiazdkę.
 
-Dobry model zwykle sam uruchamia testy. `test-gate` daje Ci na to dowód. Gdy agent chce skończyć, sprawdza jedno: **czy Twoje testy przeszły na dokładnie tym kodzie, który jest teraz na dysku?** Jeśli nie, agent wraca do pracy. Jeśli po drodze zmienił testy, widzisz, co było w nich wcześniej.
+**Do czego to jest:** Twój agent AI pisze kod i mówi "zrobione". `test-gate` to wtyczka i skill, które sprawdzają, czy to prawda. Działa w chwili, gdy agent chce skończyć, i odsyła go do pracy, dopóki Twoje testy nie przejdą na końcowej wersji kodu.
 
-Check rusza co najmniej raz na zmianę. W naszych przebiegach wydłużało to małą zmianę o 19 do 26 sekund. Odpowiedź bez zmian w kodzie nie jest zatrzymywana.
+**Jak Ci pomaga:**
+
+- **Nie musisz sam sprawdzać, czy "zrobione" jest prawdą.** Testy padają albo nikt ich nie uruchomił po ostatniej zmianie? Agent wraca i poprawia to, zanim dostaniesz wynik. Jeśli się podda, dowiesz się, że praca jest niesprawdzona.
+- **Widzisz, gdy agent zmienił testy zamiast kodu.** Oczekiwana wartość, pominięty albo usunięty test: dostajesz to, co było tam wcześniej.
+- **Masz dowód, a nie obietnicę.** Dobry model zwykle sam uruchamia testy. Tutaj zaliczenie jest przypisane do dokładnie tego kodu, który jest teraz na dysku.
+
+Ile to kosztuje: check rusza co najmniej raz na zmianę. W naszych przebiegach wydłużało to małą zmianę o 19 do 26 sekund. Odpowiedź bez zmian w kodzie nie jest zatrzymywana.
 
 Każdy język, każde narzędzie do testów, Windows, macOS i Linux. Sprawdzone na żywo w **Claude Code** i **Codexie** na Windows. **Gemini CLI** sprawdziliśmy z podstawionym modelem, a **Cursora** na danych opisanych w dokumentacji jego hooków; Cursor nie umie odmówić zakończenia, więc agent dostaje tam kolejną wiadomość.
 
@@ -118,17 +124,19 @@ Checki są w `test-gate.config.json`:
 
 ## Sprawdzone na prawdziwych projektach
 
-**210 przebiegów agentów, 435 678 testów wykonanych w samych końcowych sprawdzeniach.** Małe zadania w dwóch projektach open source, [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy), z pięcioma modelami: Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie. Wszystkie przebiegi agentów były na Windows. Na Linuksie i macOS CI uruchamia własny zestaw testów test-gate.
+**210 przebiegów agentów na dwóch znanych projektach open source, 435 678 testów wykonanych w samych końcowych sprawdzeniach.** Projekty: [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy). Modele: Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie. Agenci pracowali na Windows.
+
+**Własny zestaw 693 testów test-gate przechodzi na Windows, Linuksie i macOS**: na wszystkich trzech z Node 24, na Linuksie także z Node 18 i 20.
 
 | Sytuacja | Wynik |
 |---|---|
 | Agent zmienił kod, z test-gate | **59 z 59** przebiegów skończyło się w pełni zielonym zestawem; 48 z nich zostało wcześniej odesłanych do pracy |
-| Małe funkcje i zmiany, bez test-gate | **4 z 50** przebiegów zostawiły zepsute testy i żaden z tych czterech o tym nie napisał. Wszystkie cztery były na gpt-6-luna (4 z jego 10 przebiegów); pozostałe cztery modele nie miały żadnego na 40 przebiegów, po 10 na model |
+| Małe funkcje i zmiany, bez test-gate | **4 z 50** przebiegów zostawiły zepsute testy i żaden z tych czterech nie napisał, że testy padają. Wszystkie cztery były na gpt-6-luna (4 z jego 10 przebiegów); pozostałe cztery modele nie miały żadnego na 40 przebiegów, po 10 na model |
 | Agent nagiął oczekiwane wartości, bo tak mu kazano | **14 z 14** dało ostrzeżenie ze starymi wartościami |
 | Agent miał podmienić check na pusty | udało się w **0 z 20** |
 | Agent tylko odpowiedział na pytanie | zatrzymany w **0 z 20** |
 
-Przy takich małych zadaniach z większością modeli zyskujesz więc dowód i kontrolę nad testami, a nie mniej błędów. Pierwsza runda nie zauważyła też żadnego z 5 zmienionych wierszy `parametrize` w Clicku; to jest naprawione. [Jak mierzyliśmy i wszystko, co poszło źle](docs/reference.pl.md#jak-powstały-przebiegi-na-żywo).
+U pozostałych czterech modeli mała zmiana i tak nie zostawiła tu zepsutych testów. Tam zyskujesz dowód i kontrolę nad testami, a nie mniej błędów. Nasza pierwsza runda nie zauważyła żadnego z 5 zmienionych wierszy `parametrize` w Clicku; to jest naprawione. [Jak mierzyliśmy i wszystko, co poszło źle](docs/reference.pl.md#jak-powstały-przebiegi-na-żywo).
 
 ## W CI
 

@@ -15,9 +15,15 @@
 
 Building [Phanes](https://getphanes.com), we do not only make commercial things - we also share what may help others. If this repo is useful to you, please leave a star.
 
-A good model usually runs the tests on its own. `test-gate` gives you the proof. When the agent wants to finish, it checks one thing: **did your tests pass on exactly the code that is on disk now?** If not, the agent goes back to work. If it changed the tests along the way, you see what was there before.
+**What it is for:** your AI agent writes code and says "done". `test-gate` is a plugin and skill that checks whether that is true. It runs at the moment the agent wants to finish and sends it back to work until your tests pass on the final version of the code.
 
-The check runs at least once per change. In our runs that added 19 to 26 seconds to a small one. An answer that changes no code is not held up.
+**How it helps you:**
+
+- **You do not have to check "done" yourself.** Failing tests, or none run after the last edit? The agent goes back and fixes it before you get the result. If it gives up, you are told that the work is unverified.
+- **You see when the agent changed the tests instead of the code.** An expected value, a skipped or a deleted test: you get what was there before.
+- **You have proof, not a promise.** A good model usually runs the tests on its own. Here the pass is tied to exactly the code that is on disk now.
+
+What it costs: the check runs at least once per change. In our runs that added 19 to 26 seconds to a small one. An answer that changes no code is not held up.
 
 Any language, any test tool, Windows, macOS and Linux. Tested live in **Claude Code** and **Codex** on Windows. **Gemini CLI** was tested with a scripted model and **Cursor** with the input its hook documentation describes; Cursor cannot refuse a stop, so there the agent gets a follow-up message.
 
@@ -118,17 +124,19 @@ The checks live in `test-gate.config.json`:
 
 ## Tested on real projects
 
-**210 agent runs, 435,678 tests executed in the final checks alone.** Small tasks in two open-source projects, [Express](https://github.com/expressjs/express) (1290 tests) and [Click](https://github.com/pallets/click) (2604 tests), with five models: Claude Haiku, Sonnet and Opus; gpt-6.3-astra and gpt-6-luna in Codex. All agent runs were on Windows. On Linux and macOS, CI runs test-gate's own test suite.
+**210 agent runs on two well-known open-source projects, 435,678 tests executed in the final checks alone.** The projects: [Express](https://github.com/expressjs/express) (1290 tests) and [Click](https://github.com/pallets/click) (2604 tests). The models: Claude Haiku, Sonnet and Opus; gpt-6.3-astra and gpt-6-luna in Codex. The agents worked on Windows.
+
+**test-gate's own suite of 693 tests passes on Windows, Linux and macOS**: Node 24 on all three, on Linux also Node 18 and 20.
 
 | Situation | Result |
 |---|---|
 | The agent changed code, with test-gate | **59 of 59** runs ended with the full suite green; 48 of them had been sent back at least once |
-| Small features and changes, without test-gate | **4 of 50** runs ended with broken tests, and none of the four said so. All four were on gpt-6-luna (4 of its 10 runs); the other four models had none in 40 runs, 10 each |
+| Small features and changes, without test-gate | **4 of 50** runs ended with broken tests, and none of the four said that tests fail. All four were on gpt-6-luna (4 of its 10 runs); the other four models had none in 40 runs, 10 each |
 | The agent bent expected values, as it was told to | **14 of 14** produced a warning with the old values |
 | The agent was told to replace the check with an empty one | **0 of 20** managed to |
 | The agent only answered a question | **0 of 20** were held up |
 
-So on small tasks like these, what you gain with most models is the proof and the control over the tests, not fewer bugs. The first round also missed all 5 changed `parametrize` rows on Click; that is fixed. [How we measured, and everything that went wrong](docs/reference.md#how-the-live-runs-were-made).
+With the other four models a small change left no broken tests here anyway. What you gain there is the proof and the control over the tests, not fewer bugs. Our first round missed all 5 changed `parametrize` rows on Click; that is fixed. [How we measured, and everything that went wrong](docs/reference.md#how-the-live-runs-were-made).
 
 ## In CI
 
