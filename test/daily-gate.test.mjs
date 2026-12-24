@@ -164,7 +164,7 @@ test("tests that failed before the session: the gate names the command that prov
   const [, commitId] = reason.match(/unit --before=(\w+)/);
   const r = unit(d, `--before=${commitId}`);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.json.failing, ["✖ bad old"]);
+  assert.deepEqual(r.json.failing, ["✖ bad old (a.test.mjs)"]);
   assert.match(r.json.meaning, /the gate accepts it although the check stays red: finish/);
   const out = stop(d, true);
   assert.equal(out.decision, undefined);

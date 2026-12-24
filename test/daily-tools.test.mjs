@@ -67,7 +67,7 @@ test("monorepo: committing the tested content keeps the pass; a commit next door
 });
 
 // ---- a run that is still going on ----
-const SLOW = `import fs from "node:fs";\nfs.appendFileSync(process.env.COUNT_FILE, "x");\nawait new Promise((r) => setTimeout(r, 4000));\nconsole.log("OK a");\n`;
+const SLOW = `import fs from "node:fs";\nfs.appendFileSync(process.env.COUNT_FILE, "x");\nwhile (!fs.existsSync(process.env.COUNT_FILE + ".go")) await new Promise((r) => setTimeout(r, 50));\nconsole.log("OK a");\n`;
 test("a check that is running is not started twice: the gate says so, and the second call waits for the first", async () => {
   const d = project({ "slow.mjs": SLOW, "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node slow.mjs" } } }) });
   const count = path.join(makeProject({ git: false }), "count");
@@ -82,9 +82,18 @@ test("a check that is running is not started twice: the gate says so, and the se
   const { reason } = stop(d, true);
   assert.match(reason, /it is running, started \d+ s ago/);
   assert.match(reason, /does not start a second one/);
-  const second = unit(d);
-  assert.equal(second.json.ok, true);
-  assert.equal(second.json.waited, true);
+  let said = "";
+  const second = spawn(process.execPath, [BIN, "unit"], { cwd: d, stdio: ["ignore", "pipe", "ignore"] });
+  second.stdout.on("data", (c) => (said += c));
+  const over = new Promise((r) => second.on("close", r));
+  // the first ends only now, long after the second has started: no speed of the computer decides this
+  await new Promise((r) => setTimeout(r, 5000));
+  assert.equal(said, "", "it waits");
+  fs.writeFileSync(count + ".go", "");
+  await over;
+  const told = JSON.parse(said);
+  assert.equal(told.ok, true);
+  assert.equal(told.waited ?? told.cached, true);
   assert.equal(await ended, 0);
   assert.equal(fs.readFileSync(count, "utf8"), "x", "one run");
   assert.equal(stop(d, true), null);
@@ -135,7 +144,7 @@ test("init: usual script names, and none that never ends", () => {
 });
 
 test("init: other languages get the standard command of their tool", () => {
-  const own = (name) => (process.platform === "win32" ? name : `./${name}`);
+  const own = (name) => (process.platform === "win32" ? `.\\${name}` : `./${name}`);
   for (const [files, cmd] of [
     [{ "requirements-dev.txt": "pytest==8\n" }, "python -m pytest"],
     [{ "pyproject.toml": '[dependency-groups]\ndev = ["pytest"]\n', "uv.lock": "" }, "uv run python -m pytest"],
@@ -208,7 +217,10 @@ test("the logs folder ignores itself, and old logs go", () => {
   unit(d);
   assert.equal(git(d, "status", "--porcelain"), "");
   const logs = path.join(d, ".agent-logs");
-  for (let i = 10; i < 80; i++) fs.writeFileSync(path.join(logs, `2020-01-01T00-00-${i}-000Z-unit.log`), "");
+  const old = Array.from({ length: 70 }, (_, i) => `2020-01-01T00-00-${i + 10}-000Z-unit.log`);
+  for (const f of old) fs.writeFileSync(path.join(logs, f), "");
+  const last = JSON.parse(fs.readFileSync(path.join(logs, "last.json"), "utf8"));
+  fs.writeFileSync(path.join(logs, "last.json"), JSON.stringify({ ...last, logs: [...old, ...last.logs] }));
   fs.writeFileSync(path.join(logs, "mine.log"), "");
   put(d, "lib.mjs", "1;\n");
   const { logPath } = unit(d).json;

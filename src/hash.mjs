@@ -137,6 +137,16 @@ export function headCommit(root) {
   }
 }
 
+/** Is commit `a` part of the history of `b`? @param {string} root @param {string} a @param {string} b */
+export function isAncestor(root, a, b) {
+  try {
+    git(root, ["merge-base", "--is-ancestor", a, b]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Does the project folder have the same content in two commits? @param {string} root @param {string} a @param {string} b */
 export function sameContent(root, a, b) {
   try {
@@ -168,7 +178,15 @@ export function movedSince(root, ms) {
 function neighbours(root, prefix) {
   const top = path.resolve(git(root, ["rev-parse", "--show-toplevel"]).toString().trim());
   const parts = prefix.split("/").filter(Boolean);
-  return parts.map((own, i) => git(top, ["ls-tree", "-z", `HEAD:${parts.slice(0, i).join("/")}`]).toString().split("\0").filter((l) => l.slice(l.indexOf("\t") + 1) !== own).join("\0")).join("\0\0");
+  return parts.map((own, i) => {
+    let rows = "";
+    try {
+      rows = git(top, ["ls-tree", "-z", `HEAD:${parts.slice(0, i).join("/")}`]).toString();
+    } catch {
+      // this level is not in the commit yet: it has no neighbours there
+    }
+    return rows.split("\0").filter((l) => l && l.slice(l.indexOf("\t") + 1) !== own).join("\0");
+  }).join("\0\0");
 }
 
 /** When the current commit was made, in milliseconds; null without git or without a commit. @param {string} root */

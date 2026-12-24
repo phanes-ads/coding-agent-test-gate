@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, mustBeDefined, resolveCheck, findProjectRoot, requiredChecks, CONFIG_FILE } from "./config.mjs";
 import { foldersWith } from "./hash.mjs";
 import { runBefore } from "./before.mjs";
+import { lastSession } from "./baseline.mjs";
 import { doctor } from "./doctor.mjs";
 import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
@@ -19,7 +20,7 @@ Usage:
   test-gate <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
   test-gate --status <check-name | "shell command">      is the cached PASS valid for the CURRENT tree? (exit 0 = yes)
   test-gate doctor                                        for people: does the gate work here, and what does it want?
-  test-gate <check-name> --before[=<commit>]              which tests failed already in that commit (default: HEAD)? Runs in a temporary folder
+  test-gate <check-name> --before[=<commit>]              which tests failed already in that commit (default: where the last session began)? Runs in a temporary folder
   test-gate --mark-stale                                  invalidate every cached result
   test-gate init [--check=a,b] [--force]                    write ${CONFIG_FILE} from what the project declares
   test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]   for CI: fresh run, tests compared with the base, old tests on the new code
@@ -74,8 +75,8 @@ export function parseArgs(argv) {
     else if (a === "--mark-stale") out.markStale = true;
     else if (a === "--strict") out.strict = true;
     else if (a === "--allow-test-changes") out.allowTestChanges = true;
-    else if (a === "--before") out.before = "HEAD";
-    else if (a.startsWith("--before=")) out.before = a.slice("--before=".length) || "HEAD";
+    else if (a === "--before") out.before = "";
+    else if (a.startsWith("--before=")) out.before = a.slice("--before=".length);
     else if (a.startsWith("--base=")) out.base = a.slice("--base=".length);
     else if (a === "--run") out.run = true;
     else if (a === "--no-run") out.run = false;
@@ -106,27 +107,52 @@ export function parseArgs(argv) {
   return out;
 }
 
-const BUILTIN = /^(echo|exit|true|false|test|type|dir|ver|cd|set|export|source|time|command|call|start|if|for|eval|exec|copy|del|move|mkdir|rmdir)$/i;
-/** Is this word a check that does not exist, rather than a program? @param {string} w */
-const unknownWord = (w) => /^[\w.:-]+$/.test(w) && !BUILTIN.test(w) && !onPath(w);
+const BUILTIN = /^(echo|exit|true|false|test|type|dir|ver|cd|chdir|set|unset|export|source|time|date|command|call|start|if|for|eval|exec|copy|del|erase|move|md|mkdir|rd|rmdir|ren|rename|cls|rem|vol|path|prompt|pushd|popd|title|color|verify|assoc|ftype|mklink|break|pause|setlocal|endlocal|goto|shift|wait|ulimit|umask|jobs|trap|alias|hash|read|printf|pwd|kill|bg|fg|times|let|declare|local|return|continue)$/i;
+/** Is this word no program, as far as we can see? @param {string} w @param {string} root */
+const unknownWord = (w, root) => /^[\w.:-]*\w[\w.:-]*$/.test(w) && !BUILTIN.test(w) && !onPath(w, root);
+
+/** Could `a` be a slip of the finger for `b`? One letter more, less, wrong or two swapped. @param {string} a @param {string} b */
+function slip(a, b) {
+  if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 3) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const [x, y] = [a.slice(i), b.slice(i)];
+  return x.slice(1) === y || x === y.slice(1) || x.slice(1) === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+}
 
 /**
- * A misspelled check, or a check with arguments, would go to the shell and come back as "not recognized".
+ * A misspelled check, or a check with arguments, would go to the shell and come back as "not recognized". Only what is
+ * surely meant as a check is refused; anything else may be a command we cannot see, so it runs and gets a hint when it fails.
  * @param {import("./config.mjs").Config} config @param {string[]} words @param {string} root
- * @returns {string | undefined} a hint for the report, when there is no config that could settle it
+ * @returns {string | undefined} a hint for the report
  */
 function mustMakeSense(config, words, root) {
   const [first, ...rest] = words;
   const names = Object.keys(config.checks);
-  if (!unknownWord(first)) return;
+  // a check is often called "test", and so is a shell builtin that takes a condition
+  if (!unknownWord(first, root) && !(first === "test" && rest.length && Object.hasOwn(config.checks, first) && !/^[-!(]/.test(rest[0]) && !/^[!=]?=$/.test(rest[1] ?? ""))) return;
   if (rest.length && Object.hasOwn(config.checks, first)) {
     const { cmd } = config.checks[first];
     throw new Error(`the check "${first}" takes no arguments. For a part of it run the command itself: test-gate "${cmd}${/^npm\b/.test(cmd) ? " --" : ""} ${rest.join(" ")}"`);
   }
   if (rest.length || Object.hasOwn(config.checks, first)) return;
-  if (names.length) throw new Error(`no check is called "${first}" (defined: ${names.join(", ")}), and it is no program either`);
+  const none = `no check is called "${first}" (defined: ${names.join(", ")}), and it seems to be no program either`;
+  if (names.some((n) => slip(first, n))) throw new Error(none);
+  if (names.length) return none;
   const below = foldersWith(root, CONFIG_FILE);
   return `there is no ${CONFIG_FILE} here or above, so no check is called "${first}", and it seems to be no program either.${below.length ? ` There is one in ${below.slice(0, 5).join(", ")}: go there, or name it with --cwd=<folder>.` : " Run: test-gate init"}`;
+}
+
+/** What a result of `--before` is worth, in words. @param {any} r @param {ReturnType<typeof lastSession>} session @param {string} name */
+function meaning(r, session, name) {
+  if (r.ok) return "everything passed in that commit: what fails now is new";
+  if (!r.completed) return `the run did not finish there (${r.reason}), so nothing can be compared`;
+  if (session && typeof session.counts[name] === "number") return "the check passed when the last session started, so what fails now is new, whatever this copy says";
+  if (r.doubts) return `this proves nothing, because in the copy ${r.doubts.join("; ")}. Tell the user which tests fail`;
+  if (!r.failing.length) return `the check failed there too (${r.reason}), but names no tests, so nothing can be compared`;
+  if (session?.head !== r.before) return "these tests failed in that commit already. The gate compares with the commit at which the session began, and this is another one";
+  if (session?.dirty) return "these tests failed in that commit already, but some files were changed and not committed when the session began, so this is no proof for the gate. Tell the user which tests fail";
+  return "these tests failed before the session already. If nothing else fails now, the gate accepts it although the check stays red: finish, and name them to the user";
 }
 
 /** @param {NodeJS.ReadStream} stream */
@@ -269,12 +295,15 @@ export async function main(argv, io = {}) {
 
     let config = loadConfig(root);
     let projectRoot = root;
+    /** the config a misspelled check is compared with: that of the project around this folder @type {import("./config.mjs").Config} */
+    let around = config;
     // a named check can be run from a subfolder: the project is the nearest parent whose config defines it
     const named = args.statusTarget ?? args.positional;
     if (args.cwd === undefined && named.length === 1 && !Object.hasOwn(config.checks, named[0])) {
       const up = findProjectRoot(root);
       if (up !== root) {
         const upConfig = loadConfig(up);
+        if (!Object.keys(config.checks).length) around = upConfig;
         if (Object.hasOwn(upConfig.checks, named[0])) [config, projectRoot] = [upConfig, up];
       }
     }
@@ -295,7 +324,7 @@ export async function main(argv, io = {}) {
         stderr.write("--status needs a check name or a command\n");
         return 2;
       }
-      mustMakeSense(config, args.statusTarget, root);
+      mustMakeSense(around, args.statusTarget, root);
       const status = checkStatus({ root: projectRoot, config, check: resolveCheck(config, args.statusTarget) });
       stdout.write(JSON.stringify(status) + "\n");
       return status.valid ? 0 : 1;
@@ -305,10 +334,12 @@ export async function main(argv, io = {}) {
       stderr.write('usage: test-gate <check-name | "shell command"> [--force] [--timeout=ms] | --status <name> | init | hook ...\n');
       return 2;
     }
-    const hint = mustMakeSense(config, args.positional, root);
+    const hint = mustMakeSense(around, args.positional, root);
     if (args.before !== undefined) {
-      const r = await runBefore({ root: projectRoot, config, check: resolveCheck(config, args.positional), ref: args.before });
-      stdout.write(JSON.stringify({ ...r, meaning: r.failing.length ? "these tests failed in that commit already. If nothing else fails now, the gate accepts it although the check stays red: finish, and name them to the user" : r.ok ? "everything passed in that commit: what fails now is new" : `the check failed there too (${r.reason}), but names no tests, so nothing can be compared` }) + "\n");
+      const session = lastSession(projectRoot);
+      const check = resolveCheck(config, args.positional);
+      const r = await runBefore({ root: projectRoot, config, check, ref: args.before || session?.head || "HEAD" });
+      stdout.write(JSON.stringify({ ...r, meaning: meaning(r, session, check.name) }) + "\n");
       return r.completed ? 0 : 1;
     }
     const result = await runCheck({
@@ -323,7 +354,7 @@ export async function main(argv, io = {}) {
     const { sig: _sig, failing: _failing, advice: _advice, ...all } = result;
     if (hint && !all.ok) all.note = hint;
     // cmd.exe hands single quotes to the program: a filter in them matches nothing, and nothing looks like a pass
-    if (process.platform === "win32" && /(^|[\s=])'[^']*'/.test(all.command)) all.note = "on Windows this ran in cmd.exe, where single quotes are ordinary characters: use double quotes";
+    if (process.platform === "win32" && /(^|[\s=])'[^']*'/.test(all.command.replace(/"[^"]*"/g, "")) && !all.note) all.note = "on Windows this ran in cmd.exe, where single quotes are ordinary characters: use double quotes";
     const shown = fitReport(all, config.reportLimitBytes);
     const line = JSON.stringify(shown);
     const withSize = JSON.stringify({ ...shown, reportBytes: Buffer.byteLength(line) });

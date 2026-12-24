@@ -25,18 +25,21 @@ const list = (root) => {
   }
 };
 
+/** A file without its byte order mark. @param {string} root @param {string} name */
+const plain = (root, name) => read(root, name).replace(/^\ufeff/, "");
+
 /** The standard test command of a build tool whose file lies in the project. @param {string} root @returns {string | null} */
 function otherTools(root) {
   const files = list(root);
-  // a wrapper is started differently by cmd.exe and by sh
-  const wrapper = (/** @type {string} */ name) => (process.platform === "win32" ? name : `./${name}`);
+  // a wrapper is started differently by cmd.exe and by sh; with `.\\` it is also found where cmd.exe may not look in the current folder
+  const wrapper = (/** @type {string} */ name) => (process.platform === "win32" ? `.\\${name}` : `./${name}`);
   if (has(root, "pom.xml")) return `${has(root, "mvnw") ? wrapper("mvnw") : "mvn"} test`;
   if (has(root, "build.gradle") || has(root, "build.gradle.kts")) return `${has(root, "gradlew") ? wrapper("gradlew") : "gradle"} test`;
   if (files.some((f) => /\.slnx?$/.test(f))) return "dotnet test";
   if (has(root, ".rspec") || (has(root, "Gemfile") && /rspec/.test(read(root, "Gemfile")))) return "bundle exec rspec";
   if (has(root, "composer.json")) {
     try {
-      if (JSON.parse(read(root, "composer.json")).scripts?.test) return "composer test";
+      if (JSON.parse(plain(root, "composer.json")).scripts?.test) return "composer test";
     } catch {
       // broken: no script from it
     }
@@ -44,14 +47,14 @@ function otherTools(root) {
   if (has(root, "phpunit.xml") || has(root, "phpunit.xml.dist")) return "php vendor/bin/phpunit";
   const deno = ["deno.json", "deno.jsonc"].find((f) => has(root, f));
   if (deno) return /"tasks"\s*:\s*\{[^}]*"test"\s*:/.test(read(root, deno)) ? "deno task test" : "deno test";
-  if (/^test\s*:/m.test(read(root, "Makefile"))) return "make test";
+  if (/^test\s*:(?!=)/m.test(read(root, "Makefile"))) return "make test";
   return null;
 }
 
 /** Scripts that could be a check, for a project where none has a usual name. @param {string} root @returns {string[]} */
 function scriptNames(root) {
   try {
-    return Object.keys(JSON.parse(read(root, "package.json")).scripts ?? {});
+    return Object.keys(JSON.parse(plain(root, "package.json")).scripts ?? {});
   } catch {
     return [];
   }
@@ -73,7 +76,7 @@ export function detectChecks(root) {
     /** @type {any} */
     let pkg = {};
     try {
-      pkg = JSON.parse(read(root, "package.json"));
+      pkg = JSON.parse(plain(root, "package.json"));
     } catch {
       // a broken package.json: no checks from it
     }

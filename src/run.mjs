@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { analyze } from "./analyze.mjs";
-import { computeTreeHash, tracked } from "./hash.mjs";
+import { computeTreeHash, headCommit, tracked } from "./hash.mjs";
 import { withLock } from "./lock.mjs";
 import { Capture, knownValues } from "./output.mjs";
 import { sign, verify } from "./seal.mjs";
@@ -68,12 +68,15 @@ function makeLogsDir(dir) {
   }
 }
 
-/** Removes old logs, except those a stored result points to. Never throws. @param {string} dir @param {any} last */
-function pruneLogs(dir, last) {
+/** Removes old logs that this tool wrote, except those a stored result points to. Never throws. @param {string} dir @param {any} last @param {string} added */
+function pruneLogs(dir, last, added) {
+  // only what is on this list: the folder can hold logs of somebody else
+  last.logs = [...(Array.isArray(last.logs) ? last.logs : []), added];
   try {
     const used = new Set(Object.values(last.results ?? {}).map((/** @type {any} */ r) => String(r?.logPath).split("/").pop()));
-    const logs = fs.readdirSync(dir).filter((f) => /^\d{4}-\d\d-\d\dT[\d-]+Z-.*\.log$/.test(f)).sort().reverse();
-    for (const f of logs.slice(KEEP_LOGS)) if (!used.has(f)) fs.rmSync(path.join(dir, f), { force: true });
+    const old = last.logs.slice(0, -KEEP_LOGS).filter((/** @type {any} */ f) => typeof f === "string" && /^\d{4}-\d\d-\d\dT[^/\\]*\.log$/.test(f) && !used.has(f));
+    for (const f of old) fs.rmSync(path.join(dir, f), { force: true });
+    last.logs = last.logs.filter((/** @type {any} */ f) => !old.includes(f));
   } catch {
     // housekeeping only
   }
@@ -81,6 +84,14 @@ function pruneLogs(dir, last) {
 
 /** A failing test's name without its duration or number. @param {string} line */
 export const label = (line) => line.replace(/\s*\([\d.]+\s*m?s\)/g, "").replace(/^not ok \d+/, "not ok").replace(/^\d+\) /, "").trim();
+
+/** The same with its file, as far as the report names one: every suite that cannot load has the same title. @param {any} f @param {string} root */
+function testName(f, root) {
+  const plain = (/** @type {string} */ s) => s.replace(/^file:\/\/\/?(?=[A-Za-z]:|\/)/, "").replace(/\\/g, "/");
+  const file = plain(String(f.location ?? "").replace(/(:\d+){1,2}$/, ""));
+  const base = plain(root) + "/";
+  return label(f.line) + (file ? ` (${file.toLowerCase().startsWith(base.toLowerCase()) ? file.slice(base.length) : file})` : "");
+}
 
 /** @param {string} logsDir @param {any} check */
 const runningPath = (logsDir, check) => path.join(logsDir, `running-${crypto.createHash("sha256").update(keyOf(check)).digest("hex").slice(0, 12)}.json`);
@@ -158,23 +169,45 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
   // only a PASS is served from the cache: a failure (a flaky test, a service that was down) gets a fresh run
   if (!force && cached?.ok === true && cacheIsValid(cached, check, treeHash, last)) return { ...cached, cached: true };
 
-  // the same check on the same code is running already (the agent sent it to the background): wait for its result
-  if (!force) {
+  const head = headCommit(root);
+  const mark = runningPath(logsDir, check);
+  const own = () => JSON.stringify({ pid: process.pid, treeHash, startedAt: Date.now(), limit, by });
+  const pause = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
+  // the same check on the same code is running already (the agent sent it to the background): wait for its result.
+  // Creating the mark is the claim, so of several that start in the same moment only one runs
+  for (let tries = 0; !force && tries < 20; tries++) {
     const since = new Date().toISOString();
     let other = running(logsDir, check, treeHash);
-    if (other && other.by === by) {
+    if (other && other.by !== by) break;
+    if (other) {
       while (other) {
-        await new Promise((r) => setTimeout(r, 200));
+        await pause(200);
         other = running(logsDir, check, treeHash);
       }
       const now = readLast(lastPath);
       const done = ownResult(now, keyOf(check));
       if (done?.treeHash === treeHash && done.finishedAt >= since && done.completed && verify(done, true)) return { ...done, waited: true };
+      continue; // that run was killed
+    }
+    try {
+      fs.writeFileSync(mark, own(), { flag: "wx" });
+      break;
+    } catch {
+      let fresh = false;
+      try {
+        fresh = Date.now() - fs.statSync(mark).mtimeMs < 2000 && fs.readFileSync(mark, "utf8") === "";
+      } catch {
+        // gone meanwhile
+      }
+      if (fresh || running(logsDir, check, treeHash)) {
+        await pause(20); // somebody was faster
+        continue;
+      }
+      break; // left by a run that died, or by one on other code: taken over below
     }
   }
-  const mark = runningPath(logsDir, check);
   try {
-    fs.writeFileSync(mark, JSON.stringify({ pid: process.pid, treeHash, startedAt: Date.now(), limit, by }));
+    fs.writeFileSync(mark, own());
   } catch {
     // nobody can wait for this run then
   }
@@ -275,7 +308,8 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         ...(ruleOf(check) ? { rule: ruleOf(check) } : {}),
         ...(by ? { by } : {}),
         // the names of the failing tests, signed: with them the gate can tell old failures from new ones
-        ...(!verdict.ok && verdict.format && !timedOut && !signal && verdict.failures.length ? { failing: verdict.failures.map((/** @type {any} */ f) => label(f.line)) } : {}),
+        ...(!verdict.ok && verdict.format && !timedOut && !signal && verdict.failures.length ? { failing: verdict.failures.map((/** @type {any} */ f) => testName(f, root)) } : {}),
+        ...(verdict.ok && head ? { head } : {}),
         cached: false,
       };
       // red, then green, and not a character of the project changed in between: the green one is luck until proven otherwise.
@@ -293,8 +327,8 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         fresh.results[keyOf(check)] = result;
         const old = Object.keys(fresh.results).sort((a, b) => String(fresh.results[b]?.finishedAt).localeCompare(String(fresh.results[a]?.finishedAt))).slice(KEEP_RESULTS);
         for (const k of old) delete fresh.results[k];
+        pruneLogs(logsDir, fresh, path.basename(logFile));
         writeLast(lastPath, fresh);
-        pruneLogs(logsDir, fresh);
       });
       try {
         if (JSON.parse(fs.readFileSync(mark, "utf8")).pid === process.pid) fs.rmSync(mark, { force: true });
@@ -349,12 +383,12 @@ export function lastResult({ root, config, check }) {
   return ownResult(readLast(lastPath), keyOf(check)) ?? null;
 }
 
-/** Keeps what a check said about the code of an earlier commit. @param {{root: string, config: import("./config.mjs").Config, check: any, commit: string, result: any}} args */
-export function storeBefore({ root, config, check, commit, result }) {
+/** Keeps what a check said about the code of an earlier commit. @param {{root: string, config: import("./config.mjs").Config, check: any, commit: string, result: any, doubts?: string[]}} args `doubts`: why a failure there can come from the copy */
+export function storeBefore({ root, config, check, commit, result, doubts = [] }) {
   const { logsDir, lastPath } = paths(config, root);
   makeLogsDir(logsDir);
   /** @type {any} */
-  const entry = { command: check.cmd, name: check.name, before: commit, treeHash: `before ${commit}`, ok: result.ok, reason: result.reason, exitCode: result.exitCode, format: result.format, counts: result.counts, completed: result.completed, finishedAt: result.finishedAt, ...(ruleOf(check) ? { rule: ruleOf(check) } : {}), failing: result.failing ?? [] };
+  const entry = { command: check.cmd, name: check.name, before: commit, treeHash: `before ${commit}`, ok: result.ok, reason: result.reason, exitCode: result.exitCode, format: result.format, counts: result.counts, completed: result.completed, finishedAt: result.finishedAt, ...(ruleOf(check) ? { rule: ruleOf(check) } : {}), failing: result.failing ?? [], ...(doubts.length ? { doubts } : {}) };
   entry.sig = sign(entry);
   if (entry.sig === undefined) entry.unsigned = true;
   const r = withLock(lastPath, () => {
@@ -367,17 +401,20 @@ export function storeBefore({ root, config, check, commit, result }) {
   return shown;
 }
 
-/** What `storeBefore` kept for this commit; null when there is nothing that can be trusted. @param {{root: string, config: import("./config.mjs").Config, check: any, commit: string, allowUnsigned?: boolean}} args @returns {any} */
+/** What `storeBefore` kept for this commit, also a run that hit its time limit; null when there is nothing that can be trusted. @param {{root: string, config: import("./config.mjs").Config, check: any, commit: string, allowUnsigned?: boolean}} args @returns {any} */
 export function readBefore({ root, config, check, commit, allowUnsigned = false }) {
   const all = readLast(paths(config, root).lastPath).before;
   const e = all && Object.hasOwn(all, keyOf(check)) ? all[keyOf(check)] : null;
-  return e && e.treeHash === `before ${commit}` && e.rule === ruleOf(check) && e.completed === true && Array.isArray(e.failing) && verify(e, allowUnsigned) ? e : null;
+  return e && e.treeHash === `before ${commit}` && e.rule === ruleOf(check) && Array.isArray(e.failing) && verify(e, allowUnsigned) ? e : null;
 }
 
-/** The names of the tests that failed in the last run, when that run judged exactly this tree and can be trusted. @param {{root: string, config: import("./config.mjs").Config, check: any, treeHash: string, allowUnsigned?: boolean}} args @returns {{failing: string[], ok: number} | null} */
+/** The part of a failed result that is compared. @param {any} e */
+export const comparable = (e) => ({ failing: e.failing, ok: e.counts?.ok ?? 0, fail: e.counts?.fail ?? 0, exitCode: e.exitCode ?? null });
+
+/** What failed in the last run, when that run judged exactly this tree and can be trusted. @param {{root: string, config: import("./config.mjs").Config, check: any, treeHash: string, allowUnsigned?: boolean}} args @returns {import("./baseline.mjs").Red | null} */
 export function failingNow({ root, config, check, treeHash, allowUnsigned = false }) {
   const e = lastResult({ root, config, check });
-  return e && !e.ok && e.treeHash === treeHash && !e.treeChanged && e.completed && Array.isArray(e.failing) && verify(e, allowUnsigned) ? { failing: e.failing, ok: e.counts?.ok ?? 0 } : null;
+  return e && !e.ok && e.treeHash === treeHash && !e.treeChanged && e.completed && Array.isArray(e.failing) && verify(e, allowUnsigned) ? comparable(e) : null;
 }
 
 /**

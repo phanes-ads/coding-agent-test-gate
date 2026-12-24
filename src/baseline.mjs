@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CONFIG_FILE, loadConfig, readJson, requiredChecks, resolveCheck } from "./config.mjs";
-import { branchBefore, computeTreeHash, exportFolder, headCommit, repositoryOf } from "./hash.mjs";
+import { branchBefore, computeTreeHash, exportFolder, headCommit, isAncestor, isDirty, repositoryOf } from "./hash.mjs";
 import { snapshot } from "./integrity.mjs";
 import { failingNow, lastResult } from "./run.mjs";
 import { stateDir } from "./seal.mjs";
@@ -33,7 +33,11 @@ import { stateDir } from "./seal.mjs";
  * @property {string[]} [watch]                 stopGate.watch when the session started
  * @property {Record<string, number>} counts   check name -> passing tests, when the state at the start had a PASS
  * @property {string|null} [head]              the commit at the start
- * @property {Record<string, {failing: string[], ok: number}>} [red]  check name -> tests that failed on the state at the start, when that is known
+ * @property {boolean} [dirty]                files were changed but not committed at the start: the commit is not the whole state
+ * @property {Record<string, number>} [earlier] check name -> passing tests of the last PASS, when it was an earlier state of the same branch
+ * @property {Record<string, Red>} [red]       check name -> what failed on the state at the start, when that is known
+ *
+ * @typedef {{failing: string[], ok: number, fail: number, exitCode: number|null}} Red
  */
 
 /** The source of a baseline for a worktree that is older than the session: it can hold changes of the user that no commit shows. */
@@ -226,7 +230,7 @@ export function definitionChange(was, now) {
   return out.join("; ") || `was ${say(was.cmd)}, now ${say(now?.cmd)}`;
 }
 
-/** The last session the hooks saw in this project. @param {string} root @returns {{at: string, plugin: boolean} | null} */
+/** The last session the hooks saw in this project. @param {string} root @returns {{at: string, plugin: boolean, head: string | null, dirty: boolean, counts: Record<string, number>} | null} */
 export function lastSession(root) {
   const own = baselinePath(root, "x");
   const key = path.basename(own).slice(0, 17);
@@ -234,8 +238,8 @@ export function lastSession(root) {
   for (const f of list(path.dirname(own))) {
     if (!f.startsWith(key) || /\.(block|installed)\.json$/.test(f)) continue;
     try {
-      const { at } = JSON.parse(fs.readFileSync(path.join(path.dirname(own), f), "utf8"));
-      if (typeof at === "string" && (!last || at > last.at)) last = { at, plugin: f.endsWith(".plugin.json") };
+      const { at, head, dirty, counts } = JSON.parse(fs.readFileSync(path.join(path.dirname(own), f), "utf8"));
+      if (typeof at === "string" && (!last || at > last.at)) last = { at, plugin: f.endsWith(".plugin.json"), head: head ?? null, dirty: dirty === true, counts: counts ?? {} };
     } catch {
       // unreadable: it says nothing
     }
@@ -301,15 +305,21 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   const defs = {};
   /** @type {Record<string, number>} */
   const counts = {};
-  /** @type {Record<string, {failing: string[], ok: number}>} */
+  /** @type {Record<string, number>} */
+  const earlier = {};
+  /** @type {Record<string, Red>} */
   const red = {};
+  const start = head ?? headCommit(root);
   const tree = treeHash ?? computeTreeHash(root, config);
   for (const name of checks) {
     try {
       defs[name] = checkDefinition(config, name, from);
       const prev = lastResult({ root: from, config, check: resolveCheck(config, [name]) });
       // a pass of other code (another branch, an older state) says nothing about how many tests there are here
-      if (prev?.ok === true && prev.treeHash === tree && Number.isFinite(prev.counts?.ok)) counts[name] = prev.counts.ok;
+      if (prev?.ok === true && Number.isFinite(prev.counts?.ok)) {
+        if (prev.treeHash === tree) counts[name] = prev.counts.ok;
+        else if (prev.head && start && isAncestor(root, prev.head, start)) earlier[name] = prev.counts.ok;
+      }
       const failed = from === root ? failingNow({ root, config, check: resolveCheck(config, [name]), treeHash: tree }) : null;
       if (failed) red[name] = failed;
     } catch {
@@ -319,7 +329,7 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   fs.mkdirSync(path.dirname(file), { recursive: true });
   prune(path.dirname(file));
   /** @type {Baseline} */
-  const b = { treeHash: tree, at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, head: head ?? headCommit(root), red, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [], ...(from !== root && config.stopGate?.strict === true ? { strict: true } : {}) };
+  const b = { treeHash: tree, at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, earlier, head: start, dirty: from === root && isDirty(root, config) === true, red, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [], ...(from !== root && config.stopGate?.strict === true ? { strict: true } : {}) };
   if (config.stopGate?.assertions !== false) b.integrity = snapshot(from, commandsOf(defs), config.stopGate?.watch);
   fs.writeFileSync(file, JSON.stringify(b, null, 1));
   return { written: true, file };
