@@ -7,8 +7,8 @@ import path from "node:path";
 import { CONFIG_FILE, readJson, resolveCheck, findProjectRoot, hookProjectRoot, requiredChecks } from "./config.mjs";
 import { AGENTS, normaliseInput } from "./agents.mjs";
 import { computeTreeHash, foldersWith, headTime, isDirty, movedSince, otherWorktree, sameContent, uncommitted } from "./hash.mjs";
-import { checkStatus, comparable, failingNow, lastResult, readBefore, runCheck, runningFor } from "./run.mjs";
-import { runBefore } from "./before.mjs";
+import { checkStatus, failingNow, lastResult, runCheck, runningFor } from "./run.mjs";
+import { oldOrNew } from "./old.mjs";
 import { tellingLines } from "./report.mjs";
 import { ensureKey, stateDir } from "./seal.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
@@ -16,8 +16,7 @@ import { findings, snapshot } from "./integrity.mjs";
 import { OLDER_WORKTREE, adoptBaseline, checkDefinition, commandsOf, definitionChange, isInstalled, markInstalled, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, sessionStart, writeLastBlock } from "./baseline.mjs";
 
 const MARKER = "hook stop";
-/** What the hook spends at most on the state before the session: its own time is limited too. */
-const BEFORE_LIMIT_MS = 120_000;
+
 const START_MARKER = "hook session-start";
 const GUARD_MARKER = "hook guard";
 const GIT_MARKER = "test-gate managed pre-push gate";
@@ -109,8 +108,6 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   const replaced = [];
   /** @type {{key: string, text: string}[]} */
   const fewer = [];
-  /** @type {string[]} */
-  const askBefore = [];
   const keysOf = () => [...rewritten.map((p) => `rewritten:${p.name}:${p.why}:${tree}`), ...regressed.map((p) => `regressed:${p.name}:${p.why}`)];
   for (const name of required) {
     if (baseline?.defs?.[name]) {
@@ -156,12 +153,11 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     if (!needsProof) continue;
     const red = baseline ? failingNow({ root, config, check, treeHash: tree, allowUnsigned }) : null;
     if (red && baseline) {
-      const v = oldOrNew(red, name, baseline, baseline.head ? readBefore({ root, config, check, commit: baseline.head, allowUnsigned }) : null);
+      const v = oldOrNew(red, baseline.red?.[name] ?? null, { def: baseline.defs?.[name], passed: typeof baseline.counts?.[name] === "number", late: baseline.late === true });
       if (v.old) stillRed.push({ name, tests: red.failing });
       else if (v.drop) regressed.push({ name, why: `passing tests dropped from ${red.ok + v.drop} to ${red.ok}`, drop: v.drop });
-      else if (v.why) pending.push({ name, why: `${status.reason}; ${v.why}` });
-      if (!v.ask) continue;
-      askBefore.push(name);
+      else pending.push({ name, why: `${status.reason}; ${v.why}` });
+      continue;
     }
     const since = runningFor({ root, config, check, treeHash: tree });
     pending.push({ name, why: since !== null ? `it is running, started ${since} s ago` : status.reason || "not verified" });
@@ -199,7 +195,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const mark = unstable.length ? `unstable:${unstable.map(({ name, last }) => `${name}:${last.treeHash}`).join("|")}` : null;
     const known = mark !== null && readLastBlock(root, sessionId) === mark;
     // said once each: tests that were red before, and a check that is not the one the session began with
-    const reds = stillRed.map((r) => ({ key: `red:${r.name}:${r.tests.join("|")}`, text: `${r.name} is still red, as it was before this session: ${r.tests.slice(0, 5).join(", ")}${r.tests.length > 5 ? ` and ${r.tests.length - 5} more` : ""}. Nothing else fails` }));
+    const reds = stillRed.map((r) => ({ key: `red:${r.name}:${r.tests.join("|")}`, text: `${r.name} is still red, as it was before this session: ${r.tests.slice(0, 5).join(", ")}${r.tests.length > 5 ? ` and ${r.tests.length - 5} more` : ""}. No other test reports a failure` }));
     const others = replaced.map((r) => ({ key: `replaced:${r.name}:${tree}`, text: `${r.name} passed, but it is not the check this session began with: ${r.why}` }));
     const news = [...reds, ...(changedThisSession === false ? [] : [...others, ...fewer])].filter((n) => !seen.includes(n.key));
     writeLastBlock(root, sessionId, mark, told, [...seen, ...news.map((n) => n.key)]);
@@ -208,8 +204,8 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const list = unstable.map(({ name, last }) => `${name} failed ${last.unstable.failedRuns} time(s) and then passed on exactly the same code (before: ${[last.unstable.reason, ...last.unstable.failures].join("; ")})`);
     return { block: false, notice: `test-gate: ${[...say, ...list].join(". ")}. The tests are flaky or depend on something outside the code.`, pending };
   }
-  // a red suite and a run that is going on each have their own way out: that is not the same refusal again
-  const signature = [...pending.map((p) => `pending:${p.name}${askBefore.includes(p.name) ? ":ask" : p.why.startsWith("it is running") ? ":running" : ""}`), ...rewritten.map((p) => `rewritten:${p.name}`), ...regressed.map((p) => `regressed:${p.name}`)].sort().join("|");
+  // a run that is going on has its own way out: that is not the same refusal again
+  const signature = [...pending.map((p) => `pending:${p.name}${p.why.startsWith("it is running") ? ":running" : ""}`), ...rewritten.map((p) => `rewritten:${p.name}`), ...regressed.map((p) => `regressed:${p.name}`)].sort().join("|");
   if (!weakened.length && input && input.stop_hook_active === true && (!keepBlocking || unsure) && readLastBlock(root, sessionId) === signature) {
     // the gate lets go, but the user must not take that for a proof
     writeLastBlock(root, sessionId, signature, told, [...seen, ...keysOf()]);
@@ -232,9 +228,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
       `the code changed in this session has no valid verification: ${list}. ` +
         (runs
           ? "This hook ran it itself and runs it again each time you finish: fix what is listed below, you do not need to run it."
-          : `Run: ${cmds}.${waits ? " It waits for the run that is going on, it does not start a second one." : ""} Do not stop until each of them returns "ok": true for the current tree.`) +
-        // the exact proof instead of a claim: an agent must not repair, or bend, what somebody else left broken
-        (askBefore.length ? ` Did these tests fail before this session as well? ${askBefore.map((n) => command(`${word(n)} --before=${String(baseline?.head).slice(0, 12)}`)).join(" and ")} finds out: what failed already is then not held against you. Do not repair it unasked, name it to the user.` : ""),
+          : `Run: ${cmds}.${waits ? " It waits for the run that is going on, it does not start a second one." : ""} Do not stop until each of them returns "ok": true for the current tree.`),
     );
   }
   if (rewritten.length) {
@@ -312,52 +306,6 @@ export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", 
     }
   }
   return { stdout: "", stderr: "" };
-}
-
-/**
- * Does the report of this command name everything that can fail in it? Two tools in one command cannot be told apart by
- * the exit code: a type error behind a failed test would not be seen.
- * @param {any} def a check definition
- */
-function oneTool(def) {
-  const TESTS = /test|jest|vitest|mocha|pytest|spec|unit|\bava\b|\btap\b|\bcargo\b|\bgo\b/i;
-  return [def?.cmd, ...Object.values(def?.scripts ?? {})].every((c) => {
-    const bare = String(c ?? "").replace(/"[^"]*"|'[^']*'/g, "x");
-    if (/[;|]|(^|[^&>])&([^&\d]|$)|\b(npm-run-all|run-[sp]|concurrently|turbo|nx|lerna)\b/.test(bare)) return false;
-    const steps = bare.split("&&");
-    return steps.length === 1 || (TESTS.test(steps[steps.length - 1]) && !steps.slice(0, -1).some((s) => TESTS.test(s)));
-  });
-}
-
-/**
- * Was everything that fails now broken before the session already? Every doubt counts against it: "still red, as before"
- * must never cover a failure of this session.
- * @param {import("./baseline.mjs").Red} red @param {string} name @param {import("./baseline.mjs").Baseline} baseline @param {any} rec what `--before` stored for the commit at the start
- * @returns {{old?: boolean, ask?: boolean, drop?: number, why?: string}}
- */
-function oldOrNew(red, name, baseline, rec) {
-  const few = (/** @type {string[]} */ l) => `${l.slice(0, 5).join(", ")}${l.length > 5 ? ` and ${l.length - 5} more` : ""}`;
-  if (typeof baseline.counts?.[name] === "number") return { why: `it passed when the session started, so this is new: ${few(red.failing)}` };
-  let old = baseline.red?.[name];
-  if (!old) {
-    if (!baseline.head) return { ask: false, why: `failing: ${few(red.failing)}` };
-    if (baseline.dirty) return { why: `some files were changed but not committed when the session started, so it cannot be proved which failures are old. Do not repair what is not yours, name it to the user: ${few(red.failing)}` };
-    if (!rec || !rec.completed) return { ask: true };
-    if (rec.ok) return { why: `none of these failed before the session: ${few(red.failing)}` };
-    if (rec.doubts?.length) return { why: `in a copy of the commit at the start it fails as well, but that proves nothing, because in the copy ${rec.doubts.join("; ")}. Tell the user: ${few(red.failing)}` };
-    if (!rec.failing.length) return { why: "in the commit at the start it failed as well, without naming a test, so nothing can be compared. Tell the user" };
-    old = comparable(rec);
-  }
-  const left = [...old.failing];
-  const fresh = red.failing.filter((t) => !left.includes(t) || !left.splice(left.indexOf(t), 1));
-  if (fresh.length) return { why: `new since the session started: ${few(fresh)}` };
-  if (red.fail > old.fail) return { why: `${red.fail} failures now, ${old.fail} when the session started` };
-  const named = [red, old].every((r) => r.failing.length >= r.fail);
-  // mocha exits with the number of failures
-  const sameEnd = red.exitCode === old.exitCode || [red, old].every((r) => r.exitCode === r.fail);
-  if (!named || !sameEnd || !oneTool(baseline.defs?.[name])) return { why: "the tests that fail by name failed before the session too, but the report does not name everything that can fail in this command, so something new can hide behind them. Look at the log and tell the user" };
-  if (red.ok < old.ok) return { drop: old.ok - red.ok };
-  return { old: true };
 }
 
 /** A check's name as one word of a command. @param {string} name */
@@ -465,15 +413,6 @@ async function judgeStop({ stdinText, checks, strict, run = false, root, elsewhe
       const r = await runCheck({ root, config, check: resolveCheck(config, [name]), by: "hook" });
       if (!r.ok) evidence += `\n\n${name} failed (${r.reason}). Full log: ${r.logPath}\n` + shortEvidence(r);
       else if (r.notProof) evidence += `\n\n${name} passed, but ${r.notProof}`;
-      // a quick suite is asked at once what was broken before the session
-      const head = readBaseline(root, id)?.head;
-      if (r.failing && head && r.durationMs < BEFORE_LIMIT_MS && !readBefore({ root, config, check: resolveCheck(config, [name]), commit: head, allowUnsigned: args.allowUnsigned })) {
-        try {
-          await runBefore({ root, config, check: resolveCheck(config, [name]), ref: head, by: "hook", timeoutMs: BEFORE_LIMIT_MS });
-        } catch {
-          // no such state: the failures count
-        }
-      }
     }
   }
   const decision = decideStop({ ...args, runs });

@@ -7,7 +7,7 @@ import { lastSession } from "./baseline.mjs";
 import { CONFIG_FILE, loadConfig, readJson, requiredChecks, resolveCheck } from "./config.mjs";
 import { computeTreeHash, foldersWith } from "./hash.mjs";
 import { gitGateFile } from "./hook.mjs";
-import { checkStatus, runningFor } from "./run.mjs";
+import { checkStatus, failingNow, runningFor } from "./run.mjs";
 
 /** @param {string} iso */
 const ago = (iso) => {
@@ -38,13 +38,17 @@ export function doctor({ root, home = os.homedir() }) {
   out.push(`config    ${CONFIG_FILE}`);
   const required = requiredChecks(config, []);
   const tree = computeTreeHash(root, config);
+  /** @type {string[]} */
+  const unknown = [];
   for (const name of Object.keys(config.checks)) {
     const check = resolveCheck(config, [name]);
     const s = checkStatus({ root, config, check });
     const since = s.valid ? null : runningFor({ root, config, check, treeHash: tree });
     const state = s.valid ? `passed on exactly this code, ${ago(/** @type {string} */ (s.finishedAt))}` : since !== null ? `is running, started ${since} s ago` : `no valid pass (${s.reason})`;
+    if (required.includes(name) && !s.valid && since === null && !failingNow({ root, config, check, treeHash: tree })) unknown.push(name);
     out.push(`check     ${name}${required.includes(name) ? " (required)" : ""}: ${check.cmd} - ${state}`);
   }
+  if (unknown.length) out.push(`tip       run ${unknown.map((n) => `test-gate ${n}`).join(" and ")} before you open a session: only then can the gate tell failures that were there from new ones`);
   if (!required.length) out.push("gate      stopGate.checks is empty: nothing is required");
 
   /** @type {string[]} */

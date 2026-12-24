@@ -36,7 +36,7 @@ export function ensureKey() {
 }
 
 /** The fields a verdict is trusted for. @param {any} e */
-const payload = (e) => JSON.stringify([...(e.failing ? [e.failing] : []), ...(e.doubts ? [{ doubts: e.doubts }] : []), ...(e.head ? [{ head: e.head }] : []), e.command, e.treeHash, e.ok, e.reason ?? null, e.exitCode ?? null, e.counts?.ok ?? null, e.counts?.fail ?? null, e.completed, e.treeChanged ?? null, e.finishedAt, e.rule ?? null]);
+const payload = (e) => JSON.stringify([...(e.failing ? [e.failing] : []), ...(e.head ? [{ head: e.head }] : []), e.command, e.treeHash, e.ok, e.reason ?? null, e.exitCode ?? null, e.counts?.ok ?? null, e.counts?.fail ?? null, e.completed, e.treeChanged ?? null, e.finishedAt, e.rule ?? null]);
 
 /**
  * Signs a stored result with a key that lives outside the project (in the state folder). It stops a PASS that was

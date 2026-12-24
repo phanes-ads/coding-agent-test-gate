@@ -8,7 +8,7 @@
  * @property {string} format
  * @property {{ok: number, fail: number}} counts
  * @property {number} total                 Tests the tool says it ran (skipped ones included). 0 means nothing was verified.
- * @property {{line: string, context: string[], location?: string}[]} failures
+ * @property {{line: string, context: string[], location?: string, group?: string}[]} failures
  */
 
 /** @param {string[]} lines @param {number} from @param {number} max @param {(l: string) => boolean} stop */
@@ -46,6 +46,18 @@ const nodeSpec = {
     const total = sumNumber(lines, /^ℹ tests (\d+)/) ?? 0;
     /** @type {Parsed["failures"]} */
     const failures = [];
+    // the details name a nested test without its group; the tree above has it, and the duration makes the line unique
+    /** @type {Map<string, string>} */
+    const groups = new Map();
+    /** @type {string[]} */
+    const open = [];
+    for (const l of lines) {
+      const m = l.match(/^((?: {2})*)([▶✖]) (.+)$/);
+      if (!m) continue;
+      const depth = m[1].length / 2;
+      if (m[2] === "▶") open.splice(depth, open.length, m[3]);
+      else if (depth) groups.set(l.trim(), open.slice(0, depth).join(" > "));
+    }
     // a command can print several reports (a; b): read the details of every "failing tests" section
     const sections = lines.flatMap((l, i) => (/^✖ failing tests:/.test(l) ? [i] : []));
     if (sections.length) {
@@ -61,6 +73,7 @@ const nodeSpec = {
             line: lines[i],
             context: take(lines, i + 1, contextLines, (l) => /^test at /.test(l)),
             ...(loc ? { location: loc[1] } : {}),
+            ...(groups.has(lines[i]) ? { group: groups.get(lines[i]) } : {}),
           });
         }
       }
@@ -320,6 +333,8 @@ const go = {
         const context = head >= 0 && head < i ? take(lines, head + 1, contextLines, (x) => /^# /.test(x) || GO_PACKAGE.test(x)) : lines.slice(Math.max(0, i - contextLines), i);
         failures.push({ line: l, context });
       }
+      // the package stands below its tests: two packages can have a test of the same name
+      if (inPackage) for (const f of failures.slice(-inPackage)) if (f.line.startsWith("---")) f.location ??= p[2];
       if (p[1] === "ok  " && !/\[no tests to run\]/.test(l)) packages++;
       inPackage = 0;
     });

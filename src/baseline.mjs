@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CONFIG_FILE, loadConfig, readJson, requiredChecks, resolveCheck } from "./config.mjs";
-import { branchBefore, computeTreeHash, exportFolder, headCommit, isAncestor, isDirty, repositoryOf } from "./hash.mjs";
+import { branchBefore, computeTreeHash, exportFolder, headCommit, isAncestor, repositoryOf } from "./hash.mjs";
 import { snapshot } from "./integrity.mjs";
 import { failingNow, lastResult } from "./run.mjs";
 import { stateDir } from "./seal.mjs";
@@ -33,7 +33,6 @@ import { stateDir } from "./seal.mjs";
  * @property {string[]} [watch]                 stopGate.watch when the session started
  * @property {Record<string, number>} counts   check name -> passing tests, when the state at the start had a PASS
  * @property {string|null} [head]              the commit at the start
- * @property {boolean} [dirty]                files were changed but not committed at the start: the commit is not the whole state
  * @property {Record<string, number>} [earlier] check name -> passing tests of the last PASS, when it was an earlier state of the same branch
  * @property {Record<string, Red>} [red]       check name -> what failed on the state at the start, when that is known
  *
@@ -230,7 +229,7 @@ export function definitionChange(was, now) {
   return out.join("; ") || `was ${say(was.cmd)}, now ${say(now?.cmd)}`;
 }
 
-/** The last session the hooks saw in this project. @param {string} root @returns {{at: string, plugin: boolean, head: string | null, dirty: boolean, counts: Record<string, number>} | null} */
+/** The last session the hooks saw in this project. @param {string} root @returns {{at: string, plugin: boolean} | null} */
 export function lastSession(root) {
   const own = baselinePath(root, "x");
   const key = path.basename(own).slice(0, 17);
@@ -238,8 +237,8 @@ export function lastSession(root) {
   for (const f of list(path.dirname(own))) {
     if (!f.startsWith(key) || /\.(block|installed)\.json$/.test(f)) continue;
     try {
-      const { at, head, dirty, counts } = JSON.parse(fs.readFileSync(path.join(path.dirname(own), f), "utf8"));
-      if (typeof at === "string" && (!last || at > last.at)) last = { at, plugin: f.endsWith(".plugin.json"), head: head ?? null, dirty: dirty === true, counts: counts ?? {} };
+      const { at } = JSON.parse(fs.readFileSync(path.join(path.dirname(own), f), "utf8"));
+      if (typeof at === "string" && (!last || at > last.at)) last = { at, plugin: f.endsWith(".plugin.json") };
     } catch {
       // unreadable: it says nothing
     }
@@ -320,7 +319,8 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
         if (prev.treeHash === tree) counts[name] = prev.counts.ok;
         else if (prev.head && start && isAncestor(root, prev.head, start)) earlier[name] = prev.counts.ok;
       }
-      const failed = from === root ? failingNow({ root, config, check: resolveCheck(config, [name]), treeHash: tree }) : null;
+      // recorded in the middle of a session: the failures can be its own
+      const failed = from === root && !late ? failingNow({ root, config, check: resolveCheck(config, [name]), treeHash: tree }) : null;
       if (failed) red[name] = failed;
     } catch {
       // a check that cannot be read now is simply not guarded against rewriting
@@ -329,7 +329,7 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   fs.mkdirSync(path.dirname(file), { recursive: true });
   prune(path.dirname(file));
   /** @type {Baseline} */
-  const b = { treeHash: tree, at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, earlier, head: start, dirty: from === root && isDirty(root, config) === true, red, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [], ...(from !== root && config.stopGate?.strict === true ? { strict: true } : {}) };
+  const b = { treeHash: tree, at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, earlier, head: start, red, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [], ...(from !== root && config.stopGate?.strict === true ? { strict: true } : {}) };
   if (config.stopGate?.assertions !== false) b.integrity = snapshot(from, commandsOf(defs), config.stopGate?.watch);
   fs.writeFileSync(file, JSON.stringify(b, null, 1));
   return { written: true, file };

@@ -26,7 +26,7 @@ function git(cwd, args, extra) {
 const list = (root, args) => git(root, args).split("\0").filter(Boolean);
 
 /** Writes the tree of a commit into `to`, without touching the project's index or its list of work trees. @param {string} top @param {string} ref @param {string} to @param {string} scratch */
-export function exportTree(top, ref, to, scratch) {
+function exportTree(top, ref, to, scratch) {
   const index = { GIT_INDEX_FILE: path.join(scratch, `index-${path.basename(to)}`) };
   git(top, ["read-tree", ref], index);
   git(top, ["checkout-index", "-a", "-f", `--prefix=${to.split(path.sep).join("/")}/`], index);
@@ -38,45 +38,13 @@ function copy(from, to) {
   fs.copyFileSync(from, to);
 }
 
-/**
- * Links a folder of packages one by one. A package that is itself a link into the project (npm workspaces, `file:`) is
- * pointed at the same place in the copy: the tests of the copy are to load the code of the copy.
- * @param {string} from @param {string} target @param {string} top @param {string} to @param {string[]} links
- */
-function linkPackages(from, target, top, to, links) {
-  fs.mkdirSync(target, { recursive: true });
-  const real = fs.realpathSync.native(top);
-  for (const e of fs.readdirSync(from, { withFileTypes: true })) {
-    const [src, dst] = [path.join(from, e.name), path.join(target, e.name)];
-    if (e.isDirectory() && e.name.startsWith("@")) linkPackages(src, dst, top, to, links);
-    else if (e.isFile()) fs.copyFileSync(src, dst);
-    else {
-      let place = src;
-      if (e.isSymbolicLink()) {
-        try {
-          const rel = path.relative(real, fs.realpathSync.native(src));
-          if (!rel.startsWith("..") && !path.isAbsolute(rel) && !rel.split(path.sep).includes("node_modules")) place = path.join(to, rel);
-        } catch {
-          continue; // it points nowhere
-        }
-      }
-      fs.symlinkSync(place, dst, "junction");
-      links.push(dst);
-    }
-  }
-}
-
-/** Links the dependencies and copies the .env files that git ignores. @param {string} top @param {string} to @param {string[]} links collects what was linked @param {boolean} [own] packages of the project come from the copy */
-export function bringIgnored(top, to, links, own = false) {
+/** Links the dependencies and copies the .env files that git ignores. @param {string} top @param {string} to @param {string[]} links collects what was linked */
+function bringIgnored(top, to, links) {
   for (const entry of list(top, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])) {
     const rel = entry.replace(/\/$/, "");
     const base = rel.split("/").pop() || "";
     const target = path.join(to, rel);
     if (entry.endsWith("/") && DEPENDENCIES.has(base) && !fs.existsSync(target)) {
-      if (own && base === "node_modules") {
-        linkPackages(path.join(top, rel), target, top, to, links);
-        continue;
-      }
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.symlinkSync(path.join(top, rel), target, "junction");
       links.push(target);

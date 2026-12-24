@@ -4,8 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, mustBeDefined, resolveCheck, findProjectRoot, requiredChecks, CONFIG_FILE } from "./config.mjs";
 import { foldersWith } from "./hash.mjs";
-import { runBefore } from "./before.mjs";
-import { lastSession } from "./baseline.mjs";
 import { doctor } from "./doctor.mjs";
 import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
@@ -20,7 +18,6 @@ Usage:
   test-gate <check-name | "shell command"> [--force] [--timeout=<ms>] [--cwd=<dir>]
   test-gate --status <check-name | "shell command">      is the cached PASS valid for the CURRENT tree? (exit 0 = yes)
   test-gate doctor                                        for people: does the gate work here, and what does it want?
-  test-gate <check-name> --before[=<commit>]              which tests failed already in that commit (default: where the last session began)? Runs in a temporary folder
   test-gate --mark-stale                                  invalidate every cached result
   test-gate init [--check=a,b] [--force]                    write ${CONFIG_FILE} from what the project declares
   test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]   for CI: fresh run, tests compared with the base, old tests on the new code
@@ -75,8 +72,6 @@ export function parseArgs(argv) {
     else if (a === "--mark-stale") out.markStale = true;
     else if (a === "--strict") out.strict = true;
     else if (a === "--allow-test-changes") out.allowTestChanges = true;
-    else if (a === "--before") out.before = "";
-    else if (a.startsWith("--before=")) out.before = a.slice("--before=".length);
     else if (a.startsWith("--base=")) out.base = a.slice("--base=".length);
     else if (a === "--run") out.run = true;
     else if (a === "--no-run") out.run = false;
@@ -141,18 +136,6 @@ function mustMakeSense(config, words, root) {
   if (names.length) return none;
   const below = foldersWith(root, CONFIG_FILE);
   return `there is no ${CONFIG_FILE} here or above, so no check is called "${first}", and it seems to be no program either.${below.length ? ` There is one in ${below.slice(0, 5).join(", ")}: go there, or name it with --cwd=<folder>.` : " Run: test-gate init"}`;
-}
-
-/** What a result of `--before` is worth, in words. @param {any} r @param {ReturnType<typeof lastSession>} session @param {string} name */
-function meaning(r, session, name) {
-  if (r.ok) return "everything passed in that commit: what fails now is new";
-  if (!r.completed) return `the run did not finish there (${r.reason}), so nothing can be compared`;
-  if (session && typeof session.counts[name] === "number") return "the check passed when the last session started, so what fails now is new, whatever this copy says";
-  if (r.doubts) return `this proves nothing, because in the copy ${r.doubts.join("; ")}. Tell the user which tests fail`;
-  if (!r.failing.length) return `the check failed there too (${r.reason}), but names no tests, so nothing can be compared`;
-  if (session?.head !== r.before) return "these tests failed in that commit already. The gate compares with the commit at which the session began, and this is another one";
-  if (session?.dirty) return "these tests failed in that commit already, but some files were changed and not committed when the session began, so this is no proof for the gate. Tell the user which tests fail";
-  return "these tests failed before the session already. If nothing else fails now, the gate accepts it although the check stays red: finish, and name them to the user";
 }
 
 /** @param {NodeJS.ReadStream} stream */
@@ -335,13 +318,6 @@ export async function main(argv, io = {}) {
       return 2;
     }
     const hint = mustMakeSense(around, args.positional, root);
-    if (args.before !== undefined) {
-      const session = lastSession(projectRoot);
-      const check = resolveCheck(config, args.positional);
-      const r = await runBefore({ root: projectRoot, config, check, ref: args.before || session?.head || "HEAD" });
-      stdout.write(JSON.stringify({ ...r, meaning: meaning(r, session, check.name) }) + "\n");
-      return r.completed ? 0 : 1;
-    }
     const result = await runCheck({
       root: projectRoot,
       config,

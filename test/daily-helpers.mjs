@@ -12,7 +12,7 @@ export const put = (d, name, text) => {
   fs.writeFileSync(path.join(d, name), text);
 };
 export const commit = (d) => (git(d, "add", "-A"), git(d, "commit", "-q", "-m", "work"));
-export const config = (stopGate = {}, more = {}) => JSON.stringify({ checks: { unit: { cmd: "node --test" } }, stopGate: { checks: ["unit"], ...stopGate }, ...more });
+export const config = (stopGate = {}, more = {}) => JSON.stringify({ checks: { unit: { cmd: "node --test --test-reporter=spec" } }, stopGate: { checks: ["unit"], ...stopGate }, ...more });
 const HEAD = `import { test } from "node:test";\nimport assert from "node:assert/strict";\n`;
 /** One test per name; a name that starts with "bad" fails. */
 export const suite = (...names) => HEAD + names.map((n) => `test("${n}", () => assert.equal("${n}".startsWith("bad"), false));\n`).join("");

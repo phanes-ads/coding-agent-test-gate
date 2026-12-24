@@ -10,86 +10,10 @@ import { detectChecks } from "../src/init.mjs";
 import { commit, config, dirs, git, project, put, start, stop, suite, unit } from "./daily-helpers.mjs";
 import { BIN, cleanup, runCli } from "./helpers.mjs";
 
-// Findings of a review: the copy for --before, the command line, logs, init.
+// Findings of a review: runs at the same time, the command line, logs, init.
 after(() => dirs.forEach(cleanup));
 
 const cmd = (command, stopGate = {}) => JSON.stringify({ checks: { unit: { cmd: command } }, stopGate: { checks: ["unit"], ...stopGate } });
-const PROOF = /still red, as it was before/;
-/** The agent does what the gate tells it, up to the last answer. */
-function finish(d) {
-  unit(d);
-  stop(d);
-  const before = unit(d, `--before=${git(d, "rev-parse", "HEAD")}`);
-  const end = stop(d, true);
-  return { before: before.json, end, says: end.reason ?? end.systemMessage };
-}
-
-/** A runner that prints what a tool would print. */
-const print = (text, code = 1) => `console.log(${JSON.stringify(text)}); process.exitCode = ${code};\n`;
-const spec = (...bad) => `✔ fine (1ms)\n${bad.map((b) => `✖ ${b} (1ms)\n`).join("")}ℹ tests 9\nℹ pass 1\nℹ fail `;
-
-test("an old commit that fails without naming a test accuses nobody", () => {
-  const d = project({ "test-gate.config.json": cmd("node print.mjs"), "print.mjs": "process.exitCode = 1;\n" });
-  start(d);
-  put(d, "print.mjs", print(spec("x") + "1\n"));
-  const { says } = finish(d);
-  assert.match(says, /without naming a test, so nothing can be compared/);
-  assert.doesNotMatch(says, /none of these failed/);
-});
-
-test("--before without a commit means the start of the session, and says so when it is another one", () => {
-  const d = project({ "lib.mjs": "1;\n" });
-  start(d);
-  const first = git(d, "rev-parse", "HEAD");
-  put(d, "b.test.mjs", suite("bad new"));
-  commit(d);
-  assert.equal(unit(d, "--before").json.before, first);
-  assert.match(unit(d, "--before=HEAD").json.meaning, /this is another one/);
-});
-
-test("a check that replaces node_modules does not break --before, and the real folder stays", () => {
-  const d = project({ "test-gate.config.json": cmd("node swap.mjs"), "swap.mjs": `import fs from "node:fs";\nfs.rmSync("node_modules/x", { recursive: true, force: true });\nfs.mkdirSync("node_modules/x");\nfs.writeFileSync("node_modules/x/i.js", "new");\nconsole.log("OK a");\n` });
-  put(d, "node_modules/x/i.js", "mine");
-  put(d, ".env", "A=1\n");
-  const r = unit(d, "--before=HEAD");
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(fs.readFileSync(path.join(d, "node_modules/x/i.js"), "utf8"), "mine");
-  assert.deepEqual(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith(`test-gate-before-`) && fs.existsSync(path.join(os.tmpdir(), f, "tree", "swap.mjs"))), []);
-});
-
-test("what a killed --before left behind is removed by the next one, without following its links", { timeout: 60_000 }, async () => {
-  const d = project({ "test-gate.config.json": cmd("node wait.mjs"), "wait.mjs": "setTimeout(() => {}, +(process.env.WAIT_MS ?? 0));\n" });
-  put(d, "node_modules/x/i.js", "mine");
-  const child = spawn(process.execPath, [BIN, "unit", "--before=HEAD"], { cwd: d, stdio: "ignore", env: { ...process.env, WAIT_MS: "20000" } });
-  const left = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith(`test-gate-before-${child.pid}-`));
-  while (!left().length || !fs.existsSync(path.join(os.tmpdir(), left()[0], "tree", "node_modules", "x"))) await new Promise((r) => setTimeout(r, 50));
-  const gone = new Promise((r) => child.on("exit", r));
-  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
-  else child.kill("SIGKILL");
-  await gone;
-  assert.equal(left().length, 1);
-  unit(d, "--before=HEAD");
-  assert.deepEqual(left(), []);
-  assert.equal(fs.readFileSync(path.join(d, "node_modules/x/i.js"), "utf8"), "mine");
-});
-
-test("the hook asks for the state before the session once, within the limit of the check, also when that runs out of time", () => {
-  const d = project({
-    "test-gate.config.json": JSON.stringify({ checks: { unit: { cmd: "node print.mjs", timeoutMs: 10000 } }, stopGate: { run: true } }),
-    "print.mjs": "setTimeout(() => {}, 90000);\n",
-  });
-  start(d);
-  put(d, "print.mjs", print(spec("x") + "1\n"));
-  const began = Date.now();
-  assert.equal(stop(d).decision, "block");
-  assert.ok(Date.now() - began < 60_000);
-  const at = () => Object.values(JSON.parse(fs.readFileSync(path.join(d, ".agent-logs", "last.json"), "utf8")).before)[0].finishedAt;
-  const first = at();
-  put(d, "x.txt", "2");
-  stop(d);
-  assert.equal(at(), first);
-});
-
 test("five that start in the same moment make one run, also when it fails", async () => {
   const d = project({ "test-gate.config.json": cmd("node slow.mjs"), "slow.mjs": 'import fs from "node:fs";\nfs.appendFileSync(process.env.COUNT_FILE, "x");\nsetTimeout(() => { console.log("FAIL a"); process.exitCode = 1; }, 8000);\n' });
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "count-"));
@@ -98,28 +22,6 @@ test("five that start in the same moment make one run, also when it fails", asyn
   const codes = await Promise.all(Array.from({ length: 5 }, () => new Promise((r) => spawn(process.execPath, [BIN, "unit"], { cwd: d, stdio: "ignore", env }).on("exit", r))));
   assert.deepEqual(codes, [1, 1, 1, 1, 1]);
   assert.equal(fs.readFileSync(env.COUNT_FILE, "utf8"), "x");
-});
-
-test("a worktree entered later: its old failures are recognised", () => {
-  const d = project({ "a.test.mjs": suite("one", "bad old") });
-  process.env.GIT_COMMITTER_DATE = "2024-01-01T12:00:00Z"; // a commit of the same second could belong to the session
-  git(d, "commit", "-q", "--amend", "--no-edit");
-  delete process.env.GIT_COMMITTER_DATE;
-  start(d);
-  const w = `${d}-wt`;
-  dirs.push(w);
-  git(d, "worktree", "add", "-q", "-b", "w", w);
-  put(w, "lib.mjs", "9;\n");
-  process.env.CLAUDE_PROJECT_DIR = d; // where the session was opened
-  try {
-    assert.equal(stop(w).decision, "block");
-    unit(w);
-    assert.match(stop(w, true).reason, /--before=/);
-    unit(w, "--before");
-    assert.match(stop(w, true).systemMessage, PROOF);
-  } finally {
-    delete process.env.CLAUDE_PROJECT_DIR;
-  }
 });
 
 test("commands that are no check run as before; only a slip of the finger is refused", () => {
@@ -172,4 +74,23 @@ test("init: a byte order mark, and a variable that is called test", () => {
 test("quotes of a program inside double quotes get no note", () => {
   const d = project({});
   assert.equal(runCli(d, [`node -e "const a = 'x'; console.log(a)"`]).json.note, undefined);
+});
+
+test("behind the mark of a run that died, several starts are still one run", async () => {
+  const d = project({ "test-gate.config.json": cmd("node slow.mjs"), "slow.mjs": 'import fs from "node:fs";\nfs.appendFileSync(process.env.COUNT_FILE, "x");\nsetTimeout(() => { console.log("FAIL a"); process.exitCode = 1; }, 8000);\n' });
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "count-"));
+  dirs.push(out);
+  const env = { ...process.env, COUNT_FILE: path.join(out, "count") };
+  const go = (...a) => new Promise((r) => spawn(process.execPath, [BIN, "unit", ...a], { cwd: d, stdio: "ignore", env }).on("exit", r));
+  const first = go();
+  const logs = path.join(d, ".agent-logs");
+  const mark = () => (fs.existsSync(logs) ? fs.readdirSync(logs).find((f) => f.startsWith("running-")) : undefined);
+  while (!mark() || !fs.existsSync(env.COUNT_FILE)) await new Promise((r) => setTimeout(r, 50));
+  const [file, text] = [path.join(logs, mark()), fs.readFileSync(path.join(logs, mark()), "utf8")];
+  await first;
+  fs.rmSync(path.join(logs, "last.json"));
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(text), pid: spawnSync(process.execPath, ["-e", ""]).pid }));
+  fs.writeFileSync(env.COUNT_FILE, "");
+  await Promise.all([go(), go(), go()]);
+  assert.equal(fs.readFileSync(env.COUNT_FILE, "utf8"), "x");
 });

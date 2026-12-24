@@ -85,12 +85,18 @@ function pruneLogs(dir, last, added) {
 /** A failing test's name without its duration or number. @param {string} line */
 export const label = (line) => line.replace(/\s*\([\d.]+\s*m?s\)/g, "").replace(/^not ok \d+/, "not ok").replace(/^\d+\) /, "").trim();
 
+/** Reports that do not say which test failed: TAP names only the outer group, two crates of cargo can use the same names. */
+const UNNAMED = new Set(["tap", "cargo"]);
+
 /** The same with its file, as far as the report names one: every suite that cannot load has the same title. @param {any} f @param {string} root */
 function testName(f, root) {
   const plain = (/** @type {string} */ s) => s.replace(/^file:\/\/\/?(?=[A-Za-z]:|\/)/, "").replace(/\\/g, "/");
-  const file = plain(String(f.location ?? "").replace(/(:\d+){1,2}$/, ""));
+  // Jest adds the time of a slow suite to its file, Go to a package
+  const file = plain(String(f.location ?? "").replace(/(:\d+){1,2}$/, "").replace(/\s*\([\d.]+ m?s\)$/, ""));
   const base = plain(root) + "/";
-  return label(f.line) + (file ? ` (${file.toLowerCase().startsWith(base.toLowerCase()) ? file.slice(base.length) : file})` : "");
+  // the message behind a pytest name can hold an address or a path that is another one in every run
+  const line = label(f.line).replace(/^((?:FAILED|ERROR) \S+) - .*$/, "$1").replace(/^(FAIL\t\S+)\t.*$/, "$1");
+  return (f.group ? `${line} [${f.group}]` : line) + (file ? ` (${file.toLowerCase().startsWith(base.toLowerCase()) ? file.slice(base.length) : file})` : "");
 }
 
 /** @param {string} logsDir @param {any} check */
@@ -111,6 +117,28 @@ function running(logsDir, check, treeHash) {
     // EPERM: it lives, but belongs to somebody else; then its result cannot be waited for either
     return null;
   }
+}
+
+/** Whose mark is this? @param {string} mark @param {string} treeHash @returns {"same" | "other" | "dead" | "new" | "gone"} "new": it is being written */
+function markState(mark, treeHash) {
+  let text;
+  let age;
+  try {
+    text = fs.readFileSync(mark, "utf8");
+    age = Date.now() - fs.statSync(mark).mtimeMs;
+  } catch {
+    return "gone";
+  }
+  let r;
+  try {
+    r = JSON.parse(text);
+    process.kill(r.pid, 0);
+  } catch (e) {
+    if (!r) return age < 2000 ? "new" : "dead";
+    if (/** @type {NodeJS.ErrnoException} */ (e).code !== "EPERM") return "dead";
+    return "other";
+  }
+  return r.treeHash === treeHash && Date.now() < r.startedAt + r.limit + 10_000 ? "same" : "other";
 }
 
 /** Seconds since the check was started on the current tree, when it is still running. @param {{root: string, config: import("./config.mjs").Config, check: any, treeHash: string}} args @returns {number | null} */
@@ -175,12 +203,15 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
   const pause = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
   // the same check on the same code is running already (the agent sent it to the background): wait for its result.
   // Creating the mark is the claim, so of several that start in the same moment only one runs
-  for (let tries = 0; !force && tries < 20; tries++) {
+  let claimed = false;
+  for (let tries = 0; !force && tries < 100; tries++) {
     const since = new Date().toISOString();
     let other = running(logsDir, check, treeHash);
     if (other && other.by !== by) break;
     if (other) {
+      const began = Date.now();
       while (other) {
+        if (timeoutMs && Date.now() - began > timeoutMs) throw new Error(`${check.name} is still running (started by another call); this call waited ${timeoutMs} ms for it`);
         await pause(200);
         other = running(logsDir, check, treeHash);
       }
@@ -191,25 +222,25 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
     }
     try {
       fs.writeFileSync(mark, own(), { flag: "wx" });
+      claimed = true;
       break;
     } catch {
-      let fresh = false;
-      try {
-        fresh = Date.now() - fs.statSync(mark).mtimeMs < 2000 && fs.readFileSync(mark, "utf8") === "";
-      } catch {
-        // gone meanwhile
-      }
-      if (fresh || running(logsDir, check, treeHash)) {
-        await pause(20); // somebody was faster
-        continue;
-      }
-      break; // left by a run that died, or by one on other code: taken over below
+      // judged by one single reading: the file can change between two
+      const state = markState(mark, treeHash);
+      if (state === "dead") {
+        // whoever removes it still has to claim it like everybody else
+        withLock(mark, () => markState(mark, treeHash) === "dead" && fs.rmSync(mark, { force: true }));
+      } else if (state === "other") {
+        break; // a run on other code: taken over below
+      } else await pause(20); // somebody was faster, or it is gone meanwhile
     }
   }
-  try {
-    fs.writeFileSync(mark, own());
-  } catch {
-    // nobody can wait for this run then
+  if (!claimed) {
+    try {
+      fs.writeFileSync(mark, own());
+    } catch {
+      // nobody can wait for this run then
+    }
   }
 
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
@@ -308,7 +339,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         ...(ruleOf(check) ? { rule: ruleOf(check) } : {}),
         ...(by ? { by } : {}),
         // the names of the failing tests, signed: with them the gate can tell old failures from new ones
-        ...(!verdict.ok && verdict.format && !timedOut && !signal && verdict.failures.length ? { failing: verdict.failures.map((/** @type {any} */ f) => testName(f, root)) } : {}),
+        ...(!verdict.ok && verdict.format && !UNNAMED.has(verdict.format) && !timedOut && !signal && verdict.failures.length ? { failing: verdict.failures.map((/** @type {any} */ f) => testName(f, root)) } : {}),
         ...(verdict.ok && head ? { head } : {}),
         cached: false,
       };
@@ -383,33 +414,8 @@ export function lastResult({ root, config, check }) {
   return ownResult(readLast(lastPath), keyOf(check)) ?? null;
 }
 
-/** Keeps what a check said about the code of an earlier commit. @param {{root: string, config: import("./config.mjs").Config, check: any, commit: string, result: any, doubts?: string[]}} args `doubts`: why a failure there can come from the copy */
-export function storeBefore({ root, config, check, commit, result, doubts = [] }) {
-  const { logsDir, lastPath } = paths(config, root);
-  makeLogsDir(logsDir);
-  /** @type {any} */
-  const entry = { command: check.cmd, name: check.name, before: commit, treeHash: `before ${commit}`, ok: result.ok, reason: result.reason, exitCode: result.exitCode, format: result.format, counts: result.counts, completed: result.completed, finishedAt: result.finishedAt, ...(ruleOf(check) ? { rule: ruleOf(check) } : {}), failing: result.failing ?? [], ...(doubts.length ? { doubts } : {}) };
-  entry.sig = sign(entry);
-  if (entry.sig === undefined) entry.unsigned = true;
-  const r = withLock(lastPath, () => {
-    const last = readLast(lastPath);
-    last.before = { ...last.before, [keyOf(check)]: entry };
-    writeLast(lastPath, last);
-  });
-  if (!r.locked) throw new Error(`another process holds ${lastPath}.lock; nothing was stored, try again`);
-  const { sig: _sig, ...shown } = entry;
-  return shown;
-}
-
-/** What `storeBefore` kept for this commit, also a run that hit its time limit; null when there is nothing that can be trusted. @param {{root: string, config: import("./config.mjs").Config, check: any, commit: string, allowUnsigned?: boolean}} args @returns {any} */
-export function readBefore({ root, config, check, commit, allowUnsigned = false }) {
-  const all = readLast(paths(config, root).lastPath).before;
-  const e = all && Object.hasOwn(all, keyOf(check)) ? all[keyOf(check)] : null;
-  return e && e.treeHash === `before ${commit}` && e.rule === ruleOf(check) && Array.isArray(e.failing) && verify(e, allowUnsigned) ? e : null;
-}
-
 /** The part of a failed result that is compared. @param {any} e */
-export const comparable = (e) => ({ failing: e.failing, ok: e.counts?.ok ?? 0, fail: e.counts?.fail ?? 0, exitCode: e.exitCode ?? null });
+const comparable = (e) => ({ failing: e.failing, ok: e.counts?.ok ?? 0, fail: e.counts?.fail ?? 0, exitCode: e.exitCode ?? null });
 
 /** What failed in the last run, when that run judged exactly this tree and can be trusted. @param {{root: string, config: import("./config.mjs").Config, check: any, treeHash: string, allowUnsigned?: boolean}} args @returns {import("./baseline.mjs").Red | null} */
 export function failingNow({ root, config, check, treeHash, allowUnsigned = false }) {

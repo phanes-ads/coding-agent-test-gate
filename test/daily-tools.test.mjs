@@ -244,7 +244,7 @@ test("doctor: no config, no session yet, working", () => {
   unit(d);
   const r = runCli(d, ["doctor"]);
   assert.equal(r.status, 0, r.stdout);
-  assert.match(r.stdout, /unit \(required\): node --test - passed on exactly this code/);
+  assert.match(r.stdout, /unit \(required\): node --test .*- passed on exactly this code/);
   assert.match(r.stdout, /hook {6}claude: /);
   assert.match(r.stdout, /last saw a session here just now/);
   fs.rmSync(path.join(d, "test-gate.config.json"));

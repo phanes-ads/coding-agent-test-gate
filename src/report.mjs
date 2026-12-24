@@ -2,7 +2,7 @@
 // Many tests can fail for one reason: the full evidence of 173 failures is hundreds of kilobytes, which is exactly what
 // the agent was to be spared. The report has a budget; everything that does not fit stays in the log.
 
-/** @typedef {{line: string, context: string[], location?: string}} Failure */
+/** @typedef {{line: string, context: string[], location?: string, group?: string}} Failure */
 
 const FRAME_NOISE = /^\s*at .*(node:|node_modules)|^\s*at process\.|^\s*-{4,}\s*$/;
 const TELLING = /^E {3}|^>|\b\w*(Error|Exception|Panic)\b|\b(expected|actual|received|got|left|right|panicked)\b|!==|^\s*[-+] /i;
