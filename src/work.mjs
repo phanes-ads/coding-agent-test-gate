@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { baselinePath, sessionsIn } from "./baseline.mjs";
-import { lastResult } from "./run.mjs";
+import { recentRuns } from "./run.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
 
 /**
@@ -15,13 +15,14 @@ import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
  *
  * @typedef {Object} Note
  * @property {number} at            when, in ms
- * @property {"edit" | "shell" | "run" | "commit" | "load" | "other" | "end"} kind   an edit tool, a shell command that may write, a check run
- *                                  through test-gate, `git add` and `git commit`, a skill (its own commands run while
+ * @property {"edit" | "shell" | "run" | "commit" | "push" | "load" | "other" | "end"} kind   an edit tool, a shell command that may write, a check run
+ *                                  through test-gate, `git add` and `git commit`, `git push`, a skill (its own commands run while
  *                                  it is read, what the agent does with it is noted by itself), or a tool whose effects nobody can see here (MCP servers, subagents); "end": the call with this id has returned
  * @property {string[]} [files]     what an edit tool writes, absolute
  * @property {string} [cwd]
  * @property {string} [id]           the call it belongs to
  * @property {string[]} [checks]     the checks a run names
+ * @property {string[]} [folders]    the projects it names with --cwd, absolute
  * @property {string} [closing]      a shell command that ends with a run of this check, after everything else in it is done
  * @property {boolean} [ok]          "end": it returned without an error
  * @property {boolean} [lasting]    it can still be writing after the call has returned
@@ -42,18 +43,36 @@ const READS = new RegExp(
   "i",
 );
 /** A named check, or a question about one. Not `test-gate "any command"`, and nothing that sets the gate up. */
-const RUNS = /^\s*(?:node\s+\S*test-gate\.mjs|test-gate)(?:\s+--(?:status|force|timeout=\d+))*\s+(?!(?:init|hook|ci)\s*$)([\w:-]+)(?:\s+--(?:force|status|timeout=\d+))*\s*$/;
+const RUNS = /^\s*(?:node\s+\S*test-gate\.mjs|test-gate)(?:\s+--(?:status|force|timeout=\d+|cwd=\S+))*\s+(?!(?:init|hook|ci)\s*$)([\w:-]+)(?:\s+--(?:force|status|timeout=\d+|cwd=\S+))*\s*$/;
 /** Stores what is there; only a commit hook can change files on the way. */
 const COMMITS = /^\s*git(\s+-C\s+\S+)?\s+(add|commit)(?=\s|$)/;
+/** Runs one hook at most, `pre-push`. Not with an option that names a program for the other side. */
+const PUSHES = /^\s*git(\s+-C\s+\S+)?\s+push(?=\s|$)(?!.*\s--(rec|ex))/;
 const QUIET = /\d?>>?\s*(\/dev\/null|\$null)(?=$|[\s;|&)])|\d?>&\d(?=$|[\s;|&)])/gi;
 const BACKGROUND = /(^|[^&>|])&(?![&>\d])|\b(nohup|setsid|disown|start-process|start-job|start-threadjob|schtasks|crontab|at\s+now)\b|(^|[\s;&|])start\s/i;
 
+/** Spaces and brackets of a quoted path, so that it stays one word without its quotes. */
+const KEPT = [" ", "(", ")"];
 /**
- * What a command line does at most: read, run named checks, commit, or write. In doubt it writes.
- * @param {string} command @param {boolean} powershell @param {string[]} [checks] collects the names of the checks it runs
- * @returns {"read" | "run" | "commit" | "write"}
+ * The gate prints its own command with quoted paths. Only plain characters are taken out of the quotes: nothing between
+ * them could be a command, even if these quotes in truth close one text and open the next.
+ * @param {string} command
  */
-export function shellKind(command, powershell, checks) {
+const unquoted = (command) =>
+  command.replace(/(\bnode\s+|\s--cwd=)"([\w .:/\\~()+@-]+)"(?=$|[\s;|&)])/g, (all, before, file) =>
+    before.startsWith("node") && !/test-gate\.mjs$/.test(file) ? all : before + file.replaceAll("\\", "/").replace(/[ ()]/g, (/** @type {string} */ c) => String.fromCharCode(0xe000 + KEPT.indexOf(c))),
+  );
+/** @param {string} file */
+const requoted = (file) => file.replace(/[\ue000-\ue002]/g, (c) => KEPT[c.charCodeAt(0) - 0xe000]);
+
+/**
+ * What a command line does at most: read, run named checks, commit, push, or write. In doubt it writes.
+ * @param {string} line @param {boolean} powershell @param {string[]} [checks] collects the names of the checks it runs
+ * @param {string[]} [folders] collects the projects they are run in, where the command names one
+ * @returns {"read" | "run" | "commit" | "push" | "write"}
+ */
+export function shellKind(line, powershell, checks, folders) {
+  const command = unquoted(line);
   // a script block can hold any program, and brackets any method
   if (powershell && /[{}()]|\]\s*::/.test(command)) return "write";
   // a quote in a comment, or an escaped one in $'...', would hide what comes after it
@@ -64,16 +83,18 @@ export function shellKind(command, powershell, checks) {
   } catch {
     return "write";
   }
-  let kind = /** @type {"read" | "run" | "commit"} */ ("read");
+  let kind = /** @type {"read" | "run" | "commit" | "push"} */ ("read");
   for (const part of parts) {
     const plain = part.replace(QUIET, " ").replaceAll(QUOTED_WRITE, " ");
     if (/[<>]\(|>/.test(plain)) return "write";
     for (const p of plain.split("|")) {
-      if (COMMITS.test(p)) kind = "commit";
+      if (PUSHES.test(p)) kind = "push"; // its rule holds for a commit as well
+      else if (COMMITS.test(p)) kind = kind === "push" ? kind : "commit";
       else if (RUNS.test(p)) {
         if (/\s--status(?=\s|$)/.test(p)) continue; // only asks
         checks?.push(/** @type {RegExpMatchArray} */ (p.match(RUNS))[1]);
-        kind = kind === "commit" ? kind : "run";
+        for (const m of p.matchAll(/\s--cwd=(\S+)/g)) folders?.push(requoted(m[1]));
+        if (kind === "read") kind = "run";
       }
       else if (!READS.test(p)) return "write";
     }
@@ -83,17 +104,21 @@ export function shellKind(command, powershell, checks) {
 
 /**
  * "Write, then test" in one command: the check it ends with, when nothing else in it can still be running by then.
- * @param {string} command @param {boolean} powershell @returns {string | undefined}
+ * @param {string} line @param {boolean} powershell @returns {string | undefined}
  */
-export function closingCheck(command, powershell) {
+export function closingCheck(line, powershell) {
+  const command = unquoted(line);
   if (BACKGROUND.test(command.replace(QUIET, " "))) return undefined;
   // words that can end the command, or skip its last part, and still report success. In doubt also inside of a text
   if (/\|\||#|\b(exit|return|exec|set|trap|throw|break|goto)\b/i.test(command)) return undefined;
   try {
-    const last = commandsIn(command, powershell, () => undefined).at(-1)?.trim();
+    const parts = commandsIn(command, powershell, () => undefined);
+    const last = parts.at(-1)?.trim();
+    // named once, or an earlier run in the same command could speak for the last one
+    if (parts.flatMap((p) => p.replace(QUIET, " ").split("|")).filter((p) => RUNS.test(p)).length !== 1) return undefined;
     if (!last || !command.trim().endsWith(last)) return undefined;
     const [run, ...after] = last.replace(QUIET, " ").split("|");
-    return after.every((p) => READS.test(p) && !/[<>]/.test(p)) ? run.match(RUNS)?.[1] : undefined;
+    return !/\s--status(?=\s|$)/.test(run) && after.every((p) => READS.test(p) && !/[<>]/.test(p)) ? run.match(RUNS)?.[1] : undefined;
   } catch {
     return undefined;
   }
@@ -113,9 +138,11 @@ export function noteCall(input) {
   else if ((input.tool_name === "Bash" || input.tool_name === "PowerShell") && typeof command === "string") {
     /** @type {string[]} */
     const checks = [];
-    const kind = shellKind(command, input.tool_name === "PowerShell", checks);
+    /** @type {string[]} */
+    const folders = [];
+    const kind = shellKind(command, input.tool_name === "PowerShell", checks, folders);
     if (kind === "read") return;
-    note = { at: note.at, kind: kind === "write" ? "shell" : kind, cwd, ...(checks.length ? { checks } : {}) };
+    note = { at: note.at, kind: kind === "write" ? "shell" : kind, cwd, ...(checks.length ? { checks } : {}), ...(folders.length ? { folders: folders.map((f) => path.resolve(cwd, f)) } : {}) };
     const closing = kind === "write" ? closingCheck(command, input.tool_name === "PowerShell") : undefined;
     if (input.tool_input.run_in_background === true || BACKGROUND.test(command.replace(QUIET, " "))) note.lasting = true;
     else if (closing) note.closing = closing;
@@ -182,11 +209,14 @@ function below(root, file) {
 /** @param {string} root @param {string[]} args */
 const git = (root, args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 
-/** Can a commit run a program here that changes files? In doubt yes. @param {string} root */
-function commitHooks(root) {
+/** Is this the pre-push hook that test-gate writes, and nothing more? It only looks at results. @param {string} file */
+const managed = (file) => /^#!\/bin\/sh\n# test-gate managed pre-push gate\nexec [^\n;|&`$]* hook pre-push[^\n;|&`$]*\n$/.test(fs.readFileSync(file, "utf8"));
+
+/** Can a commit, or a push, run a program here that changes files? In doubt yes. @param {string} root @param {boolean} push */
+function gitHooks(root, push) {
   try {
     const dir = path.resolve(root, git(root, ["rev-parse", "--git-path", "hooks"]));
-    if (fs.existsSync(dir) && fs.readdirSync(dir).some((f) => f !== "pre-push" && !f.endsWith(".sample"))) return true;
+    if (fs.existsSync(dir) && fs.readdirSync(dir).some((f) => !f.endsWith(".sample") && (f !== "pre-push" || (push && !managed(path.join(dir, f)))))) return true;
     // newer versions of git also read hooks from the settings
     return /^hook\./im.test(git(root, ["config", "--list", "--name-only"]));
   } catch {
@@ -229,11 +259,16 @@ export function sharedWork(root, sessionId, baseline, config) {
     const e = n.id === undefined ? undefined : of.get(n.id);
     return e && !e.lasting ? e.at : Infinity;
   };
-  /** Did another session run a command between these moments? @param {number} from @param {number} to */
+  /**
+   * Can another session have started a check between these moments? Subagents are noted by their own commands, and a session
+   * that has been silent for hours is over: its last command may never have been noted as returned.
+   * @param {number} from @param {number} to
+   */
   const company = (from, to) =>
     theirs.some((notes) => {
       const of = new Map(notes.filter((n) => n.kind === "end").map((n) => [n.id, n]));
-      return notes.some((n) => n.kind !== "end" && n.kind !== "edit" && n.at <= to && (n.lasting || ended(n, of) >= from));
+      if (Math.max(0, ...notes.map((n) => n.at)) < from - 6 * 3600_000) return false;
+      return notes.some((n) => (n.kind === "run" || n.kind === "shell") && n.at <= to && (n.lasting || ended(n, of) >= from));
     });
   /**
    * Can this call have changed a file after the pass of `name` that began at `ms`?
@@ -241,17 +276,23 @@ export function sharedWork(root, sessionId, baseline, config) {
    */
   const late = (n, name, ms, runs) => {
     if (n.lasting) return true;
-    if (n.closing === name) {
-      // the command succeeded, so it did reach the check at its end. Every run meanwhile was a pass, and nobody else can have
-      // started one of them: the last one is that check, and nothing in the command came after it
-      const inside = runs.filter((r) => r.from >= n.at && r.to <= ended(n));
-      if (ended(n) !== Infinity && ends.get(n.id)?.ok && !company(n.at, ended(n)) && inside.length && inside.every((r) => r.ok) && ms >= Math.max(...inside.map((r) => r.from))) return false;
-    }
     if (n.kind === "edit") return n.at > ms; // and by the time of the file, below
+    if (ended(n) < ms) return false;
+    // a check of another project is a command like any other
+    const here = (n.folders ?? []).every((f) => real(f) === top);
+    if (n.closing === name && here) {
+      // the command succeeded, so it did reach the check at its end, and nothing in it came after that. The only run
+      // meanwhile was a pass that nobody else can have started: it is that check
+      const inside = runs.filter((r) => r.from >= n.at && r.to <= ended(n));
+      if (ended(n) !== Infinity && ends.get(n.id)?.ok && !company(n.at, ended(n)) && inside.length === 1 && inside[0].ok && ms >= inside[0].from) return false;
+    }
+    const known = here && (n.checks ?? []).every((c) => Object.hasOwn(config.checks, c));
     // what a check changed is known from its result. One that was stopped half way leaves none. Any other name is a command
-    if (n.kind === "run") return (n.checks ?? []).some((c) => !Object.hasOwn(config.checks, c) || (!(ended(n) !== Infinity && ends.get(n.id)?.ok) && !(Date.parse(lastResult({ root, config, check: { ...config.checks[c], name: c } })?.finishedAt ?? "") > n.at)));
-    if (n.kind === "commit") return ended(n) >= ms && (mine.some((m) => m.kind === "shell" || m.kind === "load") || commitHooks(root) || (n.checks ?? []).some((c) => !Object.hasOwn(config.checks, c)));
-    return ended(n) >= ms;
+    // A later run cannot speak for it: it does not know what the first one wrote
+    const complete = () => ended(n) !== Infinity && (ends.get(n.id)?.ok || (n.checks ?? []).every((c) => recentRuns(root, config, c).some((r) => r.from >= n.at && r.to <= ended(n))));
+    if (n.kind === "run") return !known || !complete();
+    if (n.kind === "commit" || n.kind === "push") return !known || !complete() || gitHooks(root, n.kind === "push");
+    return true;
   };
   const theirs = sessionsIn(root)
     .filter((id) => notesPath(id) !== notesPath(sessionId))
@@ -278,8 +319,9 @@ export function sharedWork(root, sessionId, baseline, config) {
       mine.flatMap((n) => n.files ?? []).every((f) => {
         try {
           return fs.statSync(f).mtimeMs < ms;
-        } catch {
-          return false;
+        } catch (e) {
+          // gone again: whatever removed it has a note of its own
+          return /** @type {NodeJS.ErrnoException} */ (e).code === "ENOENT";
         }
       }),
   };

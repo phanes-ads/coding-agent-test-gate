@@ -254,7 +254,7 @@ The one-line form needs Claude Code 2.1.275. Before that: `/plugin marketplace a
   - a session whose checks passed before the other one changed something finishes, with the same notice (not in strict mode, which wants a pass for the current state);
   - otherwise it is asked for the checks as usual, but the message names the files of the other session and says that they are not its to repair. When the checks still fail, it may finish, and you are told where the failures can come from (in strict mode it stays held).
 
-  Only provable cases are excused. Both sessions need the plugin. A command that is not plainly harmless counts as a change, also when it was still running while the checks passed. After an MCP tool, a subagent or a background command, and after a commit where git has commit hooks, no earlier pass is taken over; changes made by you, an editor or another agent are not recognised. The notes hold file paths, the kind of call and the names given to `test-gate`, not the command itself, and stay in `~/.test-gate/`.
+  Only provable cases are excused. Both sessions need the plugin. A command that is not plainly harmless counts as a change, also when it was still running while the checks passed. After an MCP tool, a subagent or a background command, and after a commit or push where git has hooks of its own, no earlier pass is taken over; changes made by you, an editor or another agent are not recognised. The notes hold file paths, the kind of call and the names given to `test-gate`, not the command itself, and stay in `~/.test-gate/`.
 - A team can propose it to everyone who opens the project. Put this into the project's `.claude/settings.json`; each person still installs it once:
 
   ```json
