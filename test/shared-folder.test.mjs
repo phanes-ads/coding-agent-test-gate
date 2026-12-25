@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { closingCheck, shellKind } from "../src/work.mjs";
+import { closingCheck, foldersOf, shellKind } from "../src/work.mjs";
 
 // Two sessions of the Claude Code plugin in one folder. Every hook runs as hooks.json says.
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -256,7 +256,7 @@ test("shared folder: what a shell command does at most", () => {
     run: ["test-gate unit", 'node "C:/x/bin/test-gate.mjs" unit --force', "cd web && test-gate unit; git status", "test-gate unit --cwd=../b", 'node "C:/Users/Jan (x86) Kowalski/p/bin/test-gate.mjs" unit --cwd="C:/my app" 2>&1 | tail -3', 'node "C:\\Users\\Jan Kowalski\\bin\\test-gate.mjs" unit'],
     commit: ["git add -A && git commit -m 'x'", "git commit -m \"$(cat <<'EOF'\nfix > it\nEOF\n)\"", "test-gate unit && git commit -am x"],
     push: ["git push", "git add -A && git commit -m x && git push -u origin HEAD 2>&1 | tail -2", "git push && git commit -am x"],
-    write: ["echo x > a", "cat a | tee b", "sed -i s/a/b/ x", "sed -n '1w out' x", "npm test", "node x.js", "git checkout .", "git stash", "git branch -D x", "git diff --output=x", "find . -delete", "find . -exec rm {} +", "sort -o a a", "rm a", "echo $(rm a)", "cat <(rm a)", "test-gate 'npm run fix'", "test-gate init", "test-gate ./fix.sh", "ls; touch a", "ls & rm a", "X=1 node a", "eval 'rm a'", "xargs rm < list", "git log | sh", "awk 'BEGIN{system(\"rm a\")}'", "cat <<EOF | sh\nrm a\nEOF", "git add . > x", "cat a # let's see\nsed -i 's/a/b/' a", "echo $'it\\'s'; rm a; echo 'x'", "sed -n 1,5p -i a", "tree -o a", "git diff --outp=a", "sort --outpu=a a", "echo x >&2a", "git push --exec=./x ../b", "git push --receive-pack=./x ../b", "git push > a", 'echo "node "; rm a; "/test-gate.mjs" unit', 'node "x y/fix.mjs" unit', 'node "$(rm a)/test-gate.mjs" unit', 'node "a b/test-gate.mjs" unit; rm a'],
+    write: ["echo x > a", "cat a | tee b", "sed -i s/a/b/ x", "sed -n '1w out' x", "npm test", "node x.js", "git checkout .", "git stash", "git branch -D x", "git diff --output=x", "find . -delete", "find . -exec rm {} +", "sort -o a a", "rm a", "echo $(rm a)", "cat <(rm a)", "test-gate 'npm run fix'", "test-gate init", "test-gate ./fix.sh", "ls; touch a", "ls & rm a", "X=1 node a", "eval 'rm a'", "xargs rm < list", "git log | sh", "awk 'BEGIN{system(\"rm a\")}'", "cat <<EOF | sh\nrm a\nEOF", "git add . > x", "cat a # let's see\nsed -i 's/a/b/' a", "echo $'it\\'s'; rm a; echo 'x'", "sed -n 1,5p -i a", "tree -o a", "git diff --outp=a", "sort --outpu=a a", "echo x >&2a", "git push --exec=./x ../b", "git push --e=./x ../b", "git push ext::x", "git push --receive-pack=./x ../b", "git push > a", 'echo "node "; rm a; "/test-gate.mjs" unit', 'node "x y/fix.mjs" unit', 'node "$(rm a)/test-gate.mjs" unit', 'node "a b/test-gate.mjs" unit; rm a'],
   };
   for (const [kind, list] of Object.entries(kinds)) for (const c of list) assert.equal(shellKind(c, false), kind, c);
   for (const c of ["Get-Content a | Select-Object -First 5", "Get-ChildItem src", "test-path a 2>$null"]) assert.equal(shellKind(c, true), "read", c);
@@ -497,4 +497,61 @@ test("shared folder: a check named with --cwd counts for that project only", (t)
     if (here) allowed(p.stop("A"));
     else blocked(p.stop("A"));
   }
+});
+
+test("shared folder: where a command runs its checks and commits", () => {
+  const at = path.resolve("/w/p");
+  const of = (c) => foldersOf(c, false, at)?.map((f) => path.relative(at, f).replaceAll("\\", "/")) ?? null;
+  assert.deepEqual(of("test-gate unit && git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\""), [""]);
+  assert.deepEqual(of("cd web && cd .. && test-gate unit"), [""]);
+  assert.deepEqual(of("cd ../o && test-gate fmt; git push"), ["../o"]);
+  assert.deepEqual(of("git -C ../o push; git commit -m x; test-gate unit --cwd=../q"), ["../o", "", "../q"]);
+  assert.deepEqual(of("cd 'my app' && git push"), ["my app"]);
+  assert.deepEqual(of("npm ls"), []);
+  for (const c of ["(cd web); cd ../o; git push", "cd - && git push", "cd $D && git push", "cd ~/x && git push", "cd && git push", "popd; git push", "cd x | cat; git push"]) assert.equal(of(c), null, c);
+  if (process.platform === "win32") assert.deepEqual(foldersOf("cd /c/w/p && git push", false, at), ["c:\\w\\p"]);
+});
+
+test("shared folder: a check, a commit or a push in another project is a command like any other", (t) => {
+  for (const [command, fine] of [["cd sub && test-gate unit && git push", true], ["cd ../o && git push", false], ["git -C ../o push", false], ["git -C ../o commit -m x", false], ["cd ../o && test-gate unit", false], ["cd nested && test-gate unit", false]]) {
+    const p = project(t);
+    fs.mkdirSync(path.join(p.root, "sub"));
+    fs.mkdirSync(path.join(p.root, "nested"));
+    p.put("nested/test-gate.config.json", '{"checks":{"unit":{"cmd":"node x.js"}}}');
+    fs.mkdirSync(path.join(p.top, "o"));
+    execFileSync("git", ["init", "-q"], { cwd: path.join(p.top, "o") });
+    two(p);
+    p.edit("A", "b.mjs", "export const b = 2;\n");
+    assert.equal(p.unit("A"), 0);
+    p.bash("A", command);
+    p.edit("B", "c.mjs", "1;\n");
+    if (fine) allowed(p.stop("A"));
+    else blocked(p.stop("A"));
+  }
+});
+
+test("shared folder: a check that the other session ran meanwhile does not speak for one of this session", (t) => {
+  const p = project(t);
+  p.put("fmt.mjs", "");
+  p.put("test-gate.config.json", FMT);
+  two(p);
+  // the closing check never ran and a pipe hid it; the other session tested and committed in one command
+  const c = p.before("A", "Bash", { command: "node gen.js; test-gate unit 2>&1 | tail -3" });
+  const other = p.before("B", "Bash", { command: "test-gate unit && git commit -am x" });
+  assert.equal(cli(p, "unit"), 0);
+  other.end(GOOD_END);
+  p.put("a.mjs", 'export const n = "x";\n');
+  c.end(GOOD_END);
+  p.edit("B", "c.mjs", "1;\n");
+  blocked(p.stop("A"));
+  p.put("a.mjs", "export const n = 1;\n");
+  assert.equal(p.unit("A"), 0);
+  const stopped = p.before("A", "Bash", { command: "test-gate fmt" });
+  p.put("a.mjs", 'export const n = "x";\n');
+  const whole = p.before("B", "Bash", { command: "test-gate fmt" });
+  assert.equal(cli(p, "fmt"), 0);
+  whole.end(GOOD_END);
+  stopped.end({}, "PostToolUseFailure");
+  p.edit("B", "c.mjs", "2;\n");
+  blocked(p.stop("A"));
 });

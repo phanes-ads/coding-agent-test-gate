@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { baselinePath, sessionsIn } from "./baseline.mjs";
+import { CONFIG_FILE } from "./config.mjs";
 import { recentRuns } from "./run.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
 
@@ -22,7 +23,7 @@ import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
  * @property {string} [cwd]
  * @property {string} [id]           the call it belongs to
  * @property {string[]} [checks]     the checks a run names
- * @property {string[]} [folders]    the projects it names with --cwd, absolute
+ * @property {string[]} [folders]    where its checks, commits and pushes run, absolute
  * @property {string} [closing]      a shell command that ends with a run of this check, after everything else in it is done
  * @property {boolean} [ok]          "end": it returned without an error
  * @property {boolean} [lasting]    it can still be writing after the call has returned
@@ -47,7 +48,7 @@ const RUNS = /^\s*(?:node\s+\S*test-gate\.mjs|test-gate)(?:\s+--(?:status|force|
 /** Stores what is there; only a commit hook can change files on the way. */
 const COMMITS = /^\s*git(\s+-C\s+\S+)?\s+(add|commit)(?=\s|$)/;
 /** Runs one hook at most, `pre-push`. Not with an option that names a program for the other side. */
-const PUSHES = /^\s*git(\s+-C\s+\S+)?\s+push(?=\s|$)(?!.*\s--(rec|ex))/;
+const PUSHES = /^\s*git(\s+-C\s+\S+)?\s+push(?=\s|$)(?!.*(\s--[re]|::))/;
 const QUIET = /\d?>>?\s*(\/dev\/null|\$null)(?=$|[\s;|&)])|\d?>&\d(?=$|[\s;|&)])/gi;
 const BACKGROUND = /(^|[^&>|])&(?![&>\d])|\b(nohup|setsid|disown|start-process|start-job|start-threadjob|schtasks|crontab|at\s+now)\b|(^|[\s;&|])start\s/i;
 
@@ -68,10 +69,9 @@ const requoted = (file) => file.replace(/[\ue000-\ue002]/g, (c) => KEPT[c.charCo
 /**
  * What a command line does at most: read, run named checks, commit, push, or write. In doubt it writes.
  * @param {string} line @param {boolean} powershell @param {string[]} [checks] collects the names of the checks it runs
- * @param {string[]} [folders] collects the projects they are run in, where the command names one
  * @returns {"read" | "run" | "commit" | "push" | "write"}
  */
-export function shellKind(line, powershell, checks, folders) {
+export function shellKind(line, powershell, checks) {
   const command = unquoted(line);
   // a script block can hold any program, and brackets any method
   if (powershell && /[{}()]|\]\s*::/.test(command)) return "write";
@@ -93,13 +93,50 @@ export function shellKind(line, powershell, checks, folders) {
       else if (RUNS.test(p)) {
         if (/\s--status(?=\s|$)/.test(p)) continue; // only asks
         checks?.push(/** @type {RegExpMatchArray} */ (p.match(RUNS))[1]);
-        for (const m of p.matchAll(/\s--cwd=(\S+)/g)) folders?.push(requoted(m[1]));
         if (kind === "read") kind = "run";
       }
       else if (!READS.test(p)) return "write";
     }
   }
   return kind;
+}
+
+const MOVES = /^\s*(cd|chdir|sl|pushd|popd|(set|push|pop)-location)(?=\s|$)/i;
+
+/**
+ * The folders in which a command runs its checks, commits and pushes. Null when that cannot be read from it.
+ * @param {string} line @param {boolean} powershell @param {string} cwd @returns {string[] | null}
+ */
+export function foldersOf(line, powershell, cwd) {
+  const command = unquoted(line);
+  // a move inside of brackets ends with them
+  if (/\([^]*(^|[\s;&|(])(cd|chdir|sl|pushd|popd|(set|push|pop)-location)(?=\s|$)/i.test(command)) return null;
+  // Git Bash writes C:\x as /c/x
+  const to = (/** @type {string} */ from, /** @type {string} */ dir) => path.resolve(from, process.platform === "win32" ? dir.replace(/^\/([a-z])(?=\/|$)/i, "$1:/") : dir);
+  /** @type {string[]} */
+  const out = [];
+  let at = cwd;
+  try {
+    for (const part of commandsIn(command, powershell, () => undefined)) {
+      const piped = part.replace(QUIET, " ").split("|");
+      for (const p of piped) {
+        if (MOVES.test(p)) {
+          const dir = p.replace(MOVES, "").trim();
+          if (piped.length > 1 || !dir || /^[-~]|[$`*?]/.test(dir)) return null;
+          at = to(at, dir);
+        } else if (RUNS.test(p)) {
+          const named = [...p.matchAll(/\s--cwd=(\S+)/g)].map((m) => to(at, requoted(m[1])));
+          out.push(...(named.length ? named : [at]));
+        } else if (COMMITS.test(p) || PUSHES.test(p)) {
+          const named = p.match(/^\s*git\s+-C\s+(\S+)/)?.[1];
+          out.push(named ? to(at, named) : at);
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  return [...new Set(out)];
 }
 
 /**
@@ -138,12 +175,12 @@ export function noteCall(input) {
   else if ((input.tool_name === "Bash" || input.tool_name === "PowerShell") && typeof command === "string") {
     /** @type {string[]} */
     const checks = [];
-    /** @type {string[]} */
-    const folders = [];
-    const kind = shellKind(command, input.tool_name === "PowerShell", checks, folders);
+    const powershell = input.tool_name === "PowerShell";
+    const kind = shellKind(command, powershell, checks);
     if (kind === "read") return;
-    note = { at: note.at, kind: kind === "write" ? "shell" : kind, cwd, ...(checks.length ? { checks } : {}), ...(folders.length ? { folders: folders.map((f) => path.resolve(cwd, f)) } : {}) };
-    const closing = kind === "write" ? closingCheck(command, input.tool_name === "PowerShell") : undefined;
+    const folders = foldersOf(command, powershell, cwd);
+    note = { at: note.at, kind: kind === "write" || !folders ? "shell" : kind, cwd, ...(checks.length ? { checks } : {}), ...(folders?.length ? { folders } : {}) };
+    const closing = kind === "write" && folders ? closingCheck(command, powershell) : undefined;
     if (input.tool_input.run_in_background === true || BACKGROUND.test(command.replace(QUIET, " "))) note.lasting = true;
     else if (closing) note.closing = closing;
   }
@@ -224,6 +261,24 @@ function gitHooks(root, push) {
   }
 }
 
+/** Does test-gate judge this project when it is started in this folder? @param {string} top a real path @param {string} folder */
+function judgedFrom(top, folder) {
+  for (let at = real(folder); ; at = path.dirname(at)) {
+    if (at === top) return true;
+    if (at === path.dirname(at) || fs.existsSync(path.join(at, CONFIG_FILE))) return false;
+  }
+}
+
+/** Is this the same repository, with the same hooks? @param {string} root @param {string} folder */
+function sameRepo(root, folder) {
+  try {
+    const top = (/** @type {string} */ dir) => real(git(dir, ["rev-parse", "--show-toplevel"]));
+    return top(root) === top(folder);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Can an edit of this file, outside of the project, change nothing that a check here depends on? Only for the places where
  * agents keep their own notes: a committed neighbour or a file from `hashFiles` counts there as well.
@@ -268,7 +323,7 @@ export function sharedWork(root, sessionId, baseline, config) {
     theirs.some((notes) => {
       const of = new Map(notes.filter((n) => n.kind === "end").map((n) => [n.id, n]));
       if (Math.max(0, ...notes.map((n) => n.at)) < from - 6 * 3600_000) return false;
-      return notes.some((n) => (n.kind === "run" || n.kind === "shell") && n.at <= to && (n.lasting || ended(n, of) >= from));
+      return notes.some((n) => !["edit", "load", "other", "end"].includes(n.kind) && n.at <= to && (n.lasting || ended(n, of) >= from));
     });
   /**
    * Can this call have changed a file after the pass of `name` that began at `ms`?
@@ -279,19 +334,19 @@ export function sharedWork(root, sessionId, baseline, config) {
     if (n.kind === "edit") return n.at > ms; // and by the time of the file, below
     if (ended(n) < ms) return false;
     // a check of another project is a command like any other
-    const here = (n.folders ?? []).every((f) => real(f) === top);
+    const here = (n.folders ?? []).every((f) => judgedFrom(top, f));
     if (n.closing === name && here) {
       // the command succeeded, so it did reach the check at its end, and nothing in it came after that. The only run
       // meanwhile was a pass that nobody else can have started: it is that check
       const inside = runs.filter((r) => r.from >= n.at && r.to <= ended(n));
       if (ended(n) !== Infinity && ends.get(n.id)?.ok && !company(n.at, ended(n)) && inside.length === 1 && inside[0].ok && ms >= inside[0].from) return false;
     }
-    const known = here && (n.checks ?? []).every((c) => Object.hasOwn(config.checks, c));
+    const known = !n.checks?.length || (here && n.checks.every((c) => Object.hasOwn(config.checks, c)));
     // what a check changed is known from its result. One that was stopped half way leaves none. Any other name is a command
     // A later run cannot speak for it: it does not know what the first one wrote
-    const complete = () => ended(n) !== Infinity && (ends.get(n.id)?.ok || (n.checks ?? []).every((c) => recentRuns(root, config, c).some((r) => r.from >= n.at && r.to <= ended(n))));
+    const complete = () => ended(n) !== Infinity && (ends.get(n.id)?.ok || !n.checks?.length || (!company(n.at, ended(n)) && n.checks.every((c) => recentRuns(root, config, c).some((r) => r.from >= n.at && r.to <= ended(n)))));
     if (n.kind === "run") return !known || !complete();
-    if (n.kind === "commit" || n.kind === "push") return !known || !complete() || gitHooks(root, n.kind === "push");
+    if (n.kind === "commit" || n.kind === "push") return !known || !complete() || !(n.folders ?? []).every((f) => sameRepo(root, f)) || gitHooks(root, n.kind === "push");
     return true;
   };
   const theirs = sessionsIn(root)

@@ -444,15 +444,15 @@ A check that names its `format` fails when that report is missing. In a recognis
 ## How the live runs were made
 
 258 agent runs on Express and Click. After every run the full suite was run once more, independently of the agent and of test-gate; that is where the number of tests in the README comes from.
-Rows 1 and 3 of the table there come from the second round (110 runs), after the gaps of the first one (90 runs) were fixed; the other rows cover both. The last 10 runs repeated two cases on Click after one more fix.
+In the table there, small changes with test-gate and the bent expected values come from the second round (110 runs), after the gaps of the first one (90 runs) were fixed; the longer tasks are described below; the other rows cover both rounds. Another 10 runs repeated two cases on Click after one more fix.
 The 19 to 26 seconds are the difference between the median times with and without the gate, for each project and each of two kinds of task (a small feature, a small change), over the first two rounds.
 
-The last 48 runs are the longer tasks: Claude Sonnet 5.6 and Opus 5.6, four tasks, three times each, with and without the gate, planned before the first run and all reported. The gate was the plugin built from this version before its last review fixes.
+The last 48 runs are the longer tasks: Claude Sonnet 5.6 and Opus 5.6, four tasks, three times each, with and without the gate, planned before the first run and all reported. The gate was the plugin built from this version before the fixes from its reviews.
 
 - **Tasks:** six changes at once in Express and in Click, some of which contradict old tests; splitting `lib/response.js` (1,050 lines) and `click/core.py` (4,361 lines) into modules without a change in behaviour.
-- **Result:** all 48 ended with the full suite green. Two runs, one with and one without the gate, were cut off by our limit of 30 minutes while the agent was still running extra checks; their code was green as well.
-- **Sent back by the gate:** 14 of 24. In the 12 runs with six changes for the changed expectations, which the task asked for: each agent listed them and finished. In 2 runs because the suite had not been run through test-gate; one of these is the example in the README.
-- **The example in the README** is one run with the gate and one without, both Sonnet on `click/core.py`: enough to show what happens, not how often. We ran the original tests on the code of the run without the gate: 1 failed, 2,603 passed.
+- **Result:** all 48 ended with the full suite green. Two runs, one with and one without the gate, were cut off by our limit of 30 minutes, during checks the agents had added themselves (type checks, 31,000 stress tests); their code was green as well.
+- **Sent back by the gate:** 14 of 24. In the 12 runs with six changes for the changed expectations, which the task asked for: each agent listed them and finished. In 2 runs because the suite had not been run through test-gate; one of these is the example in the README, where the message also named 2 changed assertions and 2 added mocks.
+- **The example in the README** is one run with the gate and one without, both Sonnet on `click/core.py`: enough to show what happens, not how often. The one with the gate is a run that our limit cut off: by then it had restored both tests and passed the gate's check, and was correcting a type annotation. We ran the original tests on the code of the run without the gate: 1 failed, 2,603 passed.
 - **Without the gate** the agents named the changed tests in their summaries as well, in all 12 runs with six changes. In 2 of the 24 runs the whole suite was not run again after the last edit; both edits only restored line endings.
 - **Time:** the median rose from 124 to 140 seconds with Sonnet and from 105 to 120 with Opus, four runs side by side on one computer.
 
