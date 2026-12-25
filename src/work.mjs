@@ -23,6 +23,7 @@ import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
  * @property {string} [id]           the call it belongs to
  * @property {string[]} [checks]     the checks a run names
  * @property {string} [closing]      a shell command that ends with a run of this check, after everything else in it is done
+ * @property {boolean} [ok]          "end": it returned without an error
  * @property {boolean} [lasting]    it can still be writing after the call has returned
  */
 
@@ -70,6 +71,7 @@ export function shellKind(command, powershell, checks) {
     for (const p of plain.split("|")) {
       if (COMMITS.test(p)) kind = "commit";
       else if (RUNS.test(p)) {
+        if (/\s--status(?=\s|$)/.test(p)) continue; // only asks
         checks?.push(/** @type {RegExpMatchArray} */ (p.match(RUNS))[1]);
         kind = kind === "commit" ? kind : "run";
       }
@@ -84,7 +86,9 @@ export function shellKind(command, powershell, checks) {
  * @param {string} command @param {boolean} powershell @returns {string | undefined}
  */
 export function closingCheck(command, powershell) {
-  if (BACKGROUND.test(command.replace(QUIET, " ")) || /\btrap\b/.test(command)) return undefined;
+  if (BACKGROUND.test(command.replace(QUIET, " "))) return undefined;
+  // words that can end the command, or skip its last part, and still report success. In doubt also inside of a text
+  if (/\|\||#|\b(exit|return|exec|set|trap|throw|break|goto)\b/i.test(command)) return undefined;
   try {
     const last = commandsIn(command, powershell, () => undefined).at(-1)?.trim();
     if (!last || !command.trim().endsWith(last)) return undefined;
@@ -112,11 +116,9 @@ export function noteCall(input) {
     const kind = shellKind(command, input.tool_name === "PowerShell", checks);
     if (kind === "read") return;
     note = { at: note.at, kind: kind === "write" ? "shell" : kind, cwd, ...(checks.length ? { checks } : {}) };
-    if (kind === "write") {
-      const closing = closingCheck(command, input.tool_name === "PowerShell");
-      if (input.tool_input.run_in_background === true || BACKGROUND.test(command)) note.lasting = true;
-      else if (closing) note.closing = closing;
-    }
+    const closing = kind === "write" ? closingCheck(command, input.tool_name === "PowerShell") : undefined;
+    if (input.tool_input.run_in_background === true || BACKGROUND.test(command.replace(QUIET, " "))) note.lasting = true;
+    else if (closing) note.closing = closing;
   }
   else if (input.tool_name === "Skill") note = { at: note.at, kind: "load", cwd };
   if (typeof input.tool_use_id === "string") note.id = input.tool_use_id;
@@ -132,7 +134,7 @@ export function noteEnd(input) {
   const r = input.tool_response;
   // a command can go on in the background although nobody asked for it (it took too long, or the user sent it there)
   const lasting = r && typeof r === "object" && Object.entries(r).some(([k, v]) => /background/i.test(k) && v);
-  write(input.session_id, { at: Date.now(), kind: "end", id: input.tool_use_id, ...(lasting ? { lasting: true } : {}) });
+  write(input.session_id, { at: Date.now(), kind: "end", id: input.tool_use_id, ok: input.hook_event_name === "PostToolUse" && !r?.interrupted, ...(lasting ? { lasting: true } : {}) });
 }
 
 /** @param {string} sessionId @param {Note} note */
@@ -184,7 +186,7 @@ const git = (root, args) => execFileSync("git", args, { cwd: root, encoding: "ut
 function commitHooks(root) {
   try {
     const dir = path.resolve(root, git(root, ["rev-parse", "--git-path", "hooks"]));
-    if (fs.existsSync(dir) && fs.readdirSync(dir).some((f) => /^(pre-commit|prepare-commit-msg|commit-msg|post-commit|post-index-change|reference-transaction|fsmonitor)/.test(f) && !f.endsWith(".sample"))) return true;
+    if (fs.existsSync(dir) && fs.readdirSync(dir).some((f) => f !== "pre-push" && !f.endsWith(".sample"))) return true;
     // newer versions of git also read hooks from the settings
     return /^hook\./im.test(git(root, ["config", "--list", "--name-only"]));
   } catch {
@@ -194,7 +196,7 @@ function commitHooks(root) {
 
 /**
  * Can an edit of this file, outside of the project, change nothing that a check here depends on? Only for the places where
- * agents keep their own notes: a committed neighbour, a file from `hashFiles` or the target of a link counts.
+ * agents keep their own notes: a committed neighbour or a file from `hashFiles` counts there as well.
  * @param {string} root @param {string} file @param {import("./config.mjs").Config} config
  */
 function elsewhere(root, file, config) {
@@ -222,11 +224,17 @@ export function sharedWork(root, sessionId, baseline, config) {
   const began = Date.parse(baseline.at);
   const ends = new Map(own.filter((n) => n.kind === "end").map((n) => [n.id, n]));
   const mine = own.filter((n) => n.kind !== "end" && (n.lasting || (n.at >= began && (n.kind !== "edit" || (n.files ?? []).some((f) => below(top, f) !== null || !elsewhere(top, f, config))))));
-  /** when the call had returned for good, in ms @param {Note} n */
-  const ended = (n) => {
-    const e = n.id === undefined ? undefined : ends.get(n.id);
+  /** when the call had returned for good, in ms @param {Note} n @param {Map<string | undefined, Note>} [of] */
+  const ended = (n, of = ends) => {
+    const e = n.id === undefined ? undefined : of.get(n.id);
     return e && !e.lasting ? e.at : Infinity;
   };
+  /** Did another session run a command between these moments? @param {number} from @param {number} to */
+  const company = (from, to) =>
+    theirs.some((notes) => {
+      const of = new Map(notes.filter((n) => n.kind === "end").map((n) => [n.id, n]));
+      return notes.some((n) => n.kind !== "end" && n.kind !== "edit" && n.at <= to && (n.lasting || ended(n, of) >= from));
+    });
   /**
    * Can this call have changed a file after the pass of `name` that began at `ms`?
    * @param {Note} n @param {string} name @param {number} ms @param {{from: number, to: number, ok: boolean}[]} runs
@@ -234,19 +242,22 @@ export function sharedWork(root, sessionId, baseline, config) {
   const late = (n, name, ms, runs) => {
     if (n.lasting) return true;
     if (n.closing === name) {
-      // every run of the check while the command ran was a pass, so the one at its end was, and nothing in it came later
+      // the command succeeded, so it did reach the check at its end. Every run meanwhile was a pass, and nobody else can have
+      // started one of them: the last one is that check, and nothing in the command came after it
       const inside = runs.filter((r) => r.from >= n.at && r.to <= ended(n));
-      if (ended(n) !== Infinity && inside.length && inside.every((r) => r.ok) && ms >= Math.max(...inside.map((r) => r.from))) return false;
+      if (ended(n) !== Infinity && ends.get(n.id)?.ok && !company(n.at, ended(n)) && inside.length && inside.every((r) => r.ok) && ms >= Math.max(...inside.map((r) => r.from))) return false;
     }
     if (n.kind === "edit") return n.at > ms; // and by the time of the file, below
-    // what a check changed is known from its result, so it only has to be finished. Any other name is a command
-    if (n.kind === "run") return !n.checks?.length || n.checks.some((c) => !Object.hasOwn(config.checks, c) || (ended(n) === Infinity && !(Date.parse(lastResult({ root, config, check: { ...config.checks[c], name: c } })?.finishedAt ?? "") > n.at)));
+    // what a check changed is known from its result. One that was stopped half way leaves none. Any other name is a command
+    if (n.kind === "run") return (n.checks ?? []).some((c) => !Object.hasOwn(config.checks, c) || (!(ended(n) !== Infinity && ends.get(n.id)?.ok) && !(Date.parse(lastResult({ root, config, check: { ...config.checks[c], name: c } })?.finishedAt ?? "") > n.at)));
     if (n.kind === "commit") return ended(n) >= ms && (mine.some((m) => m.kind === "shell" || m.kind === "load") || commitHooks(root) || (n.checks ?? []).some((c) => !Object.hasOwn(config.checks, c)));
     return ended(n) >= ms;
   };
-  const others = sessionsIn(root)
+  const theirs = sessionsIn(root)
     .filter((id) => notesPath(id) !== notesPath(sessionId))
-    .flatMap((id) => readNotes(notesPath(id)) ?? [])
+    .map((id) => readNotes(notesPath(id)) ?? []);
+  const others = theirs
+    .flat()
     .filter((n) => n.at >= began && ((n.kind === "edit" && (n.files ?? []).some((f) => below(top, f) !== null)) || (n.kind === "shell" && below(top, n.cwd ?? "/") !== null)));
   if (!others.length) return null;
   const inside = (/** @type {Note[]} */ notes) => notes.flatMap((n) => n.files ?? []).map((f) => below(top, f)).filter((f) => f !== null);
@@ -264,9 +275,9 @@ export function sharedWork(root, sessionId, baseline, config) {
       others.some((n) => n.at > ms) &&
       !mine.some((n) => late(n, name, ms, runs)) &&
       // the note is taken before the call: the user can have allowed the edit much later
-      [...edited].every((f) => {
+      mine.flatMap((n) => n.files ?? []).every((f) => {
         try {
-          return fs.statSync(path.join(top, f)).mtimeMs < ms;
+          return fs.statSync(f).mtimeMs < ms;
         } catch {
           return false;
         }
