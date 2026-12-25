@@ -22,6 +22,7 @@ import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
  * @property {string} [cwd]
  * @property {string} [id]           the call it belongs to
  * @property {string[]} [checks]     the checks a run names
+ * @property {string} [closing]      a shell command that ends with a run of this check, after everything else in it is done
  * @property {boolean} [lasting]    it can still be writing after the call has returned
  */
 
@@ -78,6 +79,22 @@ export function shellKind(command, powershell, checks) {
   return kind;
 }
 
+/**
+ * "Write, then test" in one command: the check it ends with, when nothing else in it can still be running by then.
+ * @param {string} command @param {boolean} powershell @returns {string | undefined}
+ */
+export function closingCheck(command, powershell) {
+  if (BACKGROUND.test(command.replace(QUIET, " ")) || /\btrap\b/.test(command)) return undefined;
+  try {
+    const last = commandsIn(command, powershell, () => undefined).at(-1)?.trim();
+    if (!last || !command.trim().endsWith(last)) return undefined;
+    const [run, ...after] = last.replace(QUIET, " ").split("|");
+    return after.every((p) => READS.test(p) && !/[<>]/.test(p)) ? run.match(RUNS)?.[1] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** @param {string | undefined} sessionId */
 const notesPath = (sessionId) => path.join(path.dirname(baselinePath(".", sessionId)), `work-${path.basename(baselinePath(".", sessionId)).slice(17, -5)}.jsonl`);
 
@@ -95,7 +112,11 @@ export function noteCall(input) {
     const kind = shellKind(command, input.tool_name === "PowerShell", checks);
     if (kind === "read") return;
     note = { at: note.at, kind: kind === "write" ? "shell" : kind, cwd, ...(checks.length ? { checks } : {}) };
-    if (kind === "write" && (input.tool_input.run_in_background === true || BACKGROUND.test(command))) note.lasting = true;
+    if (kind === "write") {
+      const closing = closingCheck(command, input.tool_name === "PowerShell");
+      if (input.tool_input.run_in_background === true || BACKGROUND.test(command)) note.lasting = true;
+      else if (closing) note.closing = closing;
+    }
   }
   else if (input.tool_name === "Skill") note = { at: note.at, kind: "load", cwd };
   if (typeof input.tool_use_id === "string") note.id = input.tool_use_id;
@@ -206,9 +227,17 @@ export function sharedWork(root, sessionId, baseline, config) {
     const e = n.id === undefined ? undefined : ends.get(n.id);
     return e && !e.lasting ? e.at : Infinity;
   };
-  /** Can this call have changed a file after `ms`? @param {Note} n @param {number} ms */
-  const late = (n, ms) => {
+  /**
+   * Can this call have changed a file after the pass of `name` that began at `ms`?
+   * @param {Note} n @param {string} name @param {number} ms @param {{from: number, to: number, ok: boolean}[]} runs
+   */
+  const late = (n, name, ms, runs) => {
     if (n.lasting) return true;
+    if (n.closing === name) {
+      // every run of the check while the command ran was a pass, so the one at its end was, and nothing in it came later
+      const inside = runs.filter((r) => r.from >= n.at && r.to <= ended(n));
+      if (ended(n) !== Infinity && inside.length && inside.every((r) => r.ok) && ms >= Math.max(...inside.map((r) => r.from))) return false;
+    }
     if (n.kind === "edit") return n.at > ms; // and by the time of the file, below
     // what a check changed is known from its result, so it only has to be finished. Any other name is a command
     if (n.kind === "run") return !n.checks?.length || n.checks.some((c) => !Object.hasOwn(config.checks, c) || (ended(n) === Infinity && !(Date.parse(lastResult({ root, config, check: { ...config.checks[c], name: c } })?.finishedAt ?? "") > n.at)));
@@ -228,11 +257,12 @@ export function sharedWork(root, sessionId, baseline, config) {
     /** files that another session wrote with an edit tool, and this one did not */
     files: [...new Set(inside(others))].filter((f) => !edited.has(f)),
     /**
-     * Has only somebody else changed something after this moment? @param {number} ms
+     * Has only somebody else changed something after the pass of the check `name` that began at `ms`?
+     * @param {string} name @param {number} ms @param {{from: number, to: number, ok: boolean}[]} runs
      */
-    onlyOthersSince: (ms) =>
+    onlyOthersSince: (name, ms, runs) =>
       others.some((n) => n.at > ms) &&
-      !mine.some((n) => late(n, ms)) &&
+      !mine.some((n) => late(n, name, ms, runs)) &&
       // the note is taken before the call: the user can have allowed the edit much later
       [...edited].every((f) => {
         try {

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { shellKind } from "../src/work.mjs";
+import { closingCheck, shellKind } from "../src/work.mjs";
 
 // Two sessions of the Claude Code plugin in one folder. Every hook runs as hooks.json says.
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -344,4 +344,30 @@ test("shared folder: a commit after the pass does not keep it where a commit hoo
   p.bash("A", "git commit -am x");
   p.edit("B", "a.mjs", "export const n = 2;\n");
   blocked(p.stop("A"));
+});
+
+test("shared folder: write and test in one command, when it ends with the check", (t) => {
+  const p = project(t);
+  two(p);
+  const command = "printf x > a.mjs && test-gate unit";
+  const run = () => spawnSync(process.execPath, [path.join(repo, "bin/test-gate.mjs"), "unit"], { cwd: p.root, env: p.env }).status;
+  const one = p.before("A", "Bash", { command });
+  p.put("a.mjs", "export const n = 2;\n");
+  assert.equal(run(), 0);
+  one.end(GOOD_END);
+  p.edit("B", "b.mjs", "export const b = 2;\n");
+  assert.match(allowed(p.stop("A")).systemMessage, /unit passed/);
+  // the pass inside of the command is somebody else's: what it wrote afterwards failed
+  const next = p.before("A", "Bash", { command });
+  assert.equal(run(), 0);
+  p.put("a.mjs", 'export const n = "x";\n');
+  assert.equal(run(), 1);
+  next.end(GOOD_END);
+  p.edit("B", "b.mjs", "export const b = 3;\n");
+  blocked(p.stop("A"));
+});
+
+test("shared folder: which commands end with a check", () => {
+  for (const c of ["printf x > a && test-gate unit", "sed -i s/a/b/ x; node C:/x/bin/test-gate.mjs unit 2>&1 | tail -5", "cat > a <<'EOF'\nx & y\nEOF\ntest-gate unit"].slice(0, 2)) assert.equal(closingCheck(c, false), "unit", c);
+  for (const c of ["test-gate unit; rm a", "rm a & test-gate unit", "rm a | test-gate unit", "test-gate unit | tee a", "for f in a; do test-gate unit; rm $f; done", "(rm a; test-gate unit)", "trap 'rm a' EXIT; test-gate unit", "echo 'x; test-gate unit'", "echo $(test-gate unit)"]) assert.equal(closingCheck(c, false), undefined, c);
 });

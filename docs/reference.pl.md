@@ -99,7 +99,8 @@ Push nie uruchamia długiego przebiegu: jest odrzucany, dopóki `test-gate full`
 - Wzorce zapisuje się jak w `ignoreFiles`, bez `!`.
 - **Plik, którego nie wymienia żaden wymagany check, liczy się dla wszystkich.** Tutaj zmiana w `shared/` albo `package-lock.json` wymaga obu. Zapomniany folder lub literówka kosztuje przebieg, a nie zostawia kodu bez sprawdzenia. `test-gate doctor` pokazuje, ile plików ma każda część.
 - `files` to Twoja obietnica, że check nie zależy od części wymienionych w innych checkach. Gdy `panel` importuje kod z `api`, wpisz go w obu.
-- **Przed pushem każdy check musi przejść na całym projekcie w obecnym stanie.** Zaliczenie sprzed zmiany w innej części jest tam odrzucane, a komunikat podaje polecenie. `test-gate ci` i tak uruchamia każdy check.
+- **Przed pushem każdy check musi przejść na całym projekcie w obecnym stanie.** Zaliczenie sprzed zmiany w innej części jest tam odrzucane, a komunikat podaje polecenie. Tak samo jest przy "gotowe", gdy hook wymaga mniej checków (`--check=`), niż wymienia konfiguracja. `test-gate ci` i tak uruchamia każdy check.
+- Check, który ta sesja uruchomiła i który jest czerwony, zatrzymuje sesję, także gdy jego własna część się nie zmieniła.
 - Zmiana `files` w trakcie sesji liczy się jak przepisany check.
 
 ## Wiersz poleceń
@@ -248,12 +249,12 @@ Zapis w jednej linii wymaga Claude Code 2.1.275. Wcześniej: `/plugin marketplac
 - Hooki działają w **każdym projekcie, który otworzysz**, ale oceniany jest tylko projekt z plikiem `test-gate.config.json`. Wymagane checki i opcje pochodzą z tego pliku: `stopGate.checks` (gdy go nie ma, każdy check), `stopGate.run`, `stopGate.strict`.
 - Strażnik jest zawsze włączony i patrzy też na narzędzia edycji: wtyczka nie może przynieść reguł deny. Tam, gdzie nie ma konfiguracji, niczego nie odrzuca. Późniejsze zmiany konfiguracji robisz samodzielnie.
 - Gdzie w tej samej sesji działają hooki z `hook install claude`, wtyczka ustępuje, więc nic nie jest oceniane dwa razy. Sam wpis w pliku ustawień nie wystarczy: jeśli te hooki nie mogą tu ruszyć (brak `npm link` na tym komputerze, sesja otwarta w podfolderze), pracę wykonuje wtyczka.
-- **Rozróżnia dwie sesje w jednym folderze.** Strażnik przed każdym wywołaniem narzędzia zapisuje, czy może ono zmienić pliki. Dzięki temu:
+- **Rozróżnia dwie sesje w jednym folderze.** Wtyczka przed każdym wywołaniem narzędzia zapisuje, czy może ono zmienić pliki, a także kiedy polecenie się skończyło. Dzięki temu:
   - sesja, która nic nie zmieniła, kończy bez checków, a Ty dostajesz informację, że folder jest niesprawdzony;
   - sesja, której checki przeszły, zanim druga coś zmieniła, kończy z taką samą informacją (nie w trybie strict, który chce zaliczenia obecnego stanu);
   - w pozostałych przypadkach bramka prosi o checki jak zwykle, ale komunikat wymienia pliki drugiej sesji i mówi, że nie jej je naprawiać. Gdy checki dalej padają, sesja może skończyć, a Ty dowiadujesz się, skąd mogą pochodzić błędy (w trybie strict zostaje zatrzymana).
 
-  Zwalniane są tylko przypadki, które da się udowodnić. Obie sesje muszą mieć wtyczkę. Polecenie, które nie jest wprost nieszkodliwe, liczy się jak zmiana, tak samo narzędzia MCP i subagenci; zmian zrobionych przez Ciebie, edytor lub innego agenta bramka nie rozpoznaje. Notatki zawierają ścieżki plików i rodzaj wywołania, nigdy treść polecenia, i zostają w `~/.test-gate/`.
+  Zwalniane są tylko przypadki, które da się udowodnić. Obie sesje muszą mieć wtyczkę. Polecenie, które nie jest wprost nieszkodliwe, liczy się jak zmiana, także gdy jeszcze działało w chwili zaliczenia checków. Po narzędziu MCP, subagencie lub poleceniu w tle, a także po commicie tam, gdzie git ma hooki commita, wcześniejsze zaliczenie nie jest uznawane; zmian zrobionych przez Ciebie, edytor lub innego agenta bramka nie rozpoznaje. Notatki zawierają ścieżki plików i rodzaj wywołania, nigdy treść polecenia, i zostają w `~/.test-gate/`.
 - Zespół może zaproponować ją każdemu, kto otworzy projekt. Wpisz to do `.claude/settings.json` projektu; każda osoba i tak instaluje ją raz u siebie:
 
   ```json
@@ -332,7 +333,7 @@ test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
 
    Porównywane jako tekst, bez instalowania: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Inne menedżery pakietów (Mix, pub, SwiftPM, sbt) nie są porównywane.
 
-5. **Nowe testy, stary kod** (z `--unnoticed`). Checki biegną jeszcze raz: testy z gałęzi na kodzie z bazy. Gdy i tam wszystkie przechodzą, żaden test nie zauważa zmiany. Przy refaktoryzacji to dobrze; przy poprawce błędu lub nowym zachowaniu brakuje testu. To informacja, nigdy problem: w logu, w JSON-ie (`newTests`) i na stronie podsumowania zadania w GitHubie. Zmiana samych testów, dokumentacji, plików pakietów lub ustawień testów nie jest sprawdzana. Kosztuje jeden dodatkowy przebieg checków.
+5. **Nowe testy, stary kod** (z `--unnoticed`). Checki biegną jeszcze raz: testy z gałęzi na kodzie z bazy. Gdy i tam wszystkie przechodzą, żaden test nie zauważa zmiany. Przy refaktoryzacji to dobrze; przy poprawce błędu lub nowym zachowaniu brakuje testu. To informacja, nigdy problem: w logu, w JSON-ie (`newTests`) i na stronie podsumowania zadania w GitHubie. Zmiana samych testów, dokumentacji, plików pakietów lub ustawień testów nie jest sprawdzana. Gdy testy w ogóle nie mogą ruszyć w takiej kopii (brakuje w niej builda), informacja mówi, że nie da się tego ocenić. Kosztuje jeden lub dwa dodatkowe przebiegi checków.
 
 W płytkim klonie albo gdy brakuje bazy, brakująca historia jest pobierana z `origin`. Jeśli to się nie uda, zadanie kończy się błędem, nigdy zaliczeniem. Gałąź wygrywa z tagiem o tej samej nazwie, a `origin/main` to tylko gałąź `main` z `origin`; dla taga napisz `refs/tags/<nazwa>`. Krótki commit, którego tu nie ma albo który jest też nazwą gałęzi lub taga, to błąd.
 

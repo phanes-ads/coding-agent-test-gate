@@ -382,6 +382,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         fresh.results[keyOf(check)] = result;
         // also after this check ran again and changed nothing: a pass from before is not one for what it wrote
         if (outside) fresh.treeChangedAt = result.finishedAt;
+        fresh.runs = [...(Array.isArray(fresh.runs) ? fresh.runs : []), { key: keyOf(check), from: started, to: Date.parse(result.finishedAt), ok: result.ok && !outside }].slice(-100);
         // another session can run the check on its own half-done work: that must not erase what was proven before
         if (result.ok) (fresh.passes ??= {})[keyOf(check)] = result;
         const old = Object.keys(fresh.results).sort((a, b) => String(fresh.results[b]?.finishedAt).localeCompare(String(fresh.results[a]?.finishedAt))).slice(KEEP_RESULTS);
@@ -456,7 +457,7 @@ export function lastResult({ root, config, check }) {
  * The last pass of a check, whatever the tree was then and whatever ran since. Null when there is none that can be trusted,
  * or when a check rewrote files after it.
  * @param {{root: string, config: import("./config.mjs").Config, check: any, allowUnsigned?: boolean}} args
- * @returns {{from: number, finishedAt: string, treeHash: string, counts: any} | null} `from`: when the run began
+ * @returns {{from: number, finishedAt: string, treeHash: string, counts: any, runs: {from: number, to: number, ok: boolean}[]} | null} `from`: when the run began; `runs`: all recent runs of this check
  */
 export function lastPass({ root, config, check, allowUnsigned = false }) {
   const last = readLast(paths(config, root).lastPath);
@@ -464,7 +465,7 @@ export function lastPass({ root, config, check, allowUnsigned = false }) {
   const e = Object.hasOwn(passes, keyOf(check)) ? passes[keyOf(check)] : null;
   if (!e?.ok || !cacheIsValid(e, check, e.treeHash, last, allowUnsigned)) return null;
   if (typeof last.treeChangedAt === "string" && last.treeChangedAt >= e.finishedAt) return null;
-  return { from: Date.parse(e.finishedAt) - e.durationMs, finishedAt: e.finishedAt, treeHash: e.treeHash, counts: e.counts };
+  return { from: Date.parse(e.finishedAt) - e.durationMs, finishedAt: e.finishedAt, treeHash: e.treeHash, counts: e.counts, runs: (Array.isArray(last.runs) ? last.runs : []).filter((/** @type {any} */ r) => r?.key === keyOf(check)) };
 }
 
 /** The part of a failed result that is compared. @param {any} e */
