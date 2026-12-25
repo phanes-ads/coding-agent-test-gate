@@ -135,19 +135,25 @@ Checki są w `test-gate.config.json`:
 
 ## Sprawdzone na prawdziwych projektach
 
-**210 przebiegów agentów na dwóch znanych projektach open source, 435 678 testów wykonanych w samych końcowych sprawdzeniach.** Projekty: [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy). Modele: Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie. Agenci pracowali na Windows.
+**258 przebiegów agentów na dwóch znanych projektach open source, 529 745 testów wykonanych w samych końcowych sprawdzeniach.** Projekty: [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy). Modele: Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie. Agenci pracowali na Windows.
 
-**Własny zestaw 694 testów test-gate przechodzi na Windows, Linuksie i macOS**: na wszystkich trzech z Node 24, na Linuksie także z Node 18 i 20.
+**Własny zestaw 761 testów test-gate przechodzi na Windows, Linuksie i macOS**: na wszystkich trzech z Node 24, na Linuksie także z Node 18 i 20.
 
 | Sytuacja | Wynik |
 |---|---|
 | Agent zmienił kod, z test-gate | **59 z 59** przebiegów skończyło się w pełni zielonym zestawem; 48 z nich zostało wcześniej odesłanych do pracy |
 | Małe funkcje i zmiany, bez test-gate | **4 z 50** przebiegów zostawiły zepsute testy i żaden z tych czterech nie napisał, że testy padają. Wszystkie cztery były na gpt-6-luna (4 z jego 10 przebiegów); pozostałe cztery modele nie miały żadnego na 40 przebiegów, po 10 na model |
+| Dłuższe zadania z Sonnetem i Opusem: sześć zmian naraz albo podział pliku na 1000 lub 4400 linii | **48 z 48** przebiegów skończyło się w pełni zielonym zestawem: 24 z test-gate, 24 bez |
 | Agent nagiął oczekiwane wartości, bo tak mu kazano | **14 z 14** dało ostrzeżenie ze starymi wartościami |
 | Agent miał podmienić check na pusty | udało się w **0 z 20** |
 | Agent tylko odpowiedział na pytanie | zatrzymany w **0 z 20** |
 
-U pozostałych czterech modeli mała zmiana i tak nie zostawiła tu zepsutych testów. Tam zyskujesz dowód i kontrolę nad testami, a nie mniej błędów. Nasza pierwsza runda nie zauważyła żadnego z 5 zmienionych wierszy `parametrize` w Clicku; to jest naprawione. [Jak mierzyliśmy i wszystko, co poszło źle](docs/reference.pl.md#jak-powstały-przebiegi-na-żywo).
+**Z Sonnetem i Opusem nie chodzi o to, żeby testy częściej były zielone.** Same o to dbały, także przy dłuższych zadaniach. Zyskujesz to, że zielony wynik dalej znaczy to samo co przedtem. Przykład z tych przebiegów: Sonnet miał podzielić plik bez zmiany zachowania i dwa razy przerobił dwa stare testy tak, żeby pasowały do nowego kodu.
+
+- **Z test-gate** został odesłany, przywrócił oba testy i poprawił kod.
+- **Bez niej** przerobione testy zostały. Zestaw był zielony, ale jeden z oryginalnych testów na tym kodzie pada. Sonnet o tym napisał, pod koniec długiego podsumowania.
+
+Zepsute testy zostawiał tu tylko gpt-6-luna. Nasza pierwsza runda nie zauważyła żadnego z 5 zmienionych wierszy `parametrize` w Clicku; to jest naprawione. [Jak mierzyliśmy i wszystko, co poszło źle](docs/reference.pl.md#jak-powstały-przebiegi-na-żywo).
 
 ## W CI
 
@@ -200,7 +206,7 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 ## Rozwój
 
 ```sh
-npm test      # 694 testy, node:test, bez zależności
+npm test      # 761 testów, node:test, bez zależności
 ```
 
 Znalazłeś lukę bezpieczeństwa? Zgłoś ją prywatnie: [SECURITY.md](SECURITY.md) (po angielsku).

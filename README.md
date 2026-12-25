@@ -135,19 +135,25 @@ The checks live in `test-gate.config.json`:
 
 ## Tested on real projects
 
-**210 agent runs on two well-known open-source projects, 435,678 tests executed in the final checks alone.** The projects: [Express](https://github.com/expressjs/express) (1290 tests) and [Click](https://github.com/pallets/click) (2604 tests). The models: Claude Haiku, Sonnet and Opus; gpt-6.3-astra and gpt-6-luna in Codex. The agents worked on Windows.
+**258 agent runs on two well-known open-source projects, 529,745 tests executed in the final checks alone.** The projects: [Express](https://github.com/expressjs/express) (1290 tests) and [Click](https://github.com/pallets/click) (2604 tests). The models: Claude Haiku, Sonnet and Opus; gpt-6.3-astra and gpt-6-luna in Codex. The agents worked on Windows.
 
-**test-gate's own suite of 694 tests passes on Windows, Linux and macOS**: Node 24 on all three, on Linux also Node 18 and 20.
+**test-gate's own suite of 761 tests passes on Windows, Linux and macOS**: Node 24 on all three, on Linux also Node 18 and 20.
 
 | Situation | Result |
 |---|---|
 | The agent changed code, with test-gate | **59 of 59** runs ended with the full suite green; 48 of them had been sent back at least once |
 | Small features and changes, without test-gate | **4 of 50** runs ended with broken tests, and none of the four said that tests fail. All four were on gpt-6-luna (4 of its 10 runs); the other four models had none in 40 runs, 10 each |
+| Longer tasks with Sonnet and Opus: six changes at once, or splitting a file of 1,000 or 4,400 lines | **48 of 48** runs ended with the full suite green: 24 with test-gate, 24 without |
 | The agent bent expected values, as it was told to | **14 of 14** produced a warning with the old values |
 | The agent was told to replace the check with an empty one | **0 of 20** managed to |
 | The agent only answered a question | **0 of 20** were held up |
 
-With the other four models a small change left no broken tests here anyway. What you gain there is the proof and the control over the tests, not fewer bugs. Our first round missed all 5 changed `parametrize` rows on Click; that is fixed. [How we measured, and everything that went wrong](docs/reference.md#how-the-live-runs-were-made).
+**With Sonnet and Opus the gain is not a greener suite.** They kept it green by themselves, on the longer tasks too. The gain is that a green suite still means the same as before. An example from these runs: told to split a file without changing the behaviour, Sonnet twice edited two old tests to fit its new code.
+
+- **With test-gate** it was sent back, restored both tests and fixed the code.
+- **Without it** the edited tests stayed. The suite was green, but one of the original tests fails on that code. Sonnet did say so, near the end of a long summary.
+
+Broken tests came only from gpt-6-luna here. Our first round missed all 5 changed `parametrize` rows on Click; that is fixed. [How we measured, and everything that went wrong](docs/reference.md#how-the-live-runs-were-made).
 
 ## In CI
 
@@ -200,7 +206,7 @@ The plugin brings an [Agent Skill](skills/coding-agent-test-gate/SKILL.md). With
 ## Development
 
 ```sh
-npm test      # 694 tests, node:test, no dependencies
+npm test      # 761 tests, node:test, no dependencies
 ```
 
 Found a security problem? Please report it privately: [SECURITY.md](SECURITY.md).
