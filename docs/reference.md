@@ -45,6 +45,7 @@ Optional file `test-gate.config.json` in the project root. Named checks let an a
 | `checks.<name>.expectSummary` | none | Regex. The run fails when exit code is 0 but no line matches. |
 | `checks.<name>.timeoutMs` | global | Time limit for this check. |
 | `checks.<name>.okLine` / `failLine` | global | Per-check patterns. |
+| `checks.<name>.files` | everything | The part of the project this check judges, for example `["panel/**"]`. See [a big or slow suite](#a-big-or-slow-suite). |
 
 A stored pass belongs to the check and its own rules: running the bare command does not satisfy a check that also has an `expectSummary`.
 Unknown keys, wrong types and invalid regular expressions are errors (exit 2) that name the problem; keys starting with `$` or `_` (for example `$schema`) are ignored.
@@ -64,6 +65,44 @@ If your test tool prints other markers, set `okLine` / `failLine`, or rely on th
 It reads files and runs nothing. We ran the commands for Node, pytest, unittest, Go and Cargo; for the others it proposes the standard one of the tool, which is judged by its exit code. When nothing fits, it prints the scripts it saw and a config to copy.
 `--check=unit` decides what is required before an agent may finish. Without it every check found is, the build included.
 
+### A big or slow suite
+
+**Fast checks for "done", everything before the push.** The agent has to pass `stopGate.checks`; the pre-push hook can ask for more:
+
+```json
+{
+  "checks": {
+    "quick": { "cmd": "npm run test:unit" },
+    "full":  { "cmd": "npm run test:all", "timeoutMs": 3600000 }
+  },
+  "stopGate": { "checks": ["quick"] }
+}
+```
+
+```sh
+test-gate hook install git --check=full
+```
+
+The push does not start the long run: it is refused until `test-gate full` has passed on what is being pushed. Does it take too long for every push? Leave `full` to CI.
+
+**A check for each part.** With `files` a check is asked for only when its part has changed:
+
+```json
+{
+  "checks": {
+    "panel": { "cmd": "npm test -w panel", "files": ["panel/**"] },
+    "api":   { "cmd": "npm test -w api",   "files": ["api/**"] }
+  }
+}
+```
+
+- Patterns are written as in `ignoreFiles`, without `!`.
+- **A file that no required check names counts for all of them.** Here a change in `shared/` or `package-lock.json` calls for both. A forgotten folder or a typo costs a run; it does not leave code unchecked. `test-gate doctor` shows how many files each part has.
+- `files` is your promise that the check does not depend on the parts the other checks name. When `panel` imports code from `api`, name it in both.
+- **Before a push every check has to pass on the whole project as it is now.** A pass from before a change in another part is refused there, and the message names the command. The same holds at "done" when the hook asks for fewer checks (`--check=`) than the config lists. `test-gate ci` runs every check anyway.
+- A check that this session ran and that is red holds the session, also when its own part did not change.
+- Changing `files` during a session counts as a rewritten check.
+
 ## Command line
 
 ```text
@@ -72,7 +111,7 @@ test-gate --status <check-name | "shell command">
 test-gate doctor                                                            # for people: does the gate work here?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: what the agent has to pass before it may finish
-test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # judge a branch against its base
+test-gate ci --base=<ref> [--check=a,b] [--unnoticed] [--allow-test-changes]   # judge a branch against its base
 test-gate hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
 test-gate hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
 test-gate hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # pre-push gate for any agent
@@ -210,6 +249,12 @@ The one-line form needs Claude Code 2.1.275. Before that: `/plugin marketplace a
 - The hooks run in **every project you open**, but only a project with a `test-gate.config.json` is judged. The required checks and the options come from that file: `stopGate.checks` (every check when it is missing), `stopGate.run`, `stopGate.strict`.
 - The guard is always on, and it also looks at the edit tools: a plugin cannot bring deny rules. Where there is no config it refuses nothing. To change the config later, edit it yourself.
 - Where the hooks of `hook install claude` run in the same session, the plugin steps back, so nothing is judged twice. Being written in a settings file is not enough: if they cannot run here (no `npm link` on this machine, a session opened in a subfolder), the plugin does the work.
+- **It can tell two sessions in one folder apart.** The plugin notes, before each tool call, whether the call can change files, and when a command has returned. With these notes:
+  - a session that changed nothing finishes without the checks, and you are told that the folder is unverified;
+  - a session whose checks passed before the other one changed something finishes, with the same notice (not in strict mode, which wants a pass for the current state);
+  - otherwise it is asked for the checks as usual, but the message names the files of the other session and says that they are not its to repair. When the checks still fail, it may finish, and you are told where the failures can come from (in strict mode it stays held).
+
+  Only provable cases are excused. Both sessions need the plugin. A command that is not plainly harmless counts as a change, also when it was still running while the checks passed. After an MCP tool, a subagent or a background command, and after a commit or push where git has hooks of its own, no earlier pass is taken over; changes made by you, an editor or another agent are not recognised. The notes hold file paths, the kind of call and the names given to `test-gate`, not the command itself, and stay in `~/.test-gate/`.
 - A team can propose it to everyone who opens the project. Put this into the project's `.claude/settings.json`; each person still installs it once:
 
   ```json
@@ -287,6 +332,8 @@ test-gate ci --base=origin/main        # exit 0 = this branch may be merged
    - a file of the repository that is used in place of the installed tool: a committed `node_modules`, a `pytest.py` at the top of a project or in its `src`, a package that takes the name of a test tool.
 
    Compared as text, nothing is installed: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Other package managers (Mix, pub, SwiftPM, sbt) are not compared.
+
+5. **New tests, old code** (with `--unnoticed`). The checks run once more with the tests of the branch on the code of the base. When they all pass there too, no test notices the change. That is right for a refactoring; for a fix or a new behaviour a test is missing. It is a note and never a problem: in the log, in the JSON (`newTests`) and on the summary page of the GitHub job. A change of tests, documentation, package files or the test setup alone is not looked at. When the old tests fail on the old code too (a build is missing in that copy, or the base was red), the note says that nobody can tell. It costs one or two more runs of the checks.
 
 In a shallow clone, or when the base is missing, the missing history is fetched from `origin`. If that fails, the job ends with an error, never with a pass. A branch wins over a tag of the same name, and `origin/main` is only the branch `main` of `origin`; for a tag write `refs/tags/<name>`. A short commit that is missing here, or is also the name of a branch or a tag, is an error.
 
@@ -390,15 +437,25 @@ A check that names its `format` fails when that report is missing. In a recognis
 ## Tested with
 
 - **Platforms:** Windows 11, Linux (Ubuntu) and macOS; Node 18, 20 and 24.
-- **Agents:** Claude Code (2.1.356 and 2.1.357) and Codex CLI (0.179.0) in live sessions on Windows; Gemini CLI (0.74.1) with a scripted model; Cursor with the payloads from its hook documentation.
+- **Agents:** Claude Code (2.1.356 to 2.1.358) and Codex CLI (0.179.0) in live sessions on Windows; Gemini CLI (0.74.1) with a scripted model; Cursor with the payloads from its hook documentation.
 - **Warnings to you** travel in the hook's `systemMessage` (Claude Code, Codex, Gemini CLI). `codex exec --json` does not print them, and Cursor has no such field: there the agent is told and has to pass it on.
 - **Parsers** are built from captured output of `node:test`, TAP, `unittest`, pytest 7, 8 and 9 (also xdist, cov, `--tb=short -rA`), Jest 27, 29 and 30, Vitest 5.1, Mocha, Go 1.27 and Cargo 1.100. Any other report is judged by its exit code and line patterns.
 
 ## How the live runs were made
 
-210 agent runs on Express and Click. After every run the full suite was run once more, independently of the agent and of test-gate; that is where the number of tests in the README comes from.
-Rows 1 and 3 of the table there come from the second round (110 runs), after the gaps of the first one (90 runs) were fixed; the other rows cover both. The last 10 runs repeated two cases on Click after one more fix.
+258 agent runs on Express and Click. After every run the full suite was run once more, independently of the agent and of test-gate; that is where the number of tests in the README comes from.
+In the table there, small changes with test-gate and the bent expected values come from the second round (110 runs), after the gaps of the first one (90 runs) were fixed; the longer tasks are described below; the other rows cover both rounds. Another 10 runs repeated two cases on Click after one more fix.
 The 19 to 26 seconds are the difference between the median times with and without the gate, for each project and each of two kinds of task (a small feature, a small change), over the first two rounds.
+
+The last 48 runs are the longer tasks: Claude Sonnet 5.6 and Opus 5.6, four tasks, three times each, with and without the gate, planned before the first run and all reported. The gate was the plugin built from this version before the fixes from its reviews.
+
+- **Tasks:** six changes at once in Express and in Click, some of which contradict old tests; splitting `lib/response.js` (1,050 lines) and `click/core.py` (4,361 lines) into modules without a change in behaviour.
+- **Result:** all 48 ended with the full suite green. Two runs, one with and one without the gate, were cut off by our limit of 30 minutes, during checks the agents had added themselves (type checks, 31,000 stress tests); their code was green as well.
+- **Sent back by the gate:** 14 of 24. In the 12 runs with six changes for the changed expectations, which the task asked for: each agent listed them and finished. In 2 runs because the suite had not been run through test-gate; one of these is the example in the README, where the message also named 2 changed assertions and 2 added mocks.
+- **The example in the README** is one run with the gate and one without, both Sonnet on `click/core.py`: enough to show what happens, not how often. The one with the gate is a run that our limit cut off: by then it had restored both tests and passed the gate's check, and was correcting a type annotation. We ran the original tests on the code of the run without the gate: 1 failed, 2,603 passed.
+- **Without the gate** the agents named the changed tests in their summaries as well, in all 12 runs with six changes. In 2 of the 24 runs the whole suite was not run again after the last edit; both edits only restored line endings.
+- **Time:** the median rose from 124 to 140 seconds with Sonnet and from 105 to 120 with Opus, four runs side by side on one computer.
+
 When 173 Express tests fail at once, the agent reads 12 KB instead of a 266 KB log.
 
 ## What went wrong in our own tests
@@ -415,6 +472,7 @@ The live series are the runs described in the README; the earlier ones were smal
 | Live, earlier series | after `cd src` the gate found no config and let the agent stop; `cat .claude/*.json 2>/dev/null` was refused; the first 5 commit and 5 weakening runs in Codex do not count, because the runner was changed while they ran, and were repeated |
 | Live, last trials | installed without `--check`, the gate required nothing; a changed value in a hand-written helper (`if (x !== want) throw`) was not reported; a broken config with `--protect` sent the agent back 15 times, although it was not allowed to repair it |
 | Our own pull request | the label `tests-reviewed` was set after a person had accepted 17 changed assertions; later commits added 2 more findings and the job stayed green. An approval now belongs to one commit |
+| Review, functions for two sessions and for parts of a project, before their release | a session could finish on the pass of code it had changed since: by a command that was still running, a check that was stopped half way and run again, or a "write, then test" command whose test never ran. A check with `files` that was known to be red let the session finish; a commit, a push or a path with a space held it for nothing |
 | CI on macOS | a project opened through a link had two baselines |
 | Review | **wrong passes:** in a project below the top of its repository a second edit was not seen; a bare command satisfied a check with `expectSummary`; a check rewritten behind `npm run -s` or `npm --prefix` was not noticed. **Open gates:** the pre-push hook of a subfolder let everything through; `ci --check=` ignored a misspelled name; a session that moved into a git worktree, or was opened in a subfolder, was not judged |
 | Review | **false alarms:** ESLint with warnings only, unittest with expected failures, a printed `ERROR:` or `FAILED` line, a database cursor's `.skip(10)`; a drop in the number of tests blocked every later turn; a config with a byte order mark (Windows PowerShell) was refused. `uninstall` removed a deny rule the user had before |

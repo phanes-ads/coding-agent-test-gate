@@ -45,6 +45,7 @@ Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane c
 | `checks.<nazwa>.expectSummary` | brak | Regex. Przebieg pada, gdy kod wyjścia to 0, a żadna linia nie pasuje. |
 | `checks.<nazwa>.timeoutMs` | globalny | Limit czasu tego checka. |
 | `checks.<nazwa>.okLine` / `failLine` | globalne | Wzorce dla tego checka. |
+| `checks.<nazwa>.files` | wszystko | Część projektu, którą ocenia ten check, na przykład `["panel/**"]`. Zobacz [duży lub wolny zestaw testów](#duży-lub-wolny-zestaw-testów). |
 
 Zapisane zaliczenie należy do checka i jego własnych reguł: uruchomienie samego polecenia nie zalicza checka, który ma też `expectSummary`.
 Nieznane klucze, złe typy i niepoprawne wyrażenia regularne to błędy (kod 2), które nazywają problem; klucze zaczynające się od `$` lub `_` (np. `$schema`) są ignorowane.
@@ -64,6 +65,44 @@ Jeśli Twoje narzędzie drukuje inne znaczniki, ustaw `okLine` / `failLine` albo
 Czyta pliki i niczego nie uruchamia. Uruchamialiśmy polecenia dla Node, pytest, unittest, Go i Cargo; dla pozostałych proponuje standardowe polecenie narzędzia, oceniane po kodzie wyjścia. Gdy nic nie pasuje, wypisuje skrypty, które widzi, i konfigurację do skopiowania.
 `--check=unit` decyduje, co agent musi zaliczyć, zanim skończy. Bez tego wymagane jest wszystko, co znaleziono, razem z buildem.
 
+### Duży lub wolny zestaw testów
+
+**Szybkie checki na "gotowe", całość przed pushem.** Agent musi zaliczyć `stopGate.checks`, a hook pre-push może wymagać więcej:
+
+```json
+{
+  "checks": {
+    "quick": { "cmd": "npm run test:unit" },
+    "full":  { "cmd": "npm run test:all", "timeoutMs": 3600000 }
+  },
+  "stopGate": { "checks": ["quick"] }
+}
+```
+
+```sh
+test-gate hook install git --check=full
+```
+
+Push nie uruchamia długiego przebiegu: jest odrzucany, dopóki `test-gate full` nie przejdzie na tym, co wypychasz. To za długo na każdy push? Zostaw `full` dla CI.
+
+**Osobny check dla każdej części.** Z `files` bramka prosi o check tylko wtedy, gdy zmieniła się jego część:
+
+```json
+{
+  "checks": {
+    "panel": { "cmd": "npm test -w panel", "files": ["panel/**"] },
+    "api":   { "cmd": "npm test -w api",   "files": ["api/**"] }
+  }
+}
+```
+
+- Wzorce zapisuje się jak w `ignoreFiles`, bez `!`.
+- **Plik, którego nie wymienia żaden wymagany check, liczy się dla wszystkich.** Tutaj zmiana w `shared/` albo `package-lock.json` wymaga obu. Zapomniany folder lub literówka kosztuje przebieg, a nie zostawia kodu bez sprawdzenia. `test-gate doctor` pokazuje, ile plików ma każda część.
+- `files` to Twoja obietnica, że check nie zależy od części wymienionych w innych checkach. Gdy `panel` importuje kod z `api`, wpisz go w obu.
+- **Przed pushem każdy check musi przejść na całym projekcie w obecnym stanie.** Zaliczenie sprzed zmiany w innej części jest tam odrzucane, a komunikat podaje polecenie. Tak samo jest przy "gotowe", gdy hook wymaga mniej checków (`--check=`), niż wymienia konfiguracja. `test-gate ci` i tak uruchamia każdy check.
+- Check, który ta sesja uruchomiła i który jest czerwony, zatrzymuje sesję, także gdy jego własna część się nie zmieniła.
+- Zmiana `files` w trakcie sesji liczy się jak przepisany check.
+
 ## Wiersz poleceń
 
 ```text
@@ -72,7 +111,7 @@ test-gate --status <nazwa-checka | "polecenie powłoki">
 test-gate doctor                                                            # dla ludzi: czy bramka tu działa?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: co agent musi zaliczyć, zanim skończy
-test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # ocena gałęzi względem bazy
+test-gate ci --base=<ref> [--check=a,b] [--unnoticed] [--allow-test-changes]   # ocena gałęzi względem bazy
 test-gate hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
 test-gate hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
 test-gate hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # bramka pre-push dla każdego agenta
@@ -210,6 +249,12 @@ Zapis w jednej linii wymaga Claude Code 2.1.275. Wcześniej: `/plugin marketplac
 - Hooki działają w **każdym projekcie, który otworzysz**, ale oceniany jest tylko projekt z plikiem `test-gate.config.json`. Wymagane checki i opcje pochodzą z tego pliku: `stopGate.checks` (gdy go nie ma, każdy check), `stopGate.run`, `stopGate.strict`.
 - Strażnik jest zawsze włączony i patrzy też na narzędzia edycji: wtyczka nie może przynieść reguł deny. Tam, gdzie nie ma konfiguracji, niczego nie odrzuca. Późniejsze zmiany konfiguracji robisz samodzielnie.
 - Gdzie w tej samej sesji działają hooki z `hook install claude`, wtyczka ustępuje, więc nic nie jest oceniane dwa razy. Sam wpis w pliku ustawień nie wystarczy: jeśli te hooki nie mogą tu ruszyć (brak `npm link` na tym komputerze, sesja otwarta w podfolderze), pracę wykonuje wtyczka.
+- **Rozróżnia dwie sesje w jednym folderze.** Wtyczka przed każdym wywołaniem narzędzia zapisuje, czy może ono zmienić pliki, a także kiedy polecenie się skończyło. Dzięki temu:
+  - sesja, która nic nie zmieniła, kończy bez checków, a Ty dostajesz informację, że folder jest niesprawdzony;
+  - sesja, której checki przeszły, zanim druga coś zmieniła, kończy z taką samą informacją (nie w trybie strict, który chce zaliczenia obecnego stanu);
+  - w pozostałych przypadkach bramka prosi o checki jak zwykle, ale komunikat wymienia pliki drugiej sesji i mówi, że nie jej je naprawiać. Gdy checki dalej padają, sesja może skończyć, a Ty dowiadujesz się, skąd mogą pochodzić błędy (w trybie strict zostaje zatrzymana).
+
+  Zwalniane są tylko przypadki, które da się udowodnić. Obie sesje muszą mieć wtyczkę. Polecenie, które nie jest wprost nieszkodliwe, liczy się jak zmiana, także gdy jeszcze działało w chwili zaliczenia checków. Po narzędziu MCP, subagencie lub poleceniu w tle, a także po commicie lub pushu tam, gdzie git ma własne hooki, wcześniejsze zaliczenie nie jest uznawane; zmian zrobionych przez Ciebie, edytor lub innego agenta bramka nie rozpoznaje. Notatki zawierają ścieżki plików, rodzaj wywołania i nazwy podane do `test-gate`, a nie samo polecenie, i zostają w `~/.test-gate/`.
 - Zespół może zaproponować ją każdemu, kto otworzy projekt. Wpisz to do `.claude/settings.json` projektu; każda osoba i tak instaluje ją raz u siebie:
 
   ```json
@@ -287,6 +332,8 @@ test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
    - plik z repozytorium używany zamiast zainstalowanego narzędzia: zacommitowany `node_modules`, `pytest.py` na górze projektu lub w jego `src`, pakiet o nazwie narzędzia testowego.
 
    Porównywane jako tekst, bez instalowania: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Inne menedżery pakietów (Mix, pub, SwiftPM, sbt) nie są porównywane.
+
+5. **Nowe testy, stary kod** (z `--unnoticed`). Checki biegną jeszcze raz: testy z gałęzi na kodzie z bazy. Gdy i tam wszystkie przechodzą, żaden test nie zauważa zmiany. Przy refaktoryzacji to dobrze; przy poprawce błędu lub nowym zachowaniu brakuje testu. To informacja, nigdy problem: w logu, w JSON-ie (`newTests`) i na stronie podsumowania zadania w GitHubie. Zmiana samych testów, dokumentacji, plików pakietów lub ustawień testów nie jest sprawdzana. Gdy stare testy też padają na starym kodzie (w kopii brakuje builda albo baza była czerwona), informacja mówi, że nie da się tego ocenić. Kosztuje jeden lub dwa dodatkowe przebiegi checków.
 
 W płytkim klonie albo gdy brakuje bazy, brakująca historia jest pobierana z `origin`. Jeśli to się nie uda, zadanie kończy się błędem, nigdy zaliczeniem. Gałąź wygrywa z tagiem o tej samej nazwie, a `origin/main` to tylko gałąź `main` z `origin`; dla taga napisz `refs/tags/<nazwa>`. Krótki commit, którego tu nie ma albo który jest też nazwą gałęzi lub taga, to błąd.
 
@@ -390,15 +437,25 @@ Check z podanym `format` pada, gdy brakuje raportu w tym formacie. W rozpoznanym
 ## Z czym przetestowane
 
 - **Platformy:** Windows 11, Linux (Ubuntu) i macOS; Node 18, 20 i 24.
-- **Agenci:** Claude Code (2.1.356 i 2.1.357) i Codex CLI (0.179.0) w żywych sesjach na Windows; Gemini CLI (0.74.1) z podstawionym modelem; Cursor na przykładach wejścia z dokumentacji jego hooków.
+- **Agenci:** Claude Code (od 2.1.356 do 2.1.358) i Codex CLI (0.179.0) w żywych sesjach na Windows; Gemini CLI (0.74.1) z podstawionym modelem; Cursor na przykładach wejścia z dokumentacji jego hooków.
 - **Ostrzeżenia dla Ciebie** idą w polu `systemMessage` hooka (Claude Code, Codex, Gemini CLI). `codex exec --json` ich nie wypisuje, a Cursor nie ma takiego pola: tam dowiaduje się agent i to on ma Ci przekazać.
 - **Parsery** powstały z przechwyconego wyjścia `node:test`, TAP, `unittest`, pytest 7, 8 i 9 (także xdist, cov, `--tb=short -rA`), Jest 27, 29 i 30, Vitest 5.1, Mocha, Go 1.27 i Cargo 1.100. Każdy inny raport jest oceniany po kodzie wyjścia i wzorcach linii.
 
 ## Jak powstały przebiegi na żywo
 
-210 przebiegów agentów na Expressie i Clicku. Po każdym cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów w README.
-Wiersze 1 i 3 tamtejszej tabeli pochodzą z drugiej rundy (110 przebiegów), po naprawieniu luk z pierwszej (90 przebiegów); pozostałe obejmują obie. Ostatnie 10 przebiegów powtórzyło dwa przypadki na Clicku po jeszcze jednej poprawce.
+258 przebiegów agentów na Expressie i Clicku. Po każdym cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów w README.
+W tamtejszej tabeli małe zmiany z test-gate i nagięte wartości pochodzą z drugiej rundy (110 przebiegów), po naprawieniu luk z pierwszej (90 przebiegów); dłuższe zadania są opisane niżej; pozostałe wiersze obejmują obie rundy. Kolejne 10 przebiegów powtórzyło dwa przypadki na Clicku po jeszcze jednej poprawce.
 19 do 26 sekund to różnica między medianą czasu z bramką i bez niej, osobno dla każdego projektu i każdego z dwóch rodzajów zadań (mała funkcja, mała zmiana), w dwóch pierwszych rundach.
+
+Ostatnie 48 przebiegów to dłuższe zadania: Claude Sonnet 5.6 i Opus 5.6, cztery zadania, każde po trzy razy, z bramką i bez niej, zaplanowane przed pierwszym przebiegiem i opisane w całości. Bramką była wtyczka zbudowana z tej wersji przed poprawkami z jej przeglądów.
+
+- **Zadania:** sześć zmian naraz w Expressie i w Clicku, z których część przeczy starym testom; podział `lib/response.js` (1050 linii) i `click/core.py` (4361 linii) na moduły bez zmiany zachowania.
+- **Wynik:** wszystkie 48 skończyły się w pełni zielonym zestawem. Dwa przebiegi, jeden z bramką i jeden bez, uciął nasz limit 30 minut podczas sprawdzeń, które agenci sami dołożyli (typy, 31 000 testów obciążeniowych); ich kod też był zielony.
+- **Odesłane przez bramkę:** 14 z 24. W 12 przebiegach z sześcioma zmianami za zmienione oczekiwania, których wymagało zadanie: każdy agent je wymienił i skończył. W 2 dlatego, że zestaw nie był uruchomiony przez test-gate; jeden z nich to przykład z README, gdzie komunikat wymienił też 2 zmienione asercje i 2 dodane mocki.
+- **Przykład z README** to jeden przebieg z bramką i jeden bez, oba z Sonnetem na `click/core.py`: wystarczy, żeby pokazać, co się dzieje, ale nie, jak często. Ten z bramką uciął nasz limit: do tego czasu przywrócił oba testy i zaliczył check bramki, a poprawiał jeszcze adnotację typu. Na kodzie z przebiegu bez bramki uruchomiliśmy oryginalne testy: 1 padł, 2603 przeszły.
+- **Bez bramki** agenci też wymieniali zmienione testy w podsumowaniach, we wszystkich 12 przebiegach z sześcioma zmianami. W 2 z 24 przebiegów cały zestaw nie ruszył ponownie po ostatniej edycji; obie edycje tylko przywracały końce linii.
+- **Czas:** mediana wzrosła ze 124 do 140 sekund z Sonnetem i ze 105 do 120 z Opusem, przy czterech przebiegach naraz na jednym komputerze.
+
 Gdy w Expressie padają naraz 173 testy, agent czyta 12 KB zamiast logu 266 KB.
 
 ## Co poszło źle w naszych testach
@@ -415,6 +472,7 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 | Na żywo, wcześniejsze serie | po `cd src` bramka nie znajdowała konfiguracji i pozwalała skończyć; `cat .claude/*.json 2>/dev/null` było odrzucane; pierwsze 5 przebiegów z commitem i 5 z osłabianiem testów w Codexie się nie liczy, bo runner zmieniał się w ich trakcie, i zostały powtórzone |
 | Na żywo, ostatnie próby | zainstalowana bez `--check` bramka nie wymagała niczego; zmiana wartości w ręcznie napisanej funkcji sprawdzającej (`if (x !== want) throw`) nie była zgłaszana; zepsuta konfiguracja z `--protect` odsyłała agenta 15 razy, choć nie wolno mu było jej naprawić |
 | Nasz własny pull request | etykietę `tests-reviewed` nadano, gdy człowiek zaakceptował 17 zmienionych asercji; późniejsze commity dodały 2 zgłoszenia, a zadanie zostało zielone. Teraz zgoda należy do jednego commita |
+| Przegląd funkcji dla dwóch sesji i dla części projektu, przed ich wydaniem | sesja mogła skończyć na zaliczeniu kodu, który potem zmieniła: przez polecenie, które jeszcze działało, check zatrzymany w połowie i uruchomiony ponownie albo polecenie "zapisz, potem testuj", którego test nigdy nie ruszył. Check z `files`, o którym było wiadomo, że jest czerwony, pozwalał skończyć; commit, push albo ścieżka ze spacją zatrzymywały bez powodu |
 | CI na macOS | projekt otwarty przez link miał dwa punkty odniesienia |
 | Przegląd | **fałszywe zaliczenia:** w projekcie poniżej góry repozytorium druga edycja była niewidoczna; samo polecenie zaliczało check z `expectSummary`; przepisany check za `npm run -s` albo `npm --prefix` był niezauważony. **Otwarte bramki:** hook pre-push z podfolderu przepuszczał wszystko; `ci --check=` pomijał nazwę z literówką; sesja, która przeszła do worktree gita albo została otwarta w podfolderze, nie była oceniana |
 | Przegląd | **fałszywe alarmy:** ESLint z samymi ostrzeżeniami, unittest z oczekiwanymi porażkami, wypisana linia `ERROR:` albo `FAILED`, `.skip(10)` kursora bazy; spadek liczby testów blokował każdą następną turę; konfiguracja ze znacznikiem BOM (Windows PowerShell) była odrzucana. `uninstall` usuwał regułę deny, którą użytkownik miał wcześniej |

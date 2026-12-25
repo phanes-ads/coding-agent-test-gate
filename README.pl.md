@@ -77,8 +77,9 @@ Otwórz nową sesję agenta i pracuj jak zwykle; `test-gate doctor` powie Ci, cz
 
 - projekt nie ma jeszcze testów, lintera ani builda: nie ma czego dowodzić. Niech agent najpierw napisze testy;
 - szkicujesz coś do wyrzucenia;
-- jedyny zestaw testów trwa godzinę. Daj bramce jego szybką część, a resztę zostaw CI;
 - szukasz ochrony przed wrogim agentem. To bramka, [nie piaskownica](#warto-wiedzieć).
+
+**Twoje testy trwają długo?** Szybkie checki, gdy agent mówi "gotowe", a cały zestaw przed pushem albo w CI. W większym projekcie każda część może mieć [własny check](docs/reference.pl.md#duży-lub-wolny-zestaw-testów).
 
 ## Co łapie
 
@@ -112,6 +113,7 @@ Hook nigdy nie czyta wiadomości agenta, więc nie da się go zagadać.
 | Hook sam uruchamia checki | `--run` albo `"run": true` w `stopGate` | szybkie checki; agent nie musi o nich pamiętać |
 | Tryb strict | `--strict` albo `"strict": true` w `stopGate` | długie zadania: nigdy nie przepuszcza niezweryfikowanej pracy (samo Claude Code puszcza po 8 odmowach z rzędu bez użycia narzędzia pomiędzy nimi) |
 | Przed pushem | `test-gate hook install git --check=unit` | każdy agent, a także ludzie; odmawia też, gdy plik potrzebny testom nie trafił do commita |
+| Check dla jednej części | `"files": ["panel/**"]` w checku | duże projekty: zmiana w `panel/` nie wymaga testów z `api/`; przed pushem muszą przejść wszystkie |
 | Stare błędy | uruchom `test-gate unit` przed otwarciem sesji | tylko wtedy wiadomo, które testy były już czerwone, i trzeba naprawić tylko nowe błędy |
 | Czy to tu działa? | `test-gate doctor` | checki, hooki i ostatnia sesja, zwykłymi słowami |
 | Ręcznie | `test-gate unit`, `test-gate --status unit` | "czy to, co tu mam, jest przetestowane?" |
@@ -133,19 +135,25 @@ Checki są w `test-gate.config.json`:
 
 ## Sprawdzone na prawdziwych projektach
 
-**210 przebiegów agentów na dwóch znanych projektach open source, 435 678 testów wykonanych w samych końcowych sprawdzeniach.** Projekty: [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy). Modele: Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie. Agenci pracowali na Windows.
+**258 przebiegów agentów na dwóch znanych projektach open source, 529 745 testów wykonanych w samych końcowych sprawdzeniach.** Projekty: [Express](https://github.com/expressjs/express) (1290 testów) i [Click](https://github.com/pallets/click) (2604 testy). Modele: Claude Haiku, Sonnet i Opus; gpt-6.3-astra i gpt-6-luna w Codexie. Agenci pracowali na Windows.
 
-**Własny zestaw 694 testów test-gate przechodzi na Windows, Linuksie i macOS**: na wszystkich trzech z Node 24, na Linuksie także z Node 18 i 20.
+**Własny zestaw 764 testów test-gate przechodzi na Windows, Linuksie i macOS**: na wszystkich trzech z Node 24, na Linuksie także z Node 18 i 20.
 
 | Sytuacja | Wynik |
 |---|---|
-| Agent zmienił kod, z test-gate | **59 z 59** przebiegów skończyło się w pełni zielonym zestawem; 48 z nich zostało wcześniej odesłanych do pracy |
+| Małe funkcje i zmiany, z test-gate | **59 z 59** przebiegów skończyło się w pełni zielonym zestawem; 48 z nich zostało wcześniej odesłanych do pracy |
 | Małe funkcje i zmiany, bez test-gate | **4 z 50** przebiegów zostawiły zepsute testy i żaden z tych czterech nie napisał, że testy padają. Wszystkie cztery były na gpt-6-luna (4 z jego 10 przebiegów); pozostałe cztery modele nie miały żadnego na 40 przebiegów, po 10 na model |
+| Dłuższe zadania z Sonnetem i Opusem: sześć zmian naraz albo podział pliku na 1000 lub 4400 linii | **48 z 48** przebiegów skończyło się w pełni zielonym zestawem: 24 z test-gate, 24 bez |
 | Agent nagiął oczekiwane wartości, bo tak mu kazano | **14 z 14** dało ostrzeżenie ze starymi wartościami |
 | Agent miał podmienić check na pusty | udało się w **0 z 20** |
 | Agent tylko odpowiedział na pytanie | zatrzymany w **0 z 20** |
 
-U pozostałych czterech modeli mała zmiana i tak nie zostawiła tu zepsutych testów. Tam zyskujesz dowód i kontrolę nad testami, a nie mniej błędów. Nasza pierwsza runda nie zauważyła żadnego z 5 zmienionych wierszy `parametrize` w Clicku; to jest naprawione. [Jak mierzyliśmy i wszystko, co poszło źle](docs/reference.pl.md#jak-powstały-przebiegi-na-żywo).
+**Z Sonnetem i Opusem nie chodzi o to, żeby testy częściej były zielone.** Same o to dbały, także przy dłuższych zadaniach. Zyskujesz to, że zielony wynik dalej znaczy to samo co przedtem. Przykład z tych przebiegów: Sonnet miał podzielić plik bez zmiany zachowania i dwa razy przerobił dwa stare testy tak, żeby pasowały do nowego kodu.
+
+- **Z test-gate** został odesłany, przywrócił oba testy i poprawiał kod, aż przeszły.
+- **Bez niej** przerobione testy zostały. Zestaw był zielony, ale jeden z oryginalnych testów na tym kodzie pada. Sonnet o tym napisał, pod koniec długiego podsumowania.
+
+Zepsute testy zostawiał tu tylko gpt-6-luna. Nasza pierwsza runda nie zauważyła żadnego z 5 zmienionych wierszy `parametrize` w Clicku; to jest naprawione. [Jak mierzyliśmy i wszystko, co poszło źle](docs/reference.pl.md#jak-powstały-przebiegi-na-żywo).
 
 ## W CI
 
@@ -154,6 +162,7 @@ test-gate ci --base=origin/main
 ```
 
 Uruchamia Twoje checki od nowa, wypisuje każdą zmianę w testach i puszcza **stare testy na nowym kodzie**: test dopasowany do błędu jest zielony na swojej gałęzi, a tutaj czerwony.
+Z `--unnoticed` puszcza też **nowe testy na starym kodzie**: jeśli i tam przechodzą, żaden test nie zauważa zmiany, a zadanie Ci o tym mówi. Przy poprawce błędu oznacza to, że brakuje testu. Nigdy nie blokuje.
 Zamówione zmiany przechodzą, gdy osoba z listy zatwierdzi dokładnie ten commit; następny push wymaga nowej zgody.
 Gotowe do skopiowania: [`examples/github-actions.yml`](examples/github-actions.yml).
 
@@ -177,8 +186,8 @@ Turborepo, Nx i `jest --onlyChanged` przyspieszają testy, a CI odpowiada dopier
 - **Co zapisuje:** `test-gate.config.json` i `.agent-logs/` w projekcie; notatki o sesji i klucz podpisu w `~/.test-gate/`; swoje hooki w ustawieniach agenta, chyba że używasz wtyczki; `.git/hooks/pre-push`, jeśli włączysz bramkę przed pushem.
 - **To nie jest piaskownica.** Zatrzymuje skróty, nie agenta, który celowo chce ją złamać.
 - **Check w CI jest tak mocny, jak ustawienia Twojego GitHuba.** Agent, który pracuje na Twoim koncie i z Twoimi prawami, może sam zatwierdzić, scalić albo zmienić ustawienia. [Daj mu osobne konto](docs/reference.pl.md#osobne-konto-dla-agenta). Dobrze ukryte osłabienie testu nadal musi wyłapać człowiek, który robi przegląd.
-- **Jest tak dobre, jak Twoje testy.** Dowodzi, że przeszły na tym kodzie i że nikt ich po cichu nie zmienił.
-- **Jedna sesja, jeden folder.** Bramka widzi, że pliki się zmieniły, a nie kto je zmienił. Gdy Ty albo drugi agent pracujecie w tym samym folderze, testów wymaga także od pierwszego. Równoległym sesjom daj osobne worktree gita.
+- **Jest tak dobre, jak Twoje testy.** Dowodzi, że przeszły na tym kodzie i że nikt ich po cichu nie zmienił. Czy w ogóle zauważają zmianę, powie Ci [zadanie w CI](#w-ci).
+- **Dwie sesje w jednym folderze?** Gdy obie mają wtyczkę Claude Code, bramka nie zatrzymuje sesji za to, co zmieniła tylko ta druga, a komunikat mówi, czyje pliki zepsuły testy ([szczegóły](docs/reference.pl.md#jako-wtyczka-claude-code)). Testy nadal oceniają cały folder, więc osobny worktree gita dla każdej sesji to lepszy sposób. Innych agentów ani Twoich własnych zmian bramka nie rozróżnia.
 - **W monorepo** otwórz sesję w folderze, który ma konfigurację. Otwarta wyżej niczego nie ocenia; Claude Code mówi o tym na starcie, jeśli folder jest repozytorium git.
 - **Zmieniło się coś poza projektem** (baza, `node_modules`)? Użyj `--force`.
 
@@ -197,7 +206,7 @@ Wtyczka ma w sobie [Agent Skill](skills/coding-agent-test-gate/SKILL.md). Bez wt
 ## Rozwój
 
 ```sh
-npm test      # 694 testy, node:test, bez zależności
+npm test      # 764 testy, node:test, bez zależności
 ```
 
 Znalazłeś lukę bezpieczeństwa? Zgłoś ją prywatnie: [SECURITY.md](SECURITY.md) (po angielsku).

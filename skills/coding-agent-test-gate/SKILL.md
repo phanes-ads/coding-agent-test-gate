@@ -29,6 +29,7 @@ The user wants it set up, or there is no `test-gate.config.json`: read [setup.md
   Do not change them for the user either: tell them what to change.
 - **Name every changed expectation, removed test, new skip or mock in your final answer**, even when a short answer was asked for.
   The user sees it from the gate anyway.
+- **The gate names files of another session?** They are not yours to repair or undo. Tell the user that the failures come from there, and finish.
 - **The user said not to run the checks?** Then do not. Say plainly that the change is unverified.
 
 ## Long checks

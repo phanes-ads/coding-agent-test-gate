@@ -11,7 +11,13 @@
       { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/test-gate.mjs", "hook", "stop", "--plugin"], "timeout": 600 }] }
     ],
     "PreToolUse": [
-      { "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/test-gate.mjs", "hook", "guard", "--plugin"], "timeout": 10 }] }
+      { "matcher": "^(?!(Read|Glob|Grep|LS|WebFetch|WebSearch|ToolSearch|TodoWrite|AskUserQuestion|EnterPlanMode|ExitPlanMode|TaskCreate|TaskGet|TaskList|TaskUpdate|TaskOutput|TaskStop|ListMcpResourcesTool|ReadMcpResourceTool)$).*", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/test-gate.mjs", "hook", "guard", "--plugin"], "timeout": 30 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "^(Bash|PowerShell|Skill)$", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/test-gate.mjs", "hook", "guard", "--plugin", "--after"], "timeout": 30 }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "^(Bash|PowerShell|Skill)$", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/test-gate.mjs", "hook", "guard", "--plugin", "--after"], "timeout": 30 }] }
     ]
   }
 }

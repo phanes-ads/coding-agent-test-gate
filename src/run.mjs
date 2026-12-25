@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { analyze } from "./analyze.mjs";
-import { computeTreeHash, headCommit, tracked } from "./hash.mjs";
+import { computeTreeHash, headCommit, partOf, tracked } from "./hash.mjs";
 import { withLock } from "./lock.mjs";
 import { Capture, knownValues } from "./output.mjs";
 import { sign, verify } from "./seal.mjs";
@@ -39,7 +39,7 @@ function ownResult(last, cmd) {
  * @param {any} check @returns {string | undefined}
  */
 function ruleOf(check) {
-  const own = ["expectSummary", "okLine", "failLine", "format", "allowNoTests"].filter((k) => check[k] !== undefined).map((k) => [k, check[k]]);
+  const own = ["expectSummary", "okLine", "failLine", "format", "allowNoTests", "files"].filter((k) => check[k] !== undefined).map((k) => [k, check[k]]);
   return own.length ? crypto.createHash("sha256").update(JSON.stringify(own)).digest("hex").slice(0, 12) : undefined;
 }
 
@@ -205,7 +205,11 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
   const limit = timeoutMs ?? check.timeoutMs ?? config.timeoutMs;
   /** @type {Map<string, string>} */
   const filesBefore = new Map();
-  const treeHash = computeTreeHash(root, config, filesBefore);
+  const part = partOf(config, check);
+  const treeHash = computeTreeHash(root, config, filesBefore, part);
+  /** @type {Map<string, string>} */
+  const wholeBefore = new Map();
+  const wholeTree = part && computeTreeHash(root, config, wholeBefore);
   const last = readLast(lastPath);
   const cached = ownResult(last, keyOf(check));
   // only a PASS is served from the cache: a failure (a flaky test, a service that was down) gets a fresh run
@@ -273,12 +277,12 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
     windowsHide: true,
   });
 
-  /** @returns {string[] | null} null: nothing changed; the list is empty when git cannot name the files */
-  const changedMeanwhile = () => {
+  /** @param {string} hash @param {Map<string, string>} files @param {ReturnType<typeof partOf>} of @returns {string[] | null} null: nothing changed; the list is empty when git cannot name the files */
+  const changedMeanwhile = (hash, files, of) => {
     /** @type {Map<string, string>} */
     const now = new Map();
     try {
-      return computeTreeHash(root, config, now) === treeHash ? null : changedFiles(filesBefore, now);
+      return computeTreeHash(root, config, now, of) === hash ? null : changedFiles(files, now);
     } catch {
       return [];
     }
@@ -335,7 +339,8 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
       logStream.end();
       const text = capture.text();
       const verdict = analyze({ text, code, signal, timedOut, timeoutMs: limit, check, options: config, omittedBytes: capture.omittedBytes });
-      const touched = changedMeanwhile();
+      const touched = changedMeanwhile(treeHash, filesBefore, part);
+      const outside = wholeTree ? changedMeanwhile(wholeTree, wholeBefore, undefined) : touched;
       const advice = touched && tracked(root, touched.slice(0, 5)).length ? ADVICE_TRACKED : ADVICE;
       const result = {
         command: check.cmd,
@@ -351,6 +356,8 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         // an edit made while the check ran: nobody can say which version was tested
         ...(touched ? { treeChanged: true, changedFiles: touched.slice(0, 20), notProof: `${written(touched)}, so this result does not count as proof: ${advice}`, advice } : {}),
         ...(ruleOf(check) ? { rule: ruleOf(check) } : {}),
+        // before a push the pass has to belong to the whole project
+        ...(wholeTree ? { wholeTree, ...(outside ? { wholeChanged: outside.slice(0, 20) } : {}) } : {}),
         ...(by ? { by } : {}),
         // the names of the failing tests, signed: with them the gate can tell old failures from new ones
         ...(!verdict.ok && verdict.format && !UNNAMED.has(verdict.format) && !timedOut && !signal && verdict.failures.length ? { failing: verdict.failures.map((/** @type {any} */ f) => testName(f, root, String(verdict.format))) } : {}),
@@ -359,7 +366,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
       };
       // red, then green, and not a character of the project changed in between: the green one is luck until proven otherwise.
       // Only runs from the same place are compared: a sandbox can fail what passes outside of it.
-      const before = cached && cached.treeHash === treeHash && cached.by === by && !cached.treeChanged ? cached : null;
+      const before = cached && cached.treeHash === treeHash && cached.by === by && !cached.treeChanged && cached.wholeTree === wholeTree && !cached.wholeChanged ? cached : null;
       const failedRuns = before ? (before.ok ? (before.unstable?.failedRuns ?? 0) : (before.failedRuns ?? 1)) : 0;
       if (!result.ok) result.failedRuns = failedRuns + 1;
       else if (failedRuns) result.unstable = before.unstable ?? { failedRuns, reason: before.reason, failures: (before.failures ?? []).slice(0, 5).map((/** @type {any} */ f) => String(f.line).slice(0, 200)) };
@@ -373,8 +380,16 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         const fresh = readLast(lastPath);
         fresh.results = fresh.results || {};
         fresh.results[keyOf(check)] = result;
+        // also after this check ran again and changed nothing: a pass from before is not one for what it wrote
+        if (outside) fresh.treeChangedAt = result.finishedAt;
+        fresh.runs = [...(Array.isArray(fresh.runs) ? fresh.runs : []), { key: keyOf(check), from: started, to: Date.parse(result.finishedAt), ok: result.ok && !outside }].slice(-100);
+        // another session can run the check on its own half-done work: that must not erase what was proven before
+        if (result.ok) (fresh.passes ??= {})[keyOf(check)] = result;
         const old = Object.keys(fresh.results).sort((a, b) => String(fresh.results[b]?.finishedAt).localeCompare(String(fresh.results[a]?.finishedAt))).slice(KEEP_RESULTS);
-        for (const k of old) delete fresh.results[k];
+        for (const k of old) {
+          delete fresh.results[k];
+          delete fresh.passes?.[k];
+        }
         pruneLogs(logsDir, fresh, path.basename(logFile));
         writeLast(lastPath, fresh);
       });
@@ -391,16 +406,22 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
 
 /**
  * Is the cached PASS valid for the CURRENT tree? Use it as a gate before a push or a release.
- * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}, allowUnsigned?: boolean}} args
+ * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}, allowUnsigned?: boolean, whole?: boolean}} args
+ *   `whole`: a pass of a check with `files` counts only when nothing at all has changed since.
  */
-export function checkStatus({ root, config, check, allowUnsigned = false }) {
+export function checkStatus({ root, config, check, allowUnsigned = false, whole = false }) {
   const { lastPath } = paths(config, root);
-  const current = computeTreeHash(root, config);
+  const part = partOf(config, check);
+  const current = computeTreeHash(root, config, undefined, part);
   const last = readLast(lastPath);
   const e = ownResult(last, keyOf(check));
-  const valid = !!(e && cacheIsValid(e, check, current, last, allowUnsigned) && e.ok === true);
+  const passed = !!(e && cacheIsValid(e, check, current, last, allowUnsigned) && e.ok === true);
+  const older = passed && whole && part !== undefined && (e.wholeChanged !== undefined || e.wholeTree !== computeTreeHash(root, config));
+  const valid = passed && !older;
   let reason = null;
   if (!e) reason = "no cached result";
+  else if (older && e.wholeChanged) reason = `${written(e.wholeChanged)}, outside its part of the project ("files"), so this is no pass for the whole project. Does the check write that itself? Name it in its "files" or, if no test reads it, in "ignoreFiles". Then run it again with --force`;
+  else if (older) reason = `it passed before files outside its part of the project ("files") changed: run it again with --force`;
   else if (e.treeChanged && e.ok) reason = `${written(e.changedFiles)}, so its result is no proof: ${e.advice ?? ADVICE}`;
   else if (e.treeHash !== current) reason = "tree changed since the run";
   else if (e.unsigned === true && e.sig === undefined && !allowUnsigned) reason = "the run could not sign its result (it ran in a sandbox that hides the key); run the check again outside it";
@@ -417,6 +438,7 @@ export function checkStatus({ root, config, check, allowUnsigned = false }) {
     cachedOk: e?.ok ?? null,
     finishedAt: e?.finishedAt ?? null,
     staleSince: last.staleSince ?? null,
+    ...(older ? { older } : {}),
     reason,
   };
 }
@@ -429,6 +451,27 @@ export function checkStatus({ root, config, check, allowUnsigned = false }) {
 export function lastResult({ root, config, check }) {
   const { lastPath } = paths(config, root);
   return ownResult(readLast(lastPath), keyOf(check)) ?? null;
+}
+
+/** @typedef {{from: number, to: number, ok: boolean}} Run when a run began and ended, in ms */
+/** The recent runs in a store, passed or not. @param {any} last @param {any} check @returns {Run[]} */
+const runsIn = (last, check) => (Array.isArray(last.runs) ? last.runs : []).filter((/** @type {any} */ r) => r?.key === keyOf(check));
+/** @param {string} root @param {import("./config.mjs").Config} config @param {string} name */
+export const recentRuns = (root, config, name) => runsIn(readLast(paths(config, root).lastPath), { ...config.checks[name], name });
+
+/**
+ * The last pass of a check, whatever the tree was then and whatever ran since. Null when there is none that can be trusted,
+ * or when a check rewrote files after it.
+ * @param {{root: string, config: import("./config.mjs").Config, check: any, allowUnsigned?: boolean}} args
+ * @returns {{from: number, finishedAt: string, treeHash: string, counts: any, runs: Run[]} | null} `from`: when the run began; `runs`: all recent runs of this check
+ */
+export function lastPass({ root, config, check, allowUnsigned = false }) {
+  const last = readLast(paths(config, root).lastPath);
+  const passes = last.passes ?? {};
+  const e = Object.hasOwn(passes, keyOf(check)) ? passes[keyOf(check)] : null;
+  if (!e?.ok || !cacheIsValid(e, check, e.treeHash, last, allowUnsigned)) return null;
+  if (typeof last.treeChangedAt === "string" && last.treeChangedAt >= e.finishedAt) return null;
+  return { from: Date.parse(e.finishedAt) - e.durationMs, finishedAt: e.finishedAt, treeHash: e.treeHash, counts: e.counts, runs: runsIn(last, check) };
 }
 
 /** The part of a failed result that is compared. @param {any} e */

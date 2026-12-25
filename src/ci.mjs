@@ -8,6 +8,7 @@ import { CONFIG_FILE, loadConfig, mustBeDefined, requiredChecks, resolveCheck } 
 import { connect, notChecked, pullRequest, readApproval, readSettings } from "./github.mjs";
 import { dependencyChanges } from "./deps.mjs";
 import { isTestAsset, namedFiles, snapshot, weakenings } from "./integrity.mjs";
+import { ignorer } from "./hash.mjs";
 import { label, runCheck } from "./run.mjs";
 
 /** Installed dependencies: git ignores them, the tests need them. They are linked, never copied. */
@@ -51,6 +52,16 @@ function bringIgnored(top, to, links) {
     } else if (/^\.env(\.|$)/.test(base) && !entry.endsWith("/")) copy(path.join(top, rel), target);
   }
 }
+
+/**
+ * Files that say how the tests are run, not what the code does. For the run of the new tests on the old code they come from
+ * the change: a new test script or a new test library must not look like a test that noticed something.
+ */
+const SETUP = /(^|\/)(test-gate\.config\.json|package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[\w.-]*\.txt|go\.(mod|sum|work)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|Makefile|justfile|\.gitignore|\.env[\w.]*|tsconfig[\w.-]*\.json|jsconfig\.json|\.?(eslint|prettier|stylelint|biome|oxlint)(rc)?[\w.]*|Dockerfile[\w.-]*|(docker-)?compose[\w.-]*\.ya?ml|\.gitlab-ci\.yml|\.travis\.yml|azure-pipelines\.yml|Jenkinsfile|\.nvmrc|\.node-version|\.python-version|\.tool-versions)$|^\.(github|circleci|claude|cursor|codex|gemini|agents|vscode|idea|devcontainer|husky)\//;
+const PROSE = /\.(md|mdx|rst|txt|adoc|png|jpe?g|gif|svg|webp|ico)$|(^|\/)(LICENSE|CODEOWNERS|\.editorconfig|\.gitattributes)$/i;
+
+/** A failure as it is called in every copy of the project: some tools print the path of the file. @param {string} line */
+const nameIn = (line) => label(line.replace(/\S*[\\/]test-gate-ci-[^\\/\s]+[\\/]\w+(?=[\\/])/g, ""));
 
 /** The part of a result that belongs in a CI report. @param {any} r */
 const short = (r) => ({ name: r.name, command: r.command, ok: r.ok, reason: r.reason, counts: r.counts, failures: r.failures, ...(r.evidence ? { evidence: r.evidence } : {}) });
@@ -211,9 +222,11 @@ async function askGitHub({ root, top, base, prefix, scratch }) {
  *     that a test was adapted to a bug.
  * An approval of exactly this commit turns 2 and 3 into notes; it never excuses a failing check. Who may give it is written
  * in the config of the base (`approval`). Without that list `allowTestChanges` does the same, on the word of the caller.
- * @param {{root: string, base: string, checks?: string[], allowTestChanges?: boolean}} args
+ * `unnoticed` adds one more run: the NEW tests against the OLD code. When they pass there as well, no test notices the change.
+ * That is right for a refactoring and a gap for a fix, so it is told and never a problem.
+ * @param {{root: string, base: string, checks?: string[], allowTestChanges?: boolean, unnoticed?: boolean}} args
  */
-export async function runCi({ root, base, checks = [], allowTestChanges = false }) {
+export async function runCi({ root, base, checks = [], allowTestChanges = false, unnoticed = false }) {
   let mergeBase;
   let top;
   try {
@@ -291,7 +304,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
       }
       if (baseDefs[n]) {
         const now = checkDefinition(config, n, root);
-        if (JSON.stringify(now) !== JSON.stringify(baseDefs[n])) reviewable.push(`check ${n} was rewritten: was ${JSON.stringify({ cmd: baseDefs[n].cmd, scripts: baseDefs[n].scripts })}, now ${JSON.stringify({ cmd: now.cmd, scripts: now.scripts })}${JSON.stringify(now.ignoreFiles) === JSON.stringify(baseDefs[n].ignoreFiles) ? "" : ` (ignoreFiles was ${JSON.stringify(baseDefs[n].ignoreFiles ?? [])}, now ${JSON.stringify(now.ignoreFiles ?? [])})`}`);
+        if (JSON.stringify(now) !== JSON.stringify(baseDefs[n])) reviewable.push(`check ${n} was rewritten: was ${JSON.stringify({ cmd: baseDefs[n].cmd, scripts: baseDefs[n].scripts })}, now ${JSON.stringify({ cmd: now.cmd, scripts: now.scripts })}${JSON.stringify(now.ignoreFiles) === JSON.stringify(baseDefs[n].ignoreFiles) ? "" : ` (ignoreFiles was ${JSON.stringify(baseDefs[n].ignoreFiles ?? [])}, now ${JSON.stringify(now.ignoreFiles ?? [])})`}${JSON.stringify(now.files) === JSON.stringify(baseDefs[n].files) ? "" : ` (files was ${JSON.stringify(baseDefs[n].files?.own ?? "everything")}, now ${JSON.stringify(now.files?.own ?? "everything")}, of the other checks ${JSON.stringify(now.files?.others ?? [])})`}`);
       }
       const r = await runCheck({ root, config, check: resolveCheck(config, [n]), force: true });
       results.push(short(r));
@@ -316,19 +329,19 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
     const named = new Set(namedFiles(baseRoot, commands).map((f) => prefix + f));
     const asset = (/** @type {string} */ f) => isTestAsset(f) || named.has(f);
     const touched = list(top, ["diff", "--name-only", "--no-renames", "--diff-filter=MD", "-z", mergeBase, "--", "."]).filter((f) => f.startsWith(prefix) && asset(f));
+    /** A tree of its own from two: some files as they are now, some as they were on the base. @param {string} name @param {(f: string) => boolean} now @param {(f: string) => boolean} then */
+    const mix = (name, now, then) => {
+      const to = path.join(scratch, name);
+      fs.mkdirSync(to);
+      const isFile = (/** @type {string} */ abs) => fs.existsSync(abs) && fs.lstatSync(abs).isFile();
+      for (const f of list(top, ["ls-files", "-co", "--exclude-standard", "-z"])) if (now(f) && isFile(path.join(top, f))) copy(path.join(top, f), path.join(to, f));
+      for (const f of list(top, ["ls-tree", "-r", "--name-only", "-z", mergeBase])) if (then(f) && isFile(path.join(baseTop, f))) copy(path.join(baseTop, f), path.join(to, f));
+      bringIgnored(top, to, links);
+      return to;
+    };
     if (touched.length && Object.keys(baseDefs).length) {
       // the new code with the old tests: today's tree, its test files replaced by those of the base
-      const mixed = path.join(scratch, "mixed");
-      fs.mkdirSync(mixed);
-      for (const f of list(top, ["ls-files", "-co", "--exclude-standard", "-z"])) {
-        const abs = path.join(top, f);
-        if (!asset(f) && fs.existsSync(abs) && fs.lstatSync(abs).isFile()) copy(abs, path.join(mixed, f));
-      }
-      for (const f of list(top, ["ls-tree", "-r", "--name-only", "-z", mergeBase])) {
-        const abs = path.join(baseTop, f);
-        if (asset(f) && fs.existsSync(abs) && fs.lstatSync(abs).isFile()) copy(abs, path.join(mixed, f));
-      }
-      bringIgnored(top, mixed, links);
+      const mixed = mix("mixed", (f) => !asset(f), asset);
       let baseReady = false;
       oldTests = [];
       for (const n of Object.keys(baseDefs)) {
@@ -340,17 +353,55 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false 
           if (!baseReady) bringIgnored(top, baseTop, links);
           baseReady = true;
           const before = await runCheck({ root: baseRoot, config: baseConfig, check, force: true, secretsFrom: root });
-          const known = new Set(before.failures.map((/** @type {any} */ f) => label(f.line)));
+          const known = new Set(before.failures.map((/** @type {any} */ f) => nameIn(f.line)));
           // already red before the change, and nothing new broke
-          if (!before.ok && r.failures.every((/** @type {any} */ f) => known.has(label(f.line)))) entry.alreadyFailing = true;
+          if (!before.ok && r.failures.every((/** @type {any} */ f) => known.has(nameIn(f.line)))) entry.alreadyFailing = true;
           else reviewable.push(`the tests of the base fail on the new code (check ${n}: ${r.reason}); changed test files: ${touched.slice(0, 10).join(", ")}`);
         }
         oldTests.push(entry);
       }
     }
+    /** @type {{files: string[], noticed: boolean | null, checks: any[]} | null} */
+    let newTests = null;
+    if (unnoticed && results.length && results.every((r) => r.ok)) {
+      const nowNamed = new Set(namedFiles(root, commandsOf(Object.fromEntries(names.filter((n) => Object.hasOwn(config.checks, n)).map((n) => [n, checkDefinition(config, n, root)])))).map((f) => prefix + f));
+      const fromChange = (/** @type {string} */ f) => isTestAsset(f) || nowNamed.has(f) || SETUP.test(f);
+      const ignored = ignorer(config.ignoreFiles);
+      const code = list(top, ["diff", "--name-only", "--no-renames", "-z", mergeBase, "--", "."]).filter((f) => f.startsWith(prefix) && !fromChange(f) && !PROSE.test(f) && !ignored(f.slice(prefix.length)));
+      // a note never decides: whatever goes wrong here must not turn a good branch red
+      if (code.length) try {
+        const before = path.join(mix("before", fromChange, (f) => !fromChange(f)), prefix);
+        newTests = { files: code, noticed: false, checks: [] };
+        /** the old code with its own tests, made the same way @type {string | undefined} */
+        let control;
+        /** @type {string[]} */
+        const unclear = [];
+        for (const { name } of results) {
+          const r = await runCheck({ root: before, config, check: resolveCheck(config, [name]), force: true, secretsFrom: root });
+          newTests.checks.push({ name: r.name, ok: r.ok, reason: r.reason, counts: r.counts });
+          if (r.ok) continue;
+          // red because of the change, or red in such a copy anyway (a build is missing there)?
+          control ??= path.join(mix("control", (f) => SETUP.test(f), (f) => !SETUP.test(f)), prefix);
+          const c = await runCheck({ root: control, config, check: resolveCheck(config, [name]), force: true, secretsFrom: root });
+          // one check that tells the old code from the new one is enough
+          if (c.ok) {
+            newTests.noticed = true;
+            break;
+          }
+          unclear.push(name);
+        }
+        if (unclear.length && !newTests.noticed) {
+          newTests.noticed = null;
+          notes.push(`cannot tell whether a test notices this change: ${unclear.join(", ")} fails with the old code and the old tests as well, for example because a build is missing in that copy`);
+        } else if (!newTests.noticed) notes.push(`NO CHECK NOTICES THIS CHANGE: ${results.map((r) => r.name).join(", ")} also pass with the code as it was before (${code.slice(0, 10).join(", ")}${code.length > 10 ? ` and ${code.length - 10} more` : ""}). Right for a refactoring; for a fix or a new behaviour a test is missing`);
+      } catch (e) {
+        newTests = null;
+        notes.push(`the new tests could not be run on the old code: ${/** @type {Error} */ (e).message}`);
+      }
+    }
     const accept = approval ? approval.granted : allowTestChanges;
     if (!accept) problems.push(...reviewable);
-    return { ok: problems.length === 0, base: mergeBase, problems, accepted: accept ? reviewable : [], approval, settings, notes, checks: results, oldTests };
+    return { ok: problems.length === 0, base: mergeBase, problems, accepted: accept ? reviewable : [], approval, settings, notes, checks: results, oldTests, ...(unnoticed ? { newTests } : {}) };
   } finally {
     try {
       // the links first: nothing may be deleted through them
@@ -383,4 +434,20 @@ export function explain({ problems, accepted, approval, settings, notes }) {
   }
   for (const s of settings ?? []) if (s.state !== "ok") out.push(`settings: ${s.name}: ${s.state === "weak" ? "WEAK" : "not checked"}: ${s.detail}`);
   return out.map((l) => `test-gate: ${l}\n`).join("");
+}
+
+/**
+ * The same for the page of the job: nobody opens the log of a green one. Only what is worth a look, as plain text.
+ * @param {Parameters<typeof explain>[0]} r
+ */
+export function summarise(r) {
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  const lines = [...r.problems, ...r.notes];
+  if (!file || !lines.length) return;
+  try {
+    // names of files and checks come from the branch: they must not become markup
+    fs.appendFileSync(file, `### test-gate\n\n${lines.map((l) => `    ${l.replace(/\s+/g, " ")}\n`).join("")}\n`);
+  } catch {
+    // the log has it as well
+  }
 }

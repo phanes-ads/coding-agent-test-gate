@@ -17,6 +17,8 @@ export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8").repla
  * @property {string} [okLine]            Regex for a passing line (overrides the global one).
  * @property {string} [failLine]          Regex for a failing line (overrides the global one).
  * @property {string} [format]            "auto" (default), "node-test", "tap", "unittest", "pytest", "jest", "vitest", "mocha", "go", "cargo" or "lines" (line patterns only).
+ * @property {string[]} [files]            The part of the project this check judges. A change of a file that only another required
+ *                                        check names does not call for it.
  * @property {boolean} [allowNoTests]     A recognised test tool that reports 0 tests is a failure unless this is true.
  */
 
@@ -88,7 +90,7 @@ export const DEFAULTS = Object.freeze({
 const FORMAT_NAMES = ["auto", ...Object.keys(FORMATS), "lines"];
 const TOP_KEYS = new Set([...Object.keys(DEFAULTS), "stopGate", "approval"]);
 const APPROVAL_KEYS = new Set(["people", "allowAuthorComment", "checkName"]);
-const CHECK_KEYS = new Set(["cmd", "timeoutMs", "expectSummary", "okLine", "failLine", "format", "allowNoTests"]);
+const CHECK_KEYS = new Set(["cmd", "timeoutMs", "expectSummary", "okLine", "failLine", "format", "allowNoTests", "files"]);
 const STOPGATE_KEYS = new Set(["checks", "strict", "assertions", "run", "watch"]);
 
 /** @param {unknown} v */
@@ -195,6 +197,7 @@ export function validateConfig(user) {
         regex(`${w}.failLine`, c.failLine);
         format(`${w}.format`, c.format);
         bool(`${w}.allowNoTests`, c.allowNoTests);
+        if (c.files !== undefined && !(Array.isArray(c.files) && c.files.length && c.files.every((/** @type {any} */ f) => typeof f === "string" && f.trim() && !f.startsWith("!")))) errs.push(`${w}.files must be a non-empty array of file patterns (without !)`);
       }
     }
   }
