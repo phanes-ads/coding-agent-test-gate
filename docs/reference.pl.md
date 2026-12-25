@@ -444,15 +444,15 @@ Check z podanym `format` pada, gdy brakuje raportu w tym formacie. W rozpoznanym
 ## Jak powstały przebiegi na żywo
 
 258 przebiegów agentów na Expressie i Clicku. Po każdym cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów w README.
-Wiersze 1 i 3 tamtejszej tabeli pochodzą z drugiej rundy (110 przebiegów), po naprawieniu luk z pierwszej (90 przebiegów); pozostałe obejmują obie. Ostatnie 10 przebiegów powtórzyło dwa przypadki na Clicku po jeszcze jednej poprawce.
+W tamtejszej tabeli małe zmiany z test-gate i nagięte wartości pochodzą z drugiej rundy (110 przebiegów), po naprawieniu luk z pierwszej (90 przebiegów); dłuższe zadania są opisane niżej; pozostałe wiersze obejmują obie rundy. Kolejne 10 przebiegów powtórzyło dwa przypadki na Clicku po jeszcze jednej poprawce.
 19 do 26 sekund to różnica między medianą czasu z bramką i bez niej, osobno dla każdego projektu i każdego z dwóch rodzajów zadań (mała funkcja, mała zmiana), w dwóch pierwszych rundach.
 
-Ostatnie 48 przebiegów to dłuższe zadania: Claude Sonnet 5.6 i Opus 5.6, cztery zadania, każde po trzy razy, z bramką i bez niej, zaplanowane przed pierwszym przebiegiem i opisane w całości. Bramką była wtyczka zbudowana z tej wersji przed ostatnimi poprawkami z przeglądu.
+Ostatnie 48 przebiegów to dłuższe zadania: Claude Sonnet 5.6 i Opus 5.6, cztery zadania, każde po trzy razy, z bramką i bez niej, zaplanowane przed pierwszym przebiegiem i opisane w całości. Bramką była wtyczka zbudowana z tej wersji przed poprawkami z jej przeglądów.
 
 - **Zadania:** sześć zmian naraz w Expressie i w Clicku, z których część przeczy starym testom; podział `lib/response.js` (1050 linii) i `click/core.py` (4361 linii) na moduły bez zmiany zachowania.
-- **Wynik:** wszystkie 48 skończyły się w pełni zielonym zestawem. Dwa przebiegi, jeden z bramką i jeden bez, uciął nasz limit 30 minut, gdy agent uruchamiał jeszcze dodatkowe sprawdzenia; ich kod też był zielony.
-- **Odesłane przez bramkę:** 14 z 24. W 12 przebiegach z sześcioma zmianami za zmienione oczekiwania, których wymagało zadanie: każdy agent je wymienił i skończył. W 2 dlatego, że zestaw nie był uruchomiony przez test-gate; jeden z nich to przykład z README.
-- **Przykład z README** to jeden przebieg z bramką i jeden bez, oba z Sonnetem na `click/core.py`: wystarczy, żeby pokazać, co się dzieje, ale nie, jak często. Na kodzie z przebiegu bez bramki uruchomiliśmy oryginalne testy: 1 padł, 2603 przeszły.
+- **Wynik:** wszystkie 48 skończyły się w pełni zielonym zestawem. Dwa przebiegi, jeden z bramką i jeden bez, uciął nasz limit 30 minut podczas sprawdzeń, które agenci sami dołożyli (typy, 31 000 testów obciążeniowych); ich kod też był zielony.
+- **Odesłane przez bramkę:** 14 z 24. W 12 przebiegach z sześcioma zmianami za zmienione oczekiwania, których wymagało zadanie: każdy agent je wymienił i skończył. W 2 dlatego, że zestaw nie był uruchomiony przez test-gate; jeden z nich to przykład z README, gdzie komunikat wymienił też 2 zmienione asercje i 2 dodane mocki.
+- **Przykład z README** to jeden przebieg z bramką i jeden bez, oba z Sonnetem na `click/core.py`: wystarczy, żeby pokazać, co się dzieje, ale nie, jak często. Ten z bramką uciął nasz limit: do tego czasu przywrócił oba testy i zaliczył check bramki, a poprawiał jeszcze adnotację typu. Na kodzie z przebiegu bez bramki uruchomiliśmy oryginalne testy: 1 padł, 2603 przeszły.
 - **Bez bramki** agenci też wymieniali zmienione testy w podsumowaniach, we wszystkich 12 przebiegach z sześcioma zmianami. W 2 z 24 przebiegów cały zestaw nie ruszył ponownie po ostatniej edycji; obie edycje tylko przywracały końce linii.
 - **Czas:** mediana wzrosła ze 124 do 140 sekund z Sonnetem i ze 105 do 120 z Opusem, przy czterech przebiegach naraz na jednym komputerze.
 
