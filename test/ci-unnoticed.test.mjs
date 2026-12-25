@@ -135,6 +135,7 @@ test("unnoticed: a file that became a folder is a note at most, never an error",
 test("unnoticed: tests that cannot run in the copy tell nothing, and that is said", () => {
   const d = project({ ".gitignore": ".agent-logs/\ndist/\n", "test/m.test.mjs": `import "../dist/x.mjs";\n` + T("assert.equal(add(2, 2), 4)") });
   put(d, "dist/x.mjs", "");
+  put(d, "test/useless.test.mjs", `import "../dist/x.mjs";\n` + T("assert.equal(1, 1)", "add"));
   put(d, "src/m.mjs", FIXED);
   const r = ci(d);
   assert.equal(r.status, 0, r.stdout);

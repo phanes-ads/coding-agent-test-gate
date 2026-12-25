@@ -252,8 +252,8 @@ test("shared folder: unreadable notes excuse nobody", (t) => {
 
 test("shared folder: what a shell command does at most", () => {
   const kinds = {
-    read: ["ls -la", "git status", "git -C /x log --oneline -5 | head", "cat a 2>/dev/null; echo done", "cd src && grep -rn x . 2>&1 | sort | wc -l", "find . -name '*.js'", 'echo "a > b"', "sed -n 1,20p a.js", "node --version", "git branch --show-current", "git log --oneline -3", "sort a | head"],
-    run: ["test-gate unit", "test-gate --status unit", 'node "C:/x/bin/test-gate.mjs" unit --force', "cd web && test-gate unit; git status"],
+    read: ["ls -la", "test-gate --status unit", "git status", "git -C /x log --oneline -5 | head", "cat a 2>/dev/null; echo done", "cd src && grep -rn x . 2>&1 | sort | wc -l", "find . -name '*.js'", 'echo "a > b"', "sed -n 1,20p a.js", "node --version", "git branch --show-current", "git log --oneline -3", "sort a | head"],
+    run: ["test-gate unit", 'node "C:/x/bin/test-gate.mjs" unit --force', "cd web && test-gate unit; git status"],
     commit: ["git add -A && git commit -m 'x'", "git commit -m \"$(cat <<'EOF'\nfix > it\nEOF\n)\"", "test-gate unit && git commit -am x"],
     write: ["echo x > a", "cat a | tee b", "sed -i s/a/b/ x", "sed -n '1w out' x", "npm test", "node x.js", "git checkout .", "git stash", "git branch -D x", "git diff --output=x", "find . -delete", "find . -exec rm {} +", "sort -o a a", "rm a", "echo $(rm a)", "cat <(rm a)", "test-gate 'npm run fix'", "test-gate init", "test-gate ./fix.sh", "ls; touch a", "ls & rm a", "X=1 node a", "eval 'rm a'", "xargs rm < list", "git log | sh", "awk 'BEGIN{system(\"rm a\")}'", "cat <<EOF | sh\nrm a\nEOF", "git add . > x", "cat a # let's see\nsed -i 's/a/b/' a", "echo $'it\\'s'; rm a; echo 'x'", "sed -n 1,5p -i a", "tree -o a", "git diff --outp=a", "sort --outpu=a a", "echo x >&2a", "test-gate unit --cwd=../b"],
   };
@@ -337,7 +337,7 @@ test("shared folder: test-gate with a word that is no check here is a command li
 
 test("shared folder: a commit after the pass does not keep it where a commit hook can write files", (t) => {
   const p = project(t);
-  fs.writeFileSync(path.join(p.root, ".git", "hooks", "pre-commit"), "#!/bin/sh\n");
+  fs.writeFileSync(path.join(p.root, ".git", "hooks", "post-rewrite"), "#!/bin/sh\n");
   two(p);
   p.edit("A", "b.mjs", "export const b = 2;\n");
   assert.equal(p.unit("A"), 0);
@@ -369,5 +369,49 @@ test("shared folder: write and test in one command, when it ends with the check"
 
 test("shared folder: which commands end with a check", () => {
   for (const c of ["printf x > a && test-gate unit", "sed -i s/a/b/ x; node C:/x/bin/test-gate.mjs unit 2>&1 | tail -5", "cat > a <<'EOF'\nx & y\nEOF\ntest-gate unit"].slice(0, 2)) assert.equal(closingCheck(c, false), "unit", c);
-  for (const c of ["test-gate unit; rm a", "rm a & test-gate unit", "rm a | test-gate unit", "test-gate unit | tee a", "for f in a; do test-gate unit; rm $f; done", "(rm a; test-gate unit)", "trap 'rm a' EXIT; test-gate unit", "echo 'x; test-gate unit'", "echo $(test-gate unit)"]) assert.equal(closingCheck(c, false), undefined, c);
+  for (const c of ["test-gate unit; rm a", "rm a & test-gate unit", "rm a | test-gate unit", "test-gate unit | tee a", "for f in a; do test-gate unit; rm $f; done", "(rm a; test-gate unit)", "trap 'rm a' EXIT; test-gate unit", "echo 'x; test-gate unit'", "echo $(test-gate unit)", "node g; exit; test-gate unit", "node g || test-gate unit", "node g # x; test-gate unit"]) assert.equal(closingCheck(c, false), undefined, c);
+});
+
+const cli = (p, name) => spawnSync(process.execPath, [path.join(repo, "bin/test-gate.mjs"), name], { cwd: p.root, env: p.env }).status;
+
+test("shared folder: a command whose closing check was skipped, or ran beside one of the other session, proves nothing", (t) => {
+  for (const other of [false, true]) {
+    const p = project(t);
+    two(p);
+    const c = p.before("A", "Bash", { command: "node gen.js && test-gate unit" });
+    if (other) assert.equal(p.unit("B"), 0);
+    else assert.equal(cli(p, "unit"), 0);
+    p.put("a.mjs", 'export const n = "x";\n');
+    // skipped by &&: the command fails. With the other session there it does not count even when it reports success
+    c.end(GOOD_END, other ? "PostToolUse" : "PostToolUseFailure");
+    p.edit("B", "b.mjs", "export const b = 2;\n");
+    blocked(p.stop("A"));
+  }
+});
+
+test("shared folder: a check that was stopped half way, or still runs beside another one, can have written files", (t) => {
+  for (const command of ["test-gate fmt", "test-gate fmt & test-gate unit"]) {
+    const p = project(t);
+    p.put("test-gate.config.json", JSON.stringify({ checks: { unit: { cmd: "node --test --test-reporter=spec" }, fmt: { cmd: "node fmt.mjs" } }, stopGate: { checks: ["unit"] } }));
+    two(p);
+    p.edit("A", "b.mjs", "export const b = 2;\n");
+    assert.equal(p.unit("A"), 0);
+    p.before("A", "Bash", { command }).end(GOOD_END, command.includes("&") ? "PostToolUse" : "PostToolUseFailure");
+    p.put("a.mjs", 'export const n = "x";\n');
+    p.edit("B", "b.mjs", "export const b = 3;\n");
+    blocked(p.stop("A"));
+  }
+});
+
+test("shared folder: an edit outside of the project that was written after the pass", (t) => {
+  const p = project(t);
+  const lock = path.join(p.top, "lock.json");
+  fs.writeFileSync(lock, "1");
+  p.put("test-gate.config.json", JSON.stringify({ checks: { unit: { cmd: "node --test --test-reporter=spec" } }, hashFiles: ["../lock.json"] }));
+  two(p);
+  p.tool("A", "Edit", { file_path: lock });
+  assert.equal(p.unit("B"), 0);
+  fs.writeFileSync(lock, "2");
+  p.edit("B", "b.mjs", "export const b = 2;\n");
+  blocked(p.stop("A"));
 });

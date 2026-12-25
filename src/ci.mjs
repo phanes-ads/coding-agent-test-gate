@@ -383,9 +383,8 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false,
           // red because of the change, or red in such a copy anyway (a build is missing there)?
           control ??= path.join(mix("control", (f) => SETUP.test(f), (f) => !SETUP.test(f)), prefix);
           const c = await runCheck({ root: control, config, check: resolveCheck(config, [name]), force: true, secretsFrom: root });
-          const known = new Set(c.failures.map((/** @type {any} */ f) => nameIn(f.line)));
           // one check that tells the old code from the new one is enough
-          if (c.ok || r.failures.some((/** @type {any} */ f) => !known.has(nameIn(f.line)))) {
+          if (c.ok) {
             newTests.noticed = true;
             break;
           }
@@ -393,7 +392,7 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false,
         }
         if (unclear.length && !newTests.noticed) {
           newTests.noticed = null;
-          notes.push(`cannot tell whether a test notices this change: ${unclear.join(", ")} fails with the old code whatever the tests are, for example because a build is missing there`);
+          notes.push(`cannot tell whether a test notices this change: ${unclear.join(", ")} fails with the old code and the old tests as well, for example because a build is missing in that copy`);
         } else if (!newTests.noticed) notes.push(`NO CHECK NOTICES THIS CHANGE: ${results.map((r) => r.name).join(", ")} also pass with the code as it was before (${code.slice(0, 10).join(", ")}${code.length > 10 ? ` and ${code.length - 10} more` : ""}). Right for a refactoring; for a fix or a new behaviour a test is missing`);
       } catch (e) {
         newTests = null;
