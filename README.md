@@ -1,3 +1,12 @@
+<p align="center">
+  <a href="https://getphanes.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/phanes-logo-dark.png">
+      <img src="docs/phanes-logo-light.png" alt="Phanes" width="260">
+    </picture>
+  </a>
+</p>
+
 # coding-agent-test-gate
 
 **Your AI coding agent says "done". test-gate makes it prove it.**
