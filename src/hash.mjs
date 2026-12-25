@@ -93,6 +93,19 @@ export function ignorer(patterns = []) {
 }
 
 /**
+ * The part of the project a check judges (its `files`), or undefined when that is everything. Only a file that another
+ * required check names is left out: one that nobody names counts for every check, so a forgotten folder costs a run and
+ * never goes unchecked.
+ * @param {any} config @param {any} check @returns {{own: string[], others: string[]} | undefined}
+ */
+export function partOf(config, check) {
+  if (!check?.files?.length) return undefined;
+  const required = config.stopGate?.checks ?? Object.keys(config.checks);
+  const others = required.filter((/** @type {string} */ n) => n !== check.name).flatMap((/** @type {string} */ n) => (Object.hasOwn(config.checks, n) ? (config.checks[n].files ?? []) : []));
+  return { own: check.files, others };
+}
+
+/**
  * Does the working tree have uncommitted changes (the logs directory excluded)?
  * @param {string} root
  * @param {{logsDir: string, ignoreFiles?: string[]}} config
@@ -396,12 +409,15 @@ function gitContent(root, logsRel, files = new Map(), ignored = () => false) {
  * @param {string} root
  * @param {{logsDir: string, hashFiles: string[], hashEnv?: string[], ignoreFiles?: string[]}} config
  * @param {Map<string, string>} [files] collects what every file contributed, to name the ones that changed (git only)
+ * @param {ReturnType<typeof partOf>} [part] only this part of the project
  * @returns {string} hex sha256
  */
-export function computeTreeHash(root, config, files) {
+export function computeTreeHash(root, config, files, part) {
   const h = crypto.createHash("sha256");
   const logsRel = posix(path.relative(root, path.resolve(root, config.logsDir)));
-  const ignored = ignorer(config.ignoreFiles);
+  const [never, own, others] = [ignorer(config.ignoreFiles), ignorer(part?.own), ignorer(part?.others)];
+  const ignored = part ? (/** @type {string} */ f) => never(f) || (others(f) && !own(f) && !own(`${f}/`)) : never; // "sub/": git names a submodule without the slash
+  if (part) h.update(`PART=${JSON.stringify([part.own, part.others])}\n`);
   if (config.ignoreFiles?.length) h.update(`IGNORE=${JSON.stringify(config.ignoreFiles)}\n`);
 
   if (isGitWorkTree(root) && !rootIsIgnored(root)) {
