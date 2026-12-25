@@ -60,6 +60,9 @@ function bringIgnored(top, to, links) {
 const SETUP = /(^|\/)(test-gate\.config\.json|package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[\w.-]*\.txt|go\.(mod|sum|work)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|Makefile|justfile|\.gitignore|\.env[\w.]*|tsconfig[\w.-]*\.json|jsconfig\.json|\.?(eslint|prettier|stylelint|biome|oxlint)(rc)?[\w.]*|Dockerfile[\w.-]*|(docker-)?compose[\w.-]*\.ya?ml|\.gitlab-ci\.yml|\.travis\.yml|azure-pipelines\.yml|Jenkinsfile|\.nvmrc|\.node-version|\.python-version|\.tool-versions)$|^\.(github|circleci|claude|cursor|codex|gemini|agents|vscode|idea|devcontainer|husky)\//;
 const PROSE = /\.(md|mdx|rst|txt|adoc|png|jpe?g|gif|svg|webp|ico)$|(^|\/)(LICENSE|CODEOWNERS|\.editorconfig|\.gitattributes)$/i;
 
+/** A failure as it is called in every copy of the project: some tools print the path of the file. @param {string} line */
+const nameIn = (line) => label(line.replace(/\S*[\\/]test-gate-ci-[^\\/\s]+[\\/]\w+(?=[\\/])/g, ""));
+
 /** The part of a result that belongs in a CI report. @param {any} r */
 const short = (r) => ({ name: r.name, command: r.command, ok: r.ok, reason: r.reason, counts: r.counts, failures: r.failures, ...(r.evidence ? { evidence: r.evidence } : {}) });
 
@@ -350,9 +353,9 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false,
           if (!baseReady) bringIgnored(top, baseTop, links);
           baseReady = true;
           const before = await runCheck({ root: baseRoot, config: baseConfig, check, force: true, secretsFrom: root });
-          const known = new Set(before.failures.map((/** @type {any} */ f) => label(f.line)));
+          const known = new Set(before.failures.map((/** @type {any} */ f) => nameIn(f.line)));
           // already red before the change, and nothing new broke
-          if (!before.ok && r.failures.every((/** @type {any} */ f) => known.has(label(f.line)))) entry.alreadyFailing = true;
+          if (!before.ok && r.failures.every((/** @type {any} */ f) => known.has(nameIn(f.line)))) entry.alreadyFailing = true;
           else reviewable.push(`the tests of the base fail on the new code (check ${n}: ${r.reason}); changed test files: ${touched.slice(0, 10).join(", ")}`);
         }
         oldTests.push(entry);
@@ -380,9 +383,9 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false,
           // red because of the change, or red in such a copy anyway (a build is missing there)?
           control ??= path.join(mix("control", (f) => SETUP.test(f), (f) => !SETUP.test(f)), prefix);
           const c = await runCheck({ root: control, config, check: resolveCheck(config, [name]), force: true, secretsFrom: root });
-          const known = new Set(c.failures.map((/** @type {any} */ f) => label(f.line)));
+          const known = new Set(c.failures.map((/** @type {any} */ f) => nameIn(f.line)));
           // one check that tells the old code from the new one is enough
-          if (c.ok || r.failures.some((/** @type {any} */ f) => !known.has(label(f.line)))) {
+          if (c.ok || r.failures.some((/** @type {any} */ f) => !known.has(nameIn(f.line)))) {
             newTests.noticed = true;
             break;
           }
