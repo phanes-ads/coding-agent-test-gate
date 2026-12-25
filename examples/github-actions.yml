@@ -56,4 +56,4 @@ jobs:
       - name: Verify against the base branch
         env:
           GITHUB_TOKEN: ${{ github.token }} # can only read, and is not handed to the tests of the branch
-        run: node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" ci --base=refs/remotes/origin/main --unnoticed # one more run: tells when no test notices the change
+        run: node "$RUNNER_TEMP/coding-agent-test-gate/bin/test-gate.mjs" ci --base=refs/remotes/origin/main --unnoticed # one or two more runs: tells when no test notices the change

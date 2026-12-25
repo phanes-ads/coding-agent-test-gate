@@ -156,7 +156,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const status = checkStatus({ root, config, check, allowUnsigned, whole });
     if (status.older) forced.push(name);
     const pass = !whole && !status.valid && shared && !keepBlocking && !replaced.some((r) => r.name === name) ? lastPass({ root, config, check, allowUnsigned }) : null;
-    const proven = pass !== null && pass.treeHash !== status.currentTreeHash && shared?.onlyOthersSince(pass.from) === true;
+    const proven = pass !== null && pass.treeHash !== status.currentTreeHash && shared?.onlyOthersSince(name, pass.from, pass.runs) === true;
     if (proven) provenBefore.push(name);
     if (status.valid || proven) {
       const before = baseline?.counts?.[name];
