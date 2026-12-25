@@ -111,7 +111,7 @@ test("files: an edit of another part while the check runs does not spoil its res
   assert.equal(r.ok, true);
   assert.equal(r.treeChanged, undefined);
   assert.equal("wholeTree" in r, false, "not a word for the agent");
-  assert.match(runCli(d, ["hook", "pre-push", "--check=panel"], "").stderr, /outside its part/);
+  assert.match(runCli(d, ["hook", "pre-push", "--check=panel"], "").stderr, /outside its part of the project/);
 });
 
 test("files: outside of git as well", () => {
@@ -156,4 +156,45 @@ test("ci: every check runs in full, and a changed part is a rewritten check", ()
   r = runCli(d, ["ci", "--base=base"]).json;
   assert.equal(r.ok, false);
   assert.match(r.problems.join(), /check panel was rewritten[^]*files was \["panel\/\*\*"\], now \["panel\/x\/\*\*"\]/);
+});
+
+// what an independent review found
+const imports = { "test-gate.config.json": JSON.stringify({ checks: { panel: { cmd: "node p.mjs", files: ["panel/**", "p.mjs"] }, api: { cmd: "node pass.mjs", files: ["api/**"] } } }), "p.mjs": 'import fs from "node:fs"; const ok = fs.readFileSync("api/a.js", "utf8") !== "bad\\n"; console.log(ok ? "OK x" : "FAIL x"); process.exit(ok ? 0 : 1);', "panel/p.js": "1\n", "api/a.js": "1\n" };
+
+test("files: a check that this session ran and that is red holds it, even when its own part did not change", () => {
+  const d = project(imports);
+  start(d);
+  put(d, "api/a.js", "bad\n");
+  assert.equal(run(d, "panel").json.ok, false);
+  assert.equal(run(d, "api").json.ok, true);
+  assert.deepEqual(asked(stop(d)), ["panel"]);
+  put(d, "api/a.js", "good\n");
+  const r = run(d, "panel").json;
+  assert.equal(r.ok, true);
+  assert.equal(r.unstable, undefined, "the code changed in between: that is not a flaky test");
+  run(d, "api");
+  assert.equal(stop(d), null);
+});
+
+test("files: a part that belongs to a check the gate does not ask for is not left unchecked", () => {
+  for (const gate of [{ checks: ["panel", "api"] }, undefined]) {
+    const d = project({ "test-gate.config.json": JSON.stringify({ checks: { panel: { cmd: "node pass.mjs", files: ["panel/**"] }, api: { cmd: "node pass.mjs x", files: ["api/**"] } }, ...(gate ? { stopGate: gate } : {}) }), "panel/p.js": "1\n", "api/a.js": "1\n" });
+    const input = JSON.stringify({ session_id: "s", cwd: d });
+    run(d, "panel");
+    runCli(d, ["hook", "session-start", "--check=panel"], input);
+    put(d, "api/a.js", "2\n");
+    const gateSays = (...more) => JSON.parse(runCli(d, ["hook", "stop", "--check=panel", ...more], input).stdout || "null");
+    const out = gateSays();
+    assert.equal(out?.decision, "block");
+    assert.match(out.reason, /panel --force/);
+    assert.equal(gateSays("--run"), null, "the hook runs it again itself");
+  }
+});
+
+test("files: a check that writes outside of its part is named before a push, not sent in circles", () => {
+  const d = parts({ panel: { cmd: "node w.mjs", files: ["panel/**", "w.mjs"] } });
+  put(d, "w.mjs", 'import fs from "node:fs"; fs.appendFileSync("api/a.js", "x"); console.log("OK x");\n');
+  run(d, "panel", "--force");
+  run(d, "panel", "--force");
+  assert.match(runCli(d, ["hook", "pre-push", "--check=panel"], "").stderr, /api\/a\.js changed while the check was running, outside its part/);
 });

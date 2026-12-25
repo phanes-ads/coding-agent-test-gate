@@ -13,7 +13,7 @@ import { tellingLines } from "./report.mjs";
 import { ensureKey, stateDir } from "./seal.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
 import { findings, snapshot } from "./integrity.mjs";
-import { noteCall, sharedWork } from "./work.mjs";
+import { noteCall, noteEnd, sharedWork } from "./work.mjs";
 import { OLDER_WORKTREE, adoptBaseline, checkDefinition, commandsOf, definitionChange, isInstalled, markInstalled, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, sessionStart, writeLastBlock } from "./baseline.mjs";
 
 const MARKER = "hook stop";
@@ -75,7 +75,7 @@ const sessionIdOf = (input) => (typeof input?.session_id === "string" ? input.se
  *   `scriptPath`: the running test-gate script; it is named in the reason so the agent can run the check even when
  *   `test-gate` is not on its PATH.
  *   `elsewhere`: the agent does not stand in this project, so the reason names the folder and the command goes there.
- * @returns {{block: boolean, reason?: string, notice?: string, pending: {name: string, why: string}[]}}
+ * @returns {{block: boolean, reason?: string, notice?: string, pending: {name: string, why: string}[], forced?: string[]}}
  */
 export function decideStop({ root, config, checks, input = {}, strict = false, scriptPath, elsewhere = false, allowUnsigned = false, peek = false, runs = false }) {
   const baseline = readBaseline(root, sessionIdOf(input));
@@ -98,7 +98,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   // a finding the gate let go of does not block again. For a rewritten check that holds for this state of the code only:
   // its result is no proof, so new code needs a new decision
   const seen = readSeen(root, sessionId);
-  const shared = changedThisSession ? sharedWork(root, sessionId, baseline) : null;
+  const shared = changedThisSession ? sharedWork(root, sessionId, baseline, config) : null;
   const theirs = shared ? `Another session works in this folder as well${shared.files.length ? ` and edited ${some(shared.files, 5)}` : ""}` : "";
   if (shared?.idle) {
     const verified = required.every((name) => Object.hasOwn(config.checks, name) && checkStatus({ root, config, check: resolveCheck(config, [name]), allowUnsigned }).valid);
@@ -122,6 +122,11 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   /** @type {{key: string, text: string}[]} */
   const fewer = [];
   const keysOf = () => [...rewritten.map((p) => `rewritten:${p.name}:${p.why}:${tree}`), ...regressed.map((p) => `regressed:${p.name}:${p.why}`)];
+  // a part that belongs to a check the gate does not ask for here (--check=) would be judged by nobody: then every check
+  // has to have passed on the whole project
+  const whole = requiredChecks(config, []).some((n) => Object.hasOwn(config.checks, n) && config.checks[n].files && !required.includes(n));
+  /** checks whose stored pass is only good for their part @type {string[]} */
+  const forced = [];
   for (const name of required) {
     if (baseline?.defs?.[name]) {
       let now = null;
@@ -148,8 +153,9 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
       rewritten.push({ name, why: "the check is no longer defined" });
       continue;
     }
-    const status = checkStatus({ root, config, check, allowUnsigned });
-    const pass = !status.valid && shared && !keepBlocking && !replaced.some((r) => r.name === name) ? lastPass({ root, config, check, allowUnsigned }) : null;
+    const status = checkStatus({ root, config, check, allowUnsigned, whole });
+    if (status.older) forced.push(name);
+    const pass = !whole && !status.valid && shared && !keepBlocking && !replaced.some((r) => r.name === name) ? lastPass({ root, config, check, allowUnsigned }) : null;
     const proven = pass !== null && pass.treeHash !== status.currentTreeHash && shared?.onlyOthersSince(pass.from) === true;
     if (proven) provenBefore.push(name);
     if (status.valid || proven) {
@@ -168,10 +174,13 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     // a check that judges a part of the project is only asked for when that part changed
     const part = partOf(config, check);
     const own = part ? status.currentTreeHash : tree;
-    const partBefore = part ? baseline?.parts?.[name] : undefined;
+    const partBefore = part && !whole ? baseline?.parts?.[name] : undefined;
     const changed = changedThisSession === true && partBefore !== own;
     const needsProof = baseline ? changed || (baseline.late === true && withoutBaseline) : withoutBaseline;
-    if (!needsProof) continue;
+    // not asked for, but this session ran it and it is red: its part depends on something that was changed outside of it
+    const last = part && changedThisSession && baseline && !needsProof ? lastResult({ root, config, check }) : null;
+    const knownRed = last !== null && !last.ok && last.treeHash === own && last.finishedAt >= /** @type {any} */ (baseline).at;
+    if (!needsProof && !knownRed) continue;
     const red = baseline ? failingNow({ root, config, check, treeHash: own, allowUnsigned }) : null;
     if (red && baseline) {
       // let go of with another definition: what that one prints cannot be compared
@@ -210,7 +219,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   // the user was shown which tests went; holding the agent any longer would not bring them back. What went has to be
   // visible now as well: a test that came back switched off explains nothing
   if (strictly) regressed = regressed.filter((p) => gone < p.drop || !seen.includes(`shown:${p.name}:${p.why}`));
-  if (peek) return { block: pending.length > 0, pending };
+  if (peek) return { block: pending.length > 0, pending, forced };
   if (!pending.length && !rewritten.length && !regressed.length && !weakened.length) {
     // a PASS that needed a second try without any change is allowed, but the user should know
     const unstable = changedThisSession === false ? [] : required.map((name) => ({ name, last: lastResult({ root, config, check: resolveCheck(config, [name]) }) })).filter(({ last }) => last?.ok && last.unstable);
@@ -218,7 +227,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const known = mark !== null && readLastBlock(root, sessionId) === mark;
     // said once each: tests that were red before, and a check that is not the one the session began with
     const reds = stillRed.map((r) => ({ key: `red:${r.name}:${r.tests.join("|")}:${r.gone.join("|")}`, text: `${r.name} is still red, as it was before this session: ${r.tests.slice(0, 5).join(", ")}${r.tests.length > 5 ? ` and ${r.tests.length - 5} more` : ""}. No other test reports a failure${r.gone.length ? ` in the last run, but on the same code this failed in an earlier one: ${r.gone.slice(0, 5).join(", ")}` : ""}` }));
-    const passed = provenBefore.length ? [{ key: `before:${provenBefore.join("|")}:${tree}`, text: `${provenBefore.join(", ")} passed on the work of this session. ${theirs} after that: the folder as it is now is unverified` }] : [];
+    const passed = provenBefore.length ? [{ key: `before:${provenBefore.join("|")}:${tree}`, text: `${provenBefore.join(", ")} passed, and this session changed nothing after that. ${theirs}: the folder as it is now is unverified` }] : [];
     const others = replaced.map((r) => ({ key: `replaced:${r.name}:${tree}`, text: `${r.name} passed, but it is not the check this session began with: ${r.why}` }));
     const news = [...reds, ...passed, ...(changedThisSession === false ? [] : [...others, ...fewer])].filter((n) => !seen.includes(n.key));
     writeLastBlock(root, sessionId, mark, told, [...seen, ...news.map((n) => n.key)]);
@@ -245,7 +254,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   if (pending.length) {
     const list = pending.map((p) => `${p.name} (${p.why})`).join(", ");
     const command = (/** @type {string} */ rest) => `\`${call} ${rest}${elsewhere ? ` --cwd=${quoted(folder)}` : ""}\``;
-    const cmds = pending.map((p) => command(word(p.name))).join(" and ");
+    const cmds = pending.map((p) => command(`${word(p.name)}${forced.includes(p.name) ? " --force" : ""}`)).join(" and ");
     const waits = pending.some((p) => p.why.startsWith("it is running"));
     parts.push(
       `the code changed in this session has no valid verification: ${list}. ` +
@@ -443,8 +452,9 @@ async function judgeStop({ stdinText, checks, strict, run = false, root, elsewhe
   let evidence = "";
   const runs = run || config.stopGate?.run === true;
   if (runs) {
-    for (const { name } of decideStop({ ...args, peek: true }).pending) {
-      const r = await runCheck({ root, config, check: resolveCheck(config, [name]), by: "hook" });
+    const open = decideStop({ ...args, peek: true });
+    for (const { name } of open.pending) {
+      const r = await runCheck({ root, config, check: resolveCheck(config, [name]), by: "hook", force: open.forced?.includes(name) });
       if (!r.ok) evidence += `\n\n${name} failed (${r.reason}). Full log: ${r.logPath}\n` + shortEvidence(r);
       else if (r.notProof) evidence += `\n\n${name} passed, but ${r.notProof}`;
     }
@@ -762,6 +772,12 @@ export function noteWork({ stdinText, cwd, env = process.env }) {
   const at = typeof input.cwd === "string" && input.cwd ? input.cwd : cwd;
   const roots = [hookProjectRoot(at, env), ...(env.CLAUDE_PROJECT_DIR ? [findProjectRoot(env.CLAUDE_PROJECT_DIR)] : [])];
   if (roots.some((dir) => fs.existsSync(path.join(dir, CONFIG_FILE)) || readBaseline(dir, sessionIdOf(input)))) noteCall({ ...input, cwd: at });
+}
+
+/** The PostToolUse hook of the plugin: the call has returned. @param {{stdinText: string}} args */
+export function noteReturn({ stdinText }) {
+  const input = parseInput(asPlugin(stdinText));
+  if (input && typeof input === "object") noteEnd(input);
 }
 
 /**

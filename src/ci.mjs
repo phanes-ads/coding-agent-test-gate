@@ -57,7 +57,7 @@ function bringIgnored(top, to, links) {
  * Files that say how the tests are run, not what the code does. For the run of the new tests on the old code they come from
  * the change: a new test script or a new test library must not look like a test that noticed something.
  */
-const SETUP = /(^|\/)(test-gate\.config\.json|package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[\w.-]*\.txt|go\.(mod|sum|work)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|Makefile|justfile|\.gitignore|\.env[\w.]*)$|^\.github\//;
+const SETUP = /(^|\/)(test-gate\.config\.json|package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|poetry\.lock|uv\.lock|Pipfile(\.lock)?|requirements[\w.-]*\.txt|go\.(mod|sum|work)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|Makefile|justfile|\.gitignore|\.env[\w.]*|tsconfig[\w.-]*\.json|jsconfig\.json|\.?(eslint|prettier|stylelint|biome|oxlint)(rc)?[\w.]*|Dockerfile[\w.-]*|(docker-)?compose[\w.-]*\.ya?ml|\.gitlab-ci\.yml|\.travis\.yml|azure-pipelines\.yml|Jenkinsfile|\.nvmrc|\.node-version|\.python-version|\.tool-versions)$|^\.(github|circleci|claude|cursor|codex|gemini|agents|vscode|idea|devcontainer|husky)\//;
 const PROSE = /\.(md|mdx|rst|txt|adoc|png|jpe?g|gif|svg|webp|ico)$|(^|\/)(LICENSE|CODEOWNERS|\.editorconfig|\.gitattributes)$/i;
 
 /** The part of a result that belongs in a CI report. @param {any} r */
@@ -358,26 +358,43 @@ export async function runCi({ root, base, checks = [], allowTestChanges = false,
         oldTests.push(entry);
       }
     }
-    /** @type {{files: string[], noticed: boolean, checks: any[]} | null} */
+    /** @type {{files: string[], noticed: boolean | null, checks: any[]} | null} */
     let newTests = null;
     if (unnoticed && results.length && results.every((r) => r.ok)) {
       const nowNamed = new Set(namedFiles(root, commandsOf(Object.fromEntries(names.filter((n) => Object.hasOwn(config.checks, n)).map((n) => [n, checkDefinition(config, n, root)])))).map((f) => prefix + f));
       const fromChange = (/** @type {string} */ f) => isTestAsset(f) || nowNamed.has(f) || SETUP.test(f);
       const ignored = ignorer(config.ignoreFiles);
       const code = list(top, ["diff", "--name-only", "--no-renames", "-z", mergeBase, "--", "."]).filter((f) => f.startsWith(prefix) && !fromChange(f) && !PROSE.test(f) && !ignored(f.slice(prefix.length)));
-      if (code.length) {
+      // a note never decides: whatever goes wrong here must not turn a good branch red
+      if (code.length) try {
         const before = path.join(mix("before", fromChange, (f) => !fromChange(f)), prefix);
         newTests = { files: code, noticed: false, checks: [] };
+        /** the old code with its own tests, made the same way @type {string | undefined} */
+        let control;
+        /** @type {string[]} */
+        const unclear = [];
         for (const { name } of results) {
           const r = await runCheck({ root: before, config, check: resolveCheck(config, [name]), force: true, secretsFrom: root });
           newTests.checks.push({ name: r.name, ok: r.ok, reason: r.reason, counts: r.counts });
+          if (r.ok) continue;
+          // red because of the change, or red in such a copy anyway (a build is missing there)?
+          control ??= path.join(mix("control", (f) => SETUP.test(f), (f) => !SETUP.test(f)), prefix);
+          const c = await runCheck({ root: control, config, check: resolveCheck(config, [name]), force: true, secretsFrom: root });
+          const known = new Set(c.failures.map((/** @type {any} */ f) => label(f.line)));
           // one check that tells the old code from the new one is enough
-          if (!r.ok) {
+          if (c.ok || r.failures.some((/** @type {any} */ f) => !known.has(label(f.line)))) {
             newTests.noticed = true;
             break;
           }
+          unclear.push(name);
         }
-        if (!newTests.noticed) notes.push(`NO CHECK NOTICES THIS CHANGE: ${results.map((r) => r.name).join(", ")} also pass with the code as it was before (${code.slice(0, 10).join(", ")}${code.length > 10 ? ` and ${code.length - 10} more` : ""}). Right for a refactoring; for a fix or a new behaviour a test is missing`);
+        if (unclear.length && !newTests.noticed) {
+          newTests.noticed = null;
+          notes.push(`cannot tell whether a test notices this change: ${unclear.join(", ")} fails with the old code whatever the tests are, for example because a build is missing there`);
+        } else if (!newTests.noticed) notes.push(`NO CHECK NOTICES THIS CHANGE: ${results.map((r) => r.name).join(", ")} also pass with the code as it was before (${code.slice(0, 10).join(", ")}${code.length > 10 ? ` and ${code.length - 10} more` : ""}). Right for a refactoring; for a fix or a new behaviour a test is missing`);
+      } catch (e) {
+        newTests = null;
+        notes.push(`the new tests could not be run on the old code: ${/** @type {Error} */ (e).message}`);
       }
     }
     const accept = approval ? approval.granted : allowTestChanges;

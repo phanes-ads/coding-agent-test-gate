@@ -77,8 +77,9 @@ Start a new agent session and work as usual; `test-gate doctor` tells you whethe
 
 - the project has no tests, linter or build yet: there is nothing to prove. Let the agent write tests first;
 - you are sketching something you will throw away;
-- the only suite takes an hour. Give the gate a fast part of it and leave the rest to CI;
 - you look for protection against a hostile agent. This is a gate, [not a sandbox](#good-to-know).
+
+**Your suite is slow?** Fast checks when the agent says "done", the full suite before the push or in CI. In a bigger project each part can have [a check of its own](docs/reference.md#a-big-or-slow-suite).
 
 ## What it catches
 
@@ -112,6 +113,7 @@ The hook never reads the agent's message, so there is nothing to talk it into.
 | The hook runs the checks | `--run`, or `"run": true` in `stopGate` | fast checks; the agent does not have to remember them |
 | Strict | `--strict`, or `"strict": true` in `stopGate` | long tasks: it never waves unverified work through (Claude Code itself lets go after 8 refusals in a row without a tool call in between) |
 | Before a push | `test-gate hook install git --check=unit` | any agent, and people too; it also refuses when a file the tests needed was never committed |
+| A check for one part | `"files": ["panel/**"]` in the check | big projects: a change in `panel/` does not call for the tests of `api/`; before a push all of them have to pass |
 | Old failures | run `test-gate unit` before you open the session | only then can it tell which tests were red already, and ask for the new failures only |
 | Does it work here? | `test-gate doctor` | checks, hooks and the last session, in plain words |
 | By hand | `test-gate unit`, `test-gate --status unit` | "is what I have here tested?" |
@@ -154,6 +156,7 @@ test-gate ci --base=origin/main
 ```
 
 It runs your checks fresh, lists every change to the tests, and runs the **old tests on the new code**: a test that was bent to fit a bug is green in its own branch and red here.
+With `--unnoticed` it also runs the **new tests on the old code**: if they pass there too, no test notices the change, and the job tells you so. For a fix that means a test is missing. It never blocks.
 Wanted changes pass once a listed person has approved exactly that commit; the next push needs a new approval.
 Ready to copy: [`examples/github-actions.yml`](examples/github-actions.yml).
 
@@ -177,8 +180,8 @@ Turborepo, Nx and `jest --onlyChanged` make tests faster; CI tells you after the
 - **What it writes:** `test-gate.config.json` and `.agent-logs/` in the project; session notes and a signing key in `~/.test-gate/`; its hooks in the agent's settings, unless you use the plugin; `.git/hooks/pre-push`, if you install the push gate.
 - **It is not a sandbox.** It stops shortcuts, not an agent that sets out to break it.
 - **The CI check is as strong as your GitHub settings.** An agent that works under your account, with your rights, can approve, merge or change the settings itself. [Give it an account of its own](docs/reference.md#a-separate-account-for-the-agent). A well hidden weakening of a test still has to be caught by the person who reviews it.
-- **It is as good as your tests.** It proves that they passed on this code and that nobody quietly changed them.
-- **One session, one folder.** The gate sees that files changed, not who changed them. If you or a second agent work in the same folder, the first one is asked for the tests too. Give parallel sessions a git worktree each.
+- **It is as good as your tests.** It proves that they passed on this code and that nobody quietly changed them. Whether they notice the change at all, [the CI job](#in-ci) tells you.
+- **Two sessions in one folder?** With the Claude Code plugin in both, a session is not held for what only the other one changed, and the message says whose files broke the tests ([details](docs/reference.md#as-a-claude-code-plugin)). The tests still judge the folder as a whole, so a git worktree for each session stays the better way. Other agents, and changes you make yourself, are not told apart.
 - **In a monorepo**, open the session in the folder that has the config. Opened above it, nothing is judged; in Claude Code you are told so at the start, if the folder is a git repository.
 - **Something changed outside the project** (a database, `node_modules`)? Use `--force`.
 

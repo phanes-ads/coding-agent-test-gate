@@ -10,7 +10,7 @@ import { initConfig } from "./init.mjs";
 import { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
 import { fitReport } from "./report.mjs";
 import { explain, runCi, summarise } from "./ci.mjs";
-import { runStopHook, runSessionStartHook, runGuardHook, noteWork, onPath, pluginStepsBack, asPlugin, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
+import { runStopHook, runSessionStartHook, runGuardHook, noteReturn, noteWork, onPath, pluginStepsBack, asPlugin, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
 const HELP = `test-gate - no "done" from an AI coding agent without passing tests
 
@@ -56,6 +56,7 @@ export function parseArgs(argv) {
     run: undefined,
     allowTestChanges: false,
     unnoticed: false,
+    after: false,
     protect: false,
     plugin: false,
     agent: "claude",
@@ -75,6 +76,7 @@ export function parseArgs(argv) {
     else if (a === "--strict") out.strict = true;
     else if (a === "--allow-test-changes") out.allowTestChanges = true;
     else if (a === "--unnoticed") out.unnoticed = true;
+    else if (a === "--after") out.after = true;
     else if (a.startsWith("--base=")) out.base = a.slice("--base=".length);
     else if (a === "--run") out.run = true;
     else if (a === "--no-run") out.run = false;
@@ -225,6 +227,10 @@ export async function main(argv, io = {}) {
       }
       if (target === "guard") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        if (args.plugin && args.after) {
+          noteReturn({ stdinText });
+          return 0;
+        }
         if (args.plugin) noteWork({ stdinText, cwd: root });
         if (args.plugin && pluginStepsBack({ stdinText, cwd: root, home: io.home, needsConfig: true })) return 0;
         const r = runGuardHook({ stdinText, agent: args.agent, home: io.home });
@@ -332,7 +338,7 @@ export async function main(argv, io = {}) {
     });
     // reportBytes: the size of this very line, to compare with logBytes (the raw output kept on disk)
     // the signature is for the cache, not for the agent: keep the report short
-    const { sig: _sig, failing: _failing, advice: _advice, wholeTree: _wholeTree, ...all } = result;
+    const { sig: _sig, failing: _failing, advice: _advice, wholeTree: _wholeTree, wholeChanged: _wholeChanged, ...all } = result;
     if (hint && !all.ok) all.note = hint;
     // cmd.exe hands single quotes to the program: a filter in them matches nothing, and nothing looks like a pass
     if (process.platform === "win32" && /(^|[\s=])'[^']*'/.test(all.command.replace(/"[^"]*"/g, "")) && !all.note) all.note = "on Windows this ran in cmd.exe, where single quotes are ordinary characters: use double quotes";

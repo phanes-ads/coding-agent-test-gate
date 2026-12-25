@@ -45,6 +45,7 @@ Opcjonalny plik `test-gate.config.json` w katalogu głównym projektu. Nazwane c
 | `checks.<nazwa>.expectSummary` | brak | Regex. Przebieg pada, gdy kod wyjścia to 0, a żadna linia nie pasuje. |
 | `checks.<nazwa>.timeoutMs` | globalny | Limit czasu tego checka. |
 | `checks.<nazwa>.okLine` / `failLine` | globalne | Wzorce dla tego checka. |
+| `checks.<nazwa>.files` | wszystko | Część projektu, którą ocenia ten check, na przykład `["panel/**"]`. Zobacz [duży lub wolny zestaw testów](#duży-lub-wolny-zestaw-testów). |
 
 Zapisane zaliczenie należy do checka i jego własnych reguł: uruchomienie samego polecenia nie zalicza checka, który ma też `expectSummary`.
 Nieznane klucze, złe typy i niepoprawne wyrażenia regularne to błędy (kod 2), które nazywają problem; klucze zaczynające się od `$` lub `_` (np. `$schema`) są ignorowane.
@@ -64,6 +65,43 @@ Jeśli Twoje narzędzie drukuje inne znaczniki, ustaw `okLine` / `failLine` albo
 Czyta pliki i niczego nie uruchamia. Uruchamialiśmy polecenia dla Node, pytest, unittest, Go i Cargo; dla pozostałych proponuje standardowe polecenie narzędzia, oceniane po kodzie wyjścia. Gdy nic nie pasuje, wypisuje skrypty, które widzi, i konfigurację do skopiowania.
 `--check=unit` decyduje, co agent musi zaliczyć, zanim skończy. Bez tego wymagane jest wszystko, co znaleziono, razem z buildem.
 
+### Duży lub wolny zestaw testów
+
+**Szybkie checki na "gotowe", całość przed pushem.** Agent musi zaliczyć `stopGate.checks`, a hook pre-push może wymagać więcej:
+
+```json
+{
+  "checks": {
+    "quick": { "cmd": "npm run test:unit" },
+    "full":  { "cmd": "npm run test:all", "timeoutMs": 3600000 }
+  },
+  "stopGate": { "checks": ["quick"] }
+}
+```
+
+```sh
+test-gate hook install git --check=full
+```
+
+Push nie uruchamia długiego przebiegu: jest odrzucany, dopóki `test-gate full` nie przejdzie na tym, co wypychasz. To za długo na każdy push? Zostaw `full` dla CI.
+
+**Osobny check dla każdej części.** Z `files` bramka prosi o check tylko wtedy, gdy zmieniła się jego część:
+
+```json
+{
+  "checks": {
+    "panel": { "cmd": "npm test -w panel", "files": ["panel/**"] },
+    "api":   { "cmd": "npm test -w api",   "files": ["api/**"] }
+  }
+}
+```
+
+- Wzorce zapisuje się jak w `ignoreFiles`, bez `!`.
+- **Plik, którego nie wymienia żaden wymagany check, liczy się dla wszystkich.** Tutaj zmiana w `shared/` albo `package-lock.json` wymaga obu. Zapomniany folder lub literówka kosztuje przebieg, a nie zostawia kodu bez sprawdzenia. `test-gate doctor` pokazuje, ile plików ma każda część.
+- `files` to Twoja obietnica, że check nie zależy od części wymienionych w innych checkach. Gdy `panel` importuje kod z `api`, wpisz go w obu.
+- **Przed pushem każdy check musi przejść na całym projekcie w obecnym stanie.** Zaliczenie sprzed zmiany w innej części jest tam odrzucane, a komunikat podaje polecenie. `test-gate ci` i tak uruchamia każdy check.
+- Zmiana `files` w trakcie sesji liczy się jak przepisany check.
+
 ## Wiersz poleceń
 
 ```text
@@ -72,7 +110,7 @@ test-gate --status <nazwa-checka | "polecenie powłoki">
 test-gate doctor                                                            # dla ludzi: czy bramka tu działa?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: co agent musi zaliczyć, zanim skończy
-test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # ocena gałęzi względem bazy
+test-gate ci --base=<ref> [--check=a,b] [--unnoticed] [--allow-test-changes]   # ocena gałęzi względem bazy
 test-gate hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
 test-gate hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
 test-gate hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # bramka pre-push dla każdego agenta
@@ -210,6 +248,12 @@ Zapis w jednej linii wymaga Claude Code 2.1.275. Wcześniej: `/plugin marketplac
 - Hooki działają w **każdym projekcie, który otworzysz**, ale oceniany jest tylko projekt z plikiem `test-gate.config.json`. Wymagane checki i opcje pochodzą z tego pliku: `stopGate.checks` (gdy go nie ma, każdy check), `stopGate.run`, `stopGate.strict`.
 - Strażnik jest zawsze włączony i patrzy też na narzędzia edycji: wtyczka nie może przynieść reguł deny. Tam, gdzie nie ma konfiguracji, niczego nie odrzuca. Późniejsze zmiany konfiguracji robisz samodzielnie.
 - Gdzie w tej samej sesji działają hooki z `hook install claude`, wtyczka ustępuje, więc nic nie jest oceniane dwa razy. Sam wpis w pliku ustawień nie wystarczy: jeśli te hooki nie mogą tu ruszyć (brak `npm link` na tym komputerze, sesja otwarta w podfolderze), pracę wykonuje wtyczka.
+- **Rozróżnia dwie sesje w jednym folderze.** Strażnik przed każdym wywołaniem narzędzia zapisuje, czy może ono zmienić pliki. Dzięki temu:
+  - sesja, która nic nie zmieniła, kończy bez checków, a Ty dostajesz informację, że folder jest niesprawdzony;
+  - sesja, której checki przeszły, zanim druga coś zmieniła, kończy z taką samą informacją (nie w trybie strict, który chce zaliczenia obecnego stanu);
+  - w pozostałych przypadkach bramka prosi o checki jak zwykle, ale komunikat wymienia pliki drugiej sesji i mówi, że nie jej je naprawiać. Gdy checki dalej padają, sesja może skończyć, a Ty dowiadujesz się, skąd mogą pochodzić błędy (w trybie strict zostaje zatrzymana).
+
+  Zwalniane są tylko przypadki, które da się udowodnić. Obie sesje muszą mieć wtyczkę. Polecenie, które nie jest wprost nieszkodliwe, liczy się jak zmiana, tak samo narzędzia MCP i subagenci; zmian zrobionych przez Ciebie, edytor lub innego agenta bramka nie rozpoznaje. Notatki zawierają ścieżki plików i rodzaj wywołania, nigdy treść polecenia, i zostają w `~/.test-gate/`.
 - Zespół może zaproponować ją każdemu, kto otworzy projekt. Wpisz to do `.claude/settings.json` projektu; każda osoba i tak instaluje ją raz u siebie:
 
   ```json
@@ -287,6 +331,8 @@ test-gate ci --base=origin/main        # kod 0 = tę gałąź można scalić
    - plik z repozytorium używany zamiast zainstalowanego narzędzia: zacommitowany `node_modules`, `pytest.py` na górze projektu lub w jego `src`, pakiet o nazwie narzędzia testowego.
 
    Porównywane jako tekst, bez instalowania: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Inne menedżery pakietów (Mix, pub, SwiftPM, sbt) nie są porównywane.
+
+5. **Nowe testy, stary kod** (z `--unnoticed`). Checki biegną jeszcze raz: testy z gałęzi na kodzie z bazy. Gdy i tam wszystkie przechodzą, żaden test nie zauważa zmiany. Przy refaktoryzacji to dobrze; przy poprawce błędu lub nowym zachowaniu brakuje testu. To informacja, nigdy problem: w logu, w JSON-ie (`newTests`) i na stronie podsumowania zadania w GitHubie. Zmiana samych testów, dokumentacji, plików pakietów lub ustawień testów nie jest sprawdzana. Kosztuje jeden dodatkowy przebieg checków.
 
 W płytkim klonie albo gdy brakuje bazy, brakująca historia jest pobierana z `origin`. Jeśli to się nie uda, zadanie kończy się błędem, nigdy zaliczeniem. Gałąź wygrywa z tagiem o tej samej nazwie, a `origin/main` to tylko gałąź `main` z `origin`; dla taga napisz `refs/tags/<nazwa>`. Krótki commit, którego tu nie ma albo który jest też nazwą gałęzi lub taga, to błąd.
 
