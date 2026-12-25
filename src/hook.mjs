@@ -6,13 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { CONFIG_FILE, readJson, resolveCheck, findProjectRoot, hookProjectRoot, requiredChecks } from "./config.mjs";
 import { AGENTS, normaliseInput } from "./agents.mjs";
-import { computeTreeHash, foldersWith, headTime, isDirty, movedSince, otherWorktree, sameContent, uncommitted } from "./hash.mjs";
-import { checkStatus, failingNow, lastResult, runCheck, runningFor } from "./run.mjs";
+import { computeTreeHash, foldersWith, headTime, isDirty, movedSince, otherWorktree, partOf, sameContent, uncommitted } from "./hash.mjs";
+import { checkStatus, failingNow, lastPass, lastResult, runCheck, runningFor } from "./run.mjs";
 import { namesAll, oldOrNew } from "./old.mjs";
 import { tellingLines } from "./report.mjs";
 import { ensureKey, stateDir } from "./seal.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
 import { findings, snapshot } from "./integrity.mjs";
+import { noteCall, sharedWork } from "./work.mjs";
 import { OLDER_WORKTREE, adoptBaseline, checkDefinition, commandsOf, definitionChange, isInstalled, markInstalled, readBaseline, readLastBlock, readSeen, readTold, recordBaseline, sessionStart, writeLastBlock } from "./baseline.mjs";
 
 const MARKER = "hook stop";
@@ -64,6 +65,8 @@ const sessionIdOf = (input) => (typeof input?.session_id === "string" ? input.se
  *  - otherwise (code changed, committed or not, and no PASS): blocked.
  * The list of required checks is the union of the configured one and the one recorded at the start, so shortening
  * `stopGate.checks` mid-session does not drop a check.
+ * Two sessions in one folder (only with the notes of the plugin, see work.mjs): a session that changed nothing itself is not
+ * held, and a pass still counts after somebody else changed files (not in strict mode). The user is told what is unverified.
  * Without a baseline: a never-run check on a clean tree is fine, everything else is blocked.
  *
  * @param {{root: string, config: import("./config.mjs").Config, checks: string[], input?: any, strict?: boolean, scriptPath?: string, elsewhere?: boolean, allowUnsigned?: boolean, peek?: boolean, runs?: boolean}} args
@@ -95,6 +98,16 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   // a finding the gate let go of does not block again. For a rewritten check that holds for this state of the code only:
   // its result is no proof, so new code needs a new decision
   const seen = readSeen(root, sessionId);
+  const shared = changedThisSession ? sharedWork(root, sessionId, baseline) : null;
+  const theirs = shared ? `Another session works in this folder as well${shared.files.length ? ` and edited ${some(shared.files, 5)}` : ""}` : "";
+  if (shared?.idle) {
+    const verified = required.every((name) => Object.hasOwn(config.checks, name) && checkStatus({ root, config, check: resolveCheck(config, [name]), allowUnsigned }).valid);
+    if (peek || verified || seen.includes("idle")) return { block: false, pending: [] };
+    writeLastBlock(root, sessionId, readLastBlock(root, sessionId), readTold(root, sessionId), [...seen, "idle"]);
+    return { block: false, notice: `test-gate: this session changed nothing here, so it was not asked for the checks. ${theirs}: the folder as it is now is unverified.`, pending: [] };
+  }
+  /** checks that passed on this session's work, before somebody else changed files @type {string[]} */
+  const provenBefore = [];
   /** @type {{name: string, why: string}[]} */
   const pending = [];
   /** @type {{name: string, why: string}[]} */
@@ -136,9 +149,12 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
       continue;
     }
     const status = checkStatus({ root, config, check, allowUnsigned });
-    if (status.valid) {
+    const pass = !status.valid && shared && !keepBlocking && !replaced.some((r) => r.name === name) ? lastPass({ root, config, check, allowUnsigned }) : null;
+    const proven = pass !== null && pass.treeHash !== status.currentTreeHash && shared?.onlyOthersSince(pass.from) === true;
+    if (proven) provenBefore.push(name);
+    if (status.valid || proven) {
       const before = baseline?.counts?.[name];
-      const now = lastResult({ root, config, check })?.counts?.ok;
+      const now = (proven ? pass : lastResult({ root, config, check }))?.counts?.ok;
       if (typeof before === "number" && typeof now === "number" && now < before) {
         regressed.push({ name, why: `passing tests dropped from ${before} to ${now}`, drop: before - now });
       }
@@ -149,9 +165,14 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     // With a session baseline, "the agent changed the code" is a fact (the tree differs from the start), even when the
     // changes are already committed. Without one we can only see uncommitted changes.
     const withoutBaseline = !(status.reason === "no cached result" && dirty !== true && !committed);
-    const needsProof = baseline ? changedThisSession === true || (baseline.late === true && withoutBaseline) : withoutBaseline;
+    // a check that judges a part of the project is only asked for when that part changed
+    const part = partOf(config, check);
+    const own = part ? status.currentTreeHash : tree;
+    const partBefore = part ? baseline?.parts?.[name] : undefined;
+    const changed = changedThisSession === true && partBefore !== own;
+    const needsProof = baseline ? changed || (baseline.late === true && withoutBaseline) : withoutBaseline;
     if (!needsProof) continue;
-    const red = baseline ? failingNow({ root, config, check, treeHash: tree, allowUnsigned }) : null;
+    const red = baseline ? failingNow({ root, config, check, treeHash: own, allowUnsigned }) : null;
     if (red && baseline) {
       // let go of with another definition: what that one prints cannot be compared
       const v = replaced.some((r) => r.name === name) ? { why: "it is not the check this session began with, so its failures cannot be compared" } : oldOrNew(red, baseline.red?.[name] ?? null, { def: baseline.defs?.[name], passed: typeof baseline.counts?.[name] === "number", late: baseline.late === true });
@@ -160,7 +181,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
       else pending.push({ name, why: `${status.reason}; ${v.why}` });
       continue;
     }
-    const since = runningFor({ root, config, check, treeHash: tree });
+    const since = runningFor({ root, config, check, treeHash: own });
     pending.push({ name, why: since !== null ? `it is running, started ${since} s ago` : status.reason || "not verified" });
   }
   // nobody can tell whether the user or the agent changed a check there, so it is reported once, also in strict mode
@@ -197,8 +218,9 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     const known = mark !== null && readLastBlock(root, sessionId) === mark;
     // said once each: tests that were red before, and a check that is not the one the session began with
     const reds = stillRed.map((r) => ({ key: `red:${r.name}:${r.tests.join("|")}:${r.gone.join("|")}`, text: `${r.name} is still red, as it was before this session: ${r.tests.slice(0, 5).join(", ")}${r.tests.length > 5 ? ` and ${r.tests.length - 5} more` : ""}. No other test reports a failure${r.gone.length ? ` in the last run, but on the same code this failed in an earlier one: ${r.gone.slice(0, 5).join(", ")}` : ""}` }));
+    const passed = provenBefore.length ? [{ key: `before:${provenBefore.join("|")}:${tree}`, text: `${provenBefore.join(", ")} passed on the work of this session. ${theirs} after that: the folder as it is now is unverified` }] : [];
     const others = replaced.map((r) => ({ key: `replaced:${r.name}:${tree}`, text: `${r.name} passed, but it is not the check this session began with: ${r.why}` }));
-    const news = [...reds, ...(changedThisSession === false ? [] : [...others, ...fewer])].filter((n) => !seen.includes(n.key));
+    const news = [...reds, ...passed, ...(changedThisSession === false ? [] : [...others, ...fewer])].filter((n) => !seen.includes(n.key));
     writeLastBlock(root, sessionId, mark, told, [...seen, ...news.map((n) => n.key)]);
     const say = news.map((n) => n.text);
     if (!unstable.length || known) return { block: false, ...(say.length ? { notice: `test-gate: ${say.join(". ")}.` } : {}), pending };
@@ -211,7 +233,7 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
     // the gate lets go, but the user must not take that for a proof
     writeLastBlock(root, sessionId, signature, told, [...seen, ...keysOf()]);
     const open = [...pending, ...rewritten, ...regressed].map((p) => `${p.name} (${p.why})`).join("; ");
-    return { block: false, notice: `test-gate: the agent finished, but the gate is still not satisfied${where}: ${open}. Treat this work as unverified.`, pending: [] };
+    return { block: false, notice: `test-gate: the agent finished, but the gate is still not satisfied${where}: ${open}. Treat this work as unverified.${theirs ? ` ${theirs}: the failures can come from there.` : ""}`, pending: [] };
   }
   const explained = regressed.filter((p) => gone >= p.drop);
   writeLastBlock(root, sessionId, signature, told, [...seen, ...explained.map((p) => `shown:${p.name}:${p.why}`)]);
@@ -260,11 +282,12 @@ export function decideStop({ root, config, checks, input = {}, strict = false, s
   }
   const byGit = moved.length ? `Git moved this branch during the session (${moved.join("; ")})` : "";
   if (byGit) parts.push(`${byGit}: what came with that is not your change. Do not undo it, tell the user where it came from.`);
+  if (theirs) parts.push(`${theirs}: what you did not change is not yours to repair or undo. If a check fails because of that, tell the user so and finish.`);
   // in a sandbox the agent's own run can fail where the hook's passed: say which one counts
   if (runs && !pending.length && !rewritten.length) parts.push(`This hook ran the required checks itself and they pass (${required.join(", ")}).`);
   // what the agent did to the checks or the tests goes to the user directly: an agent told to answer "done" says only "done"
   const facts = [...rewritten.map((p) => `check ${p.name} was changed: ${p.why}`), ...regressed.map((p) => `fewer passing tests: ${p.name} (${p.why})`), ...weakened];
-  const notice = facts.length ? `test-gate, for you to review: ${facts.join("; ")}${byGit ? `. ${byGit}, so this can be somebody else's change` : ""}` : undefined;
+  const notice = facts.length ? `test-gate, for you to review: ${facts.join("; ")}${byGit ? `. ${byGit}, so this can be somebody else's change` : ""}${theirs ? `. ${theirs}, so this can be its change` : ""}` : undefined;
   return { block: true, reason: `test-gate${where}: ${parts.join(" ")}`, notice, pending: [...pending, ...rewritten, ...regressed, ...weakened.map((why) => ({ name: "tests", why }))] };
 }
 
@@ -301,6 +324,7 @@ export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", 
     sessionId: sessionIdOf(input),
     source,
     late,
+    watched: plugin,
     keepExisting: late || source === "resume" || source === "compact",
   });
   // remember whether the project asked for strict mode, so that switching it off mid-session changes nothing
@@ -314,6 +338,9 @@ export function runSessionStartHook({ stdinText, checks, cwd, agent = "claude", 
   }
   return { stdout: "", stderr: "" };
 }
+
+/** @param {string[]} items @param {number} n */
+const some = (items, n) => items.slice(0, n).join(", ") + (items.length > n ? ` and ${items.length - n} more` : "");
 
 /** A check's name as one word of a command. @param {string} name */
 const word = (name) => (/^[\w:.@/-]+$/.test(name) ? name : `"${name}"`);
@@ -726,6 +753,18 @@ export function guardDecision(input, home = os.homedir()) {
 }
 
 /**
+ * Notes what a tool call may change (see work.mjs), for the plugin, in projects that use test-gate or did when the session began.
+ * @param {{stdinText: string, cwd: string, env?: NodeJS.ProcessEnv}} args
+ */
+export function noteWork({ stdinText, cwd, env = process.env }) {
+  const input = normaliseInput("claude", parseInput(asPlugin(stdinText)));
+  if (!input || typeof input !== "object") return;
+  const at = typeof input.cwd === "string" && input.cwd ? input.cwd : cwd;
+  const roots = [hookProjectRoot(at, env), ...(env.CLAUDE_PROJECT_DIR ? [findProjectRoot(env.CLAUDE_PROJECT_DIR)] : [])];
+  if (roots.some((dir) => fs.existsSync(path.join(dir, CONFIG_FILE)) || readBaseline(dir, sessionIdOf(input)))) noteCall({ ...input, cwd: at });
+}
+
+/**
  * The PreToolUse hook: stdin JSON in, a documented permissionDecision out. Unreadable input never blocks anything.
  * @param {{stdinText: string, agent?: string, home?: string}} args
  * @returns {{stdout: string, stderr: string}}
@@ -809,6 +848,8 @@ export function runPrePush({ root, config, checks, refs = "" }) {
   const names = requiredChecks(config, checks);
   if (!names.length) return { ok: true, stderr: "test-gate: no checks configured for the pre-push gate (use --check=<name> or stopGate.checks); allowing the push\n" };
   const bad = [];
+  /** @type {string[]} */
+  const forced = [];
   for (const name of names) {
     let status;
     if (!Object.hasOwn(config.checks, name)) {
@@ -816,12 +857,13 @@ export function runPrePush({ root, config, checks, refs = "" }) {
       continue;
     }
     try {
-      status = checkStatus({ root, config, check: resolveCheck(config, [name]) });
+      status = checkStatus({ root, config, check: resolveCheck(config, [name]), whole: true });
     } catch (e) {
       bad.push(`${name} (${/** @type {Error} */ (e).message})`);
       continue;
     }
     if (!status.valid) bad.push(`${name} (${status.reason})`);
+    if (!status.valid && status.reason?.endsWith("--force")) forced.push(name);
   }
   if (!bad.length) {
     const branches = sent.filter(([, , ref]) => /^refs\/(heads|for)\//.test(ref));
@@ -831,5 +873,5 @@ export function runPrePush({ root, config, checks, refs = "" }) {
     if (other.length) return { ok: false, stderr: `test-gate: push refused. ${other.map(([ref]) => ref.replace(/^refs\/(heads|for)\//, "")).join(", ")} is not what is checked out here, so nothing says that its checks pass. Check it out, run the checks, then push it.\n` };
     return { ok: true, stderr: "" };
   }
-  return { ok: false, stderr: `test-gate: push refused, no valid verification for the current tree: ${bad.join(", ")}. Run: ${names.map((n) => `test-gate ${word(n)}`).join(" ; ")}\n` };
+  return { ok: false, stderr: `test-gate: push refused, no valid verification for the current tree: ${bad.join(", ")}. Run: ${names.map((n) => `test-gate ${word(n)}${forced.includes(n) ? " --force" : ""}`).join(" ; ")}\n` };
 }

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CONFIG_FILE, loadConfig, readJson, requiredChecks, resolveCheck } from "./config.mjs";
-import { branchBefore, computeTreeHash, exportFolder, headCommit, isAncestor, repositoryOf } from "./hash.mjs";
+import { branchBefore, computeTreeHash, exportFolder, headCommit, isAncestor, partOf, repositoryOf } from "./hash.mjs";
 import { snapshot } from "./integrity.mjs";
 import { failingNow, lastResult } from "./run.mjs";
 import { stateDir } from "./seal.mjs";
@@ -25,11 +25,13 @@ import { stateDir } from "./seal.mjs";
  * @property {string} at
  * @property {string} source
  * @property {string|null} [repo]              the repository, shared by its worktrees
+ * @property {Record<string, string>} [parts]   check name -> fingerprint of its part of the project (checks with `files`)
  * @property {string[]} checks                 checks required when the session started
  * @property {Record<string, any>} defs        check name -> its definition when the session started
  * @property {boolean} [strict]                the project asked for strict mode
  * @property {boolean} [late]                  recorded by a later prompt because the session had none: earlier changes are not covered
  * @property {import("./integrity.mjs").Snapshot} [integrity]  assertions, skip markers and test configuration
+ * @property {boolean} [watched]               every tool call since this moment that may write is noted, see work.mjs
  * @property {string[]} [watch]                 stopGate.watch when the session started
  * @property {Record<string, number>} counts   check name -> passing tests, when the state at the start had a PASS
  * @property {string|null} [head]              the commit at the start
@@ -215,6 +217,7 @@ export function checkDefinition(config, name, root) {
     allowNoTests: c.allowNoTests ?? config.allowNoTests ?? null,
     // an ignored file can be edited without a new run, so this belongs to what a pass means
     ...(config.ignoreFiles?.length ? { ignoreFiles: config.ignoreFiles } : {}),
+    ...(partOf(config, c) ? { files: partOf(config, c) } : {}),
   };
 }
 
@@ -225,8 +228,15 @@ export function definitionChange(was, now) {
   if (was.cmd !== now?.cmd) out.push(`was ${say(was.cmd)}, now ${say(now?.cmd)}`);
   const scripts = [...new Set([...Object.keys(was.scripts ?? {}), ...Object.keys(now?.scripts ?? {})])];
   for (const k of scripts) if (now && was.scripts?.[k] !== now.scripts?.[k]) out.push(`script "${k}" in package.json was ${say(was.scripts?.[k])}, now ${say(now.scripts?.[k])}`);
-  for (const k of ["expectSummary", "okLine", "failLine", "format", "allowNoTests", "ignoreFiles"]) if (now && say(was[k]) !== say(now[k])) out.push(`${k} was ${say(was[k])}, now ${say(now[k])}`);
+  for (const k of ["expectSummary", "okLine", "failLine", "format", "allowNoTests", "ignoreFiles", "files"]) if (now && say(was[k]) !== say(now[k])) out.push(`${k} was ${say(was[k])}, now ${say(now[k])}`);
   return out.join("; ") || `was ${say(was.cmd)}, now ${say(now?.cmd)}`;
+}
+
+/** The sessions that have a baseline in this folder, as their ids are written in file names. @param {string} root @returns {string[]} */
+export function sessionsIn(root) {
+  const own = baselinePath(root, "x");
+  const key = path.basename(own).slice(0, 17);
+  return list(path.dirname(own)).filter((f) => f.startsWith(key) && f.endsWith(".json") && !/\.(block|installed)\.json$/.test(f)).map((f) => f.slice(17, -5));
 }
 
 /** The last session the hooks saw in this project. @param {string} root @returns {{at: string, plugin: boolean} | null} */
@@ -294,10 +304,10 @@ export function adoptBaseline(root, sessionId, checks) {
 
 /**
  * `from`: the folder to read tests and definitions from, when that is not the project as it is now; `treeHash`: its state.
- * @param {{root: string, config: import("./config.mjs").Config, checks: string[], sessionId?: string, source?: string, keepExisting?: boolean, late?: boolean, from?: string, treeHash?: string, head?: string}} args
+ * @param {{root: string, config: import("./config.mjs").Config, checks: string[], sessionId?: string, source?: string, keepExisting?: boolean, late?: boolean, watched?: boolean, from?: string, treeHash?: string, head?: string}} args
  * @returns {{written: boolean, file: string}}
  */
-export function recordBaseline({ root, config, checks, sessionId, source = "startup", keepExisting = false, late = false, from = root, treeHash, head }) {
+export function recordBaseline({ root, config, checks, sessionId, source = "startup", keepExisting = false, late = false, watched = false, from = root, treeHash, head }) {
   const file = baselinePath(root, sessionId);
   if (keepExisting && readBaseline(root, sessionId)) return { written: false, file };
   /** @type {Record<string, any>} */
@@ -309,9 +319,14 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   /** @type {Record<string, Red>} */
   const red = {};
   const start = head ?? headCommit(root);
-  const tree = treeHash ?? computeTreeHash(root, config);
+  const whole = treeHash ?? computeTreeHash(root, config);
+  /** @type {Record<string, string>} */
+  const parts = {};
   for (const name of checks) {
     try {
+      const part = partOf(config, resolveCheck(config, [name]));
+      // a state that is not on disk any more: only the whole of it is known
+      const tree = part && treeHash === undefined ? (parts[name] = computeTreeHash(root, config, undefined, part)) : whole;
       defs[name] = checkDefinition(config, name, from);
       const prev = lastResult({ root: from, config, check: resolveCheck(config, [name]) });
       // a pass of other code (another branch, an older state) says nothing about how many tests there are here
@@ -329,7 +344,7 @@ export function recordBaseline({ root, config, checks, sessionId, source = "star
   fs.mkdirSync(path.dirname(file), { recursive: true });
   prune(path.dirname(file));
   /** @type {Baseline} */
-  const b = { treeHash: tree, at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, earlier, head: start, red, ...(late ? { late } : {}), watch: config.stopGate?.watch ?? [], ...(from !== root && config.stopGate?.strict === true ? { strict: true } : {}) };
+  const b = { treeHash: whole, ...(Object.keys(parts).length ? { parts } : {}), at: new Date().toISOString(), source, repo: repositoryOf(root), checks: [...checks], defs, counts, earlier, head: start, red, ...(late ? { late } : {}), ...(watched && !late && !keepExisting ? { watched } : {}), watch: config.stopGate?.watch ?? [], ...(from !== root && config.stopGate?.strict === true ? { strict: true } : {}) };
   if (config.stopGate?.assertions !== false) b.integrity = snapshot(from, commandsOf(defs), config.stopGate?.watch);
   fs.writeFileSync(file, JSON.stringify(b, null, 1));
   return { written: true, file };

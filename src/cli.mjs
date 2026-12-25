@@ -9,8 +9,8 @@ import { runCheck, checkStatus, markStale } from "./run.mjs";
 import { initConfig } from "./init.mjs";
 import { AGENTS, installAgentHook, uninstallAgentHook } from "./agents.mjs";
 import { fitReport } from "./report.mjs";
-import { explain, runCi } from "./ci.mjs";
-import { runStopHook, runSessionStartHook, runGuardHook, onPath, pluginStepsBack, asPlugin, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
+import { explain, runCi, summarise } from "./ci.mjs";
+import { runStopHook, runSessionStartHook, runGuardHook, noteWork, onPath, pluginStepsBack, asPlugin, runPrePush, installClaudeHook, uninstallClaudeHook, installGitHook, uninstallGitHook } from "./hook.mjs";
 
 const HELP = `test-gate - no "done" from an AI coding agent without passing tests
 
@@ -20,7 +20,8 @@ Usage:
   test-gate doctor                                        for people: does the gate work here, and what does it want?
   test-gate --mark-stale                                  invalidate every cached result
   test-gate init [--check=a,b] [--force]                    write ${CONFIG_FILE} from what the project declares
-  test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]   for CI: fresh run, tests compared with the base, old tests on the new code
+  test-gate ci --base=<ref> [--check=a,b] [--unnoticed] [--allow-test-changes]   for CI: fresh run, tests compared with the base, old tests on the
+                                                          new code; --unnoticed also runs the new tests on the old code and tells when no check notices the change
   test-gate hook install claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
   test-gate hook uninstall claude [--scope=project|local|user]
   test-gate hook install codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
@@ -54,6 +55,7 @@ export function parseArgs(argv) {
     /** @type {boolean | undefined} undefined: the default of the agent */
     run: undefined,
     allowTestChanges: false,
+    unnoticed: false,
     protect: false,
     plugin: false,
     agent: "claude",
@@ -72,6 +74,7 @@ export function parseArgs(argv) {
     else if (a === "--mark-stale") out.markStale = true;
     else if (a === "--strict") out.strict = true;
     else if (a === "--allow-test-changes") out.allowTestChanges = true;
+    else if (a === "--unnoticed") out.unnoticed = true;
     else if (a.startsWith("--base=")) out.base = a.slice("--base=".length);
     else if (a === "--run") out.run = true;
     else if (a === "--no-run") out.run = false;
@@ -184,11 +187,12 @@ export async function main(argv, io = {}) {
 
     if (sub === "ci" && args.positional.length === 1) {
       if (!args.base) {
-        stderr.write("usage: test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]\n");
+        stderr.write("usage: test-gate ci --base=<ref> [--check=a,b] [--unnoticed] [--allow-test-changes]\n");
         return 2;
       }
-      const r = await runCi({ root, base: args.base, checks: args.checks, allowTestChanges: args.allowTestChanges });
+      const r = await runCi({ root, base: args.base, checks: args.checks, allowTestChanges: args.allowTestChanges, unnoticed: args.unnoticed });
       stderr.write(explain(r));
+      summarise(r);
       const limit = loadConfig(root).reportLimitBytes;
       stdout.write(JSON.stringify({ ...r, checks: r.checks.map((c) => fitReport(c, limit)), oldTests: r.oldTests && r.oldTests.map((c) => fitReport(c, limit)) }) + "\n");
       return r.ok ? 0 : 1;
@@ -221,6 +225,7 @@ export async function main(argv, io = {}) {
       }
       if (target === "guard") {
         const stdinText = io.stdinText ?? (await readStdin(process.stdin));
+        if (args.plugin) noteWork({ stdinText, cwd: root });
         if (args.plugin && pluginStepsBack({ stdinText, cwd: root, home: io.home, needsConfig: true })) return 0;
         const r = runGuardHook({ stdinText, agent: args.agent, home: io.home });
         if (r.stdout) stdout.write(r.stdout);
@@ -327,7 +332,7 @@ export async function main(argv, io = {}) {
     });
     // reportBytes: the size of this very line, to compare with logBytes (the raw output kept on disk)
     // the signature is for the cache, not for the agent: keep the report short
-    const { sig: _sig, failing: _failing, advice: _advice, ...all } = result;
+    const { sig: _sig, failing: _failing, advice: _advice, wholeTree: _wholeTree, ...all } = result;
     if (hint && !all.ok) all.note = hint;
     // cmd.exe hands single quotes to the program: a filter in them matches nothing, and nothing looks like a pass
     if (process.platform === "win32" && /(^|[\s=])'[^']*'/.test(all.command.replace(/"[^"]*"/g, "")) && !all.note) all.note = "on Windows this ran in cmd.exe, where single quotes are ordinary characters: use double quotes";

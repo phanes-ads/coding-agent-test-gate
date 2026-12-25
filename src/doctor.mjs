@@ -5,7 +5,7 @@ import path from "node:path";
 import { AGENTS } from "./agents.mjs";
 import { lastSession } from "./baseline.mjs";
 import { CONFIG_FILE, loadConfig, readJson, requiredChecks, resolveCheck } from "./config.mjs";
-import { computeTreeHash, foldersWith } from "./hash.mjs";
+import { computeTreeHash, foldersWith, ignorer, partOf } from "./hash.mjs";
 import { gitGateFile } from "./hook.mjs";
 import { checkStatus, lastResult, runningFor } from "./run.mjs";
 
@@ -37,16 +37,25 @@ export function doctor({ root, home = os.homedir() }) {
   }
   out.push(`config    ${CONFIG_FILE}`);
   const required = requiredChecks(config, []);
-  const tree = computeTreeHash(root, config);
   /** @type {string[]} */
   const unknown = [];
   for (const name of Object.keys(config.checks)) {
     const check = resolveCheck(config, [name]);
     const s = checkStatus({ root, config, check });
+    const tree = s.currentTreeHash;
     const since = s.valid ? null : runningFor({ root, config, check, treeHash: tree });
     const state = s.valid ? `passed on exactly this code, ${ago(/** @type {string} */ (s.finishedAt))}` : since !== null ? `is running, started ${since} s ago` : `no valid pass (${s.reason})`;
     if (required.includes(name) && !s.valid && since === null && lastResult({ root, config, check })?.treeHash !== tree) unknown.push(name);
     out.push(`check     ${name}${required.includes(name) ? " (required)" : ""}: ${check.cmd} - ${state}`);
+    const part = partOf(config, check);
+    if (part) {
+      /** @type {Map<string, string>} */
+      const files = new Map();
+      computeTreeHash(root, config, files);
+      const named = ignorer(part.own);
+      const n = [...files.keys()].filter(named).length;
+      out.push(`          its part: ${part.own.join(", ")} (${n ? `${n} file(s)` : "MATCHES NO FILE: look for a typo"}), and every file no other required check names`);
+    }
   }
   if (unknown.length) out.push(`tip       run ${unknown.map((n) => `test-gate ${n}`).join(" and ")} before you open a session: only then can the gate tell failures that were there from new ones`);
   if (!required.length) out.push("gate      stopGate.checks is empty: nothing is required");

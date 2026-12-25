@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { analyze } from "./analyze.mjs";
-import { computeTreeHash, headCommit, tracked } from "./hash.mjs";
+import { computeTreeHash, headCommit, partOf, tracked } from "./hash.mjs";
 import { withLock } from "./lock.mjs";
 import { Capture, knownValues } from "./output.mjs";
 import { sign, verify } from "./seal.mjs";
@@ -39,7 +39,7 @@ function ownResult(last, cmd) {
  * @param {any} check @returns {string | undefined}
  */
 function ruleOf(check) {
-  const own = ["expectSummary", "okLine", "failLine", "format", "allowNoTests"].filter((k) => check[k] !== undefined).map((k) => [k, check[k]]);
+  const own = ["expectSummary", "okLine", "failLine", "format", "allowNoTests", "files"].filter((k) => check[k] !== undefined).map((k) => [k, check[k]]);
   return own.length ? crypto.createHash("sha256").update(JSON.stringify(own)).digest("hex").slice(0, 12) : undefined;
 }
 
@@ -205,7 +205,9 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
   const limit = timeoutMs ?? check.timeoutMs ?? config.timeoutMs;
   /** @type {Map<string, string>} */
   const filesBefore = new Map();
-  const treeHash = computeTreeHash(root, config, filesBefore);
+  const part = partOf(config, check);
+  const treeHash = computeTreeHash(root, config, filesBefore, part);
+  const wholeTree = part && computeTreeHash(root, config);
   const last = readLast(lastPath);
   const cached = ownResult(last, keyOf(check));
   // only a PASS is served from the cache: a failure (a flaky test, a service that was down) gets a fresh run
@@ -278,7 +280,7 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
     /** @type {Map<string, string>} */
     const now = new Map();
     try {
-      return computeTreeHash(root, config, now) === treeHash ? null : changedFiles(filesBefore, now);
+      return computeTreeHash(root, config, now, part) === treeHash ? null : changedFiles(filesBefore, now);
     } catch {
       return [];
     }
@@ -351,6 +353,8 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         // an edit made while the check ran: nobody can say which version was tested
         ...(touched ? { treeChanged: true, changedFiles: touched.slice(0, 20), notProof: `${written(touched)}, so this result does not count as proof: ${advice}`, advice } : {}),
         ...(ruleOf(check) ? { rule: ruleOf(check) } : {}),
+        // before a push the pass has to belong to the whole project
+        ...(wholeTree && !touched && computeTreeHash(root, config) === wholeTree ? { wholeTree } : {}),
         ...(by ? { by } : {}),
         // the names of the failing tests, signed: with them the gate can tell old failures from new ones
         ...(!verdict.ok && verdict.format && !UNNAMED.has(verdict.format) && !timedOut && !signal && verdict.failures.length ? { failing: verdict.failures.map((/** @type {any} */ f) => testName(f, root, String(verdict.format))) } : {}),
@@ -373,8 +377,13 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
         const fresh = readLast(lastPath);
         fresh.results = fresh.results || {};
         fresh.results[keyOf(check)] = result;
+        // another session can run the check on its own half-done work: that must not erase what was proven before
+        if (result.ok) (fresh.passes ??= {})[keyOf(check)] = result;
         const old = Object.keys(fresh.results).sort((a, b) => String(fresh.results[b]?.finishedAt).localeCompare(String(fresh.results[a]?.finishedAt))).slice(KEEP_RESULTS);
-        for (const k of old) delete fresh.results[k];
+        for (const k of old) {
+          delete fresh.results[k];
+          delete fresh.passes?.[k];
+        }
         pruneLogs(logsDir, fresh, path.basename(logFile));
         writeLast(lastPath, fresh);
       });
@@ -391,16 +400,21 @@ export async function runCheck({ root, config, check, force = false, timeoutMs, 
 
 /**
  * Is the cached PASS valid for the CURRENT tree? Use it as a gate before a push or a release.
- * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}, allowUnsigned?: boolean}} args
+ * @param {{root: string, config: import("./config.mjs").Config, check: import("./config.mjs").Check & {name: string}, allowUnsigned?: boolean, whole?: boolean}} args
+ *   `whole`: a pass of a check with `files` counts only when nothing at all has changed since.
  */
-export function checkStatus({ root, config, check, allowUnsigned = false }) {
+export function checkStatus({ root, config, check, allowUnsigned = false, whole = false }) {
   const { lastPath } = paths(config, root);
-  const current = computeTreeHash(root, config);
+  const part = partOf(config, check);
+  const current = computeTreeHash(root, config, undefined, part);
   const last = readLast(lastPath);
   const e = ownResult(last, keyOf(check));
-  const valid = !!(e && cacheIsValid(e, check, current, last, allowUnsigned) && e.ok === true);
+  const passed = !!(e && cacheIsValid(e, check, current, last, allowUnsigned) && e.ok === true);
+  const older = passed && whole && part !== undefined && e.wholeTree !== computeTreeHash(root, config);
+  const valid = passed && !older;
   let reason = null;
   if (!e) reason = "no cached result";
+  else if (older) reason = `it passed before files outside its part of the project ("files") changed: run it again with --force`;
   else if (e.treeChanged && e.ok) reason = `${written(e.changedFiles)}, so its result is no proof: ${e.advice ?? ADVICE}`;
   else if (e.treeHash !== current) reason = "tree changed since the run";
   else if (e.unsigned === true && e.sig === undefined && !allowUnsigned) reason = "the run could not sign its result (it ran in a sandbox that hides the key); run the check again outside it";
@@ -429,6 +443,21 @@ export function checkStatus({ root, config, check, allowUnsigned = false }) {
 export function lastResult({ root, config, check }) {
   const { lastPath } = paths(config, root);
   return ownResult(readLast(lastPath), keyOf(check)) ?? null;
+}
+
+/**
+ * The last pass of a check, whatever the tree was then and whatever ran since. Null when there is none that can be trusted,
+ * or when a check rewrote files after it.
+ * @param {{root: string, config: import("./config.mjs").Config, check: any, allowUnsigned?: boolean}} args
+ * @returns {{from: number, finishedAt: string, treeHash: string, counts: any} | null} `from`: when the run began
+ */
+export function lastPass({ root, config, check, allowUnsigned = false }) {
+  const last = readLast(paths(config, root).lastPath);
+  const passes = last.passes ?? {};
+  const e = Object.hasOwn(passes, keyOf(check)) ? passes[keyOf(check)] : null;
+  if (!e?.ok || !cacheIsValid(e, check, e.treeHash, last, allowUnsigned)) return null;
+  if (Object.values(last.results ?? {}).some((/** @type {any} */ r) => r?.treeChanged && r.finishedAt > e.finishedAt)) return null;
+  return { from: Date.parse(e.finishedAt) - e.durationMs, finishedAt: e.finishedAt, treeHash: e.treeHash, counts: e.counts };
 }
 
 /** The part of a failed result that is compared. @param {any} e */
