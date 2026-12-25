@@ -121,3 +121,29 @@ test("unnoticed: the project in a subfolder, and nothing is left behind", () => 
   assert.equal(r.json.newTests.noticed, false);
   assert.deepEqual(fs.readdirSync(own).filter((f) => f.startsWith("test-gate-ci-")), []);
 });
+
+test("unnoticed: a file that became a folder is a note at most, never an error", () => {
+  const d = project({ "src/tools": "old\n" });
+  fs.rmSync(path.join(d, "src/tools"));
+  put(d, "src/tools/tools.test.mjs", T("assert.equal(add(1, 1), 2)", "add", "../m.mjs"));
+  put(d, "src/m.mjs", FIXED);
+  const r = ci(d);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.json.ok, true);
+});
+
+test("unnoticed: tests that cannot run in the copy tell nothing, and that is said", () => {
+  const d = project({ ".gitignore": ".agent-logs/\ndist/\n", "test/m.test.mjs": `import "../dist/x.mjs";\n` + T("assert.equal(add(2, 2), 4)") });
+  put(d, "dist/x.mjs", "");
+  put(d, "src/m.mjs", FIXED);
+  const r = ci(d);
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.json.newTests.noticed, null);
+  assert.match(r.stderr, /cannot tell whether a test notices this change: unit/);
+});
+
+test("unnoticed: settings of tools are not code", () => {
+  const d = project();
+  for (const f of ["tsconfig.json", ".eslintrc.json", "eslint.config.mjs", "Dockerfile", ".gitlab-ci.yml", ".claude/settings.json"]) put(d, f, "{}\n");
+  assert.equal(ci(d).json.newTests, null);
+});

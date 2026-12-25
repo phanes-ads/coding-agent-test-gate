@@ -30,6 +30,8 @@ minutes at most. If it finds nothing, write `test-gate.config.json` by hand:
 
 - `expectSummary`: a line that has to appear. A script that breaks off early then fails, even with exit code 0.
 - `ignoreFiles`: files no check depends on. Editing them needs no new run. Leave it out when a test reads them. Ask the user before you add it.
+- `files` in a check: the part of the project it judges, for example `["panel/**"]`. Only for a suite that is too slow to run on every change. A file no required check names counts for all of them. Name shared code a check depends on in it as well.
+- A long suite: put a fast check into `stopGate.checks` and the full one into `test-gate hook install git --check=full` or CI.
 - The command has to end by itself: no watch mode.
 
 ## 2. Try it

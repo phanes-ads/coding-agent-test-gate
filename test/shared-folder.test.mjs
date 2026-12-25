@@ -43,9 +43,19 @@ function project(t, stopGate = {}) {
     }
     return outs.join("");
   };
-  const tool = (id, tool_name, tool_input) => fire(id, "PreToolUse", { tool_name, tool_input });
+  let calls = 0;
+  // before() leaves the call open, tool() is one that has returned
+  const before = (id, tool_name, tool_input) => {
+    const tool_use_id = `call${++calls}`;
+    return { out: fire(id, "PreToolUse", { tool_name, tool_input, tool_use_id }), end: (tool_response = {}, event = "PostToolUse") => fire(id, event, { tool_name, tool_input, tool_use_id, tool_response }) };
+  };
+  const tool = (id, tool_name, tool_input) => {
+    const c = before(id, tool_name, tool_input);
+    assert.equal(c.end(), "");
+    return c.out;
+  };
   return {
-    root, put, git, tool, top,
+    root, put, git, tool, before, top, env,
     start: (id) => fire(id, "SessionStart", { source: "startup" }),
     edit: (id, name, text) => (assert.equal(tool(id, "Edit", { file_path: path.join(root, name) }), ""), put(name, text)),
     bash: (id, command, more = {}) => tool(id, "Bash", { command, ...more }),
@@ -117,7 +127,7 @@ test("shared folder: a pass still counts for the session when another one breaks
   assert.equal(p.unit("B"), 1, "the red run of the other session does not erase the pass");
   const out = p.stop("A");
   assert.deepEqual(Object.keys(out), ["systemMessage"]);
-  assert.match(out.systemMessage, /unit passed on the work of this session\. Another session [^]*edited a\.mjs after that: the folder as it is now is unverified/);
+  assert.match(out.systemMessage, /unit passed, and this session changed nothing after that\. Another session [^]*edited a\.mjs: the folder as it is now is unverified/);
   assert.equal(p.stop("B").decision, "block");
 });
 
@@ -130,7 +140,7 @@ test("shared folder: a skill that was read before the pass does not spoil it, on
   p.edit("B", "b.mjs", "export const b = 2;\n");
   const out = p.stop("A");
   assert.equal(out.decision, undefined, out.reason);
-  assert.match(out.systemMessage, /unit passed on the work of this session/);
+  assert.match(out.systemMessage, /unit passed, and this session changed nothing after that/);
   p.tool("A", "Skill", { skill: "x" });
   p.edit("B", "b.mjs", "export const b = 3;\n");
   assert.equal(p.stop("A").decision, "block");
@@ -242,12 +252,96 @@ test("shared folder: unreadable notes excuse nobody", (t) => {
 
 test("shared folder: what a shell command does at most", () => {
   const kinds = {
-    read: ["ls -la", "git status", "git -C /x log --oneline -5 | head", "cat a 2>/dev/null; echo done", "cd src && grep -rn x . 2>&1 | sort | wc -l", "find . -name '*.js'", 'echo "a > b"', "sed -n 1,20p a.js", "node --version", "git branch --show-current"],
+    read: ["ls -la", "git status", "git -C /x log --oneline -5 | head", "cat a 2>/dev/null; echo done", "cd src && grep -rn x . 2>&1 | sort | wc -l", "find . -name '*.js'", 'echo "a > b"', "sed -n 1,20p a.js", "node --version", "git branch --show-current", "git log --oneline -3", "sort a | head"],
     run: ["test-gate unit", "test-gate --status unit", 'node "C:/x/bin/test-gate.mjs" unit --force', "cd web && test-gate unit; git status"],
     commit: ["git add -A && git commit -m 'x'", "git commit -m \"$(cat <<'EOF'\nfix > it\nEOF\n)\"", "test-gate unit && git commit -am x"],
-    write: ["echo x > a", "cat a | tee b", "sed -i s/a/b/ x", "sed -n '1w out' x", "npm test", "node x.js", "git checkout .", "git stash", "git branch -D x", "git diff --output=x", "find . -delete", "find . -exec rm {} +", "sort -o a a", "rm a", "echo $(rm a)", "cat <(rm a)", "test-gate 'npm run fix'", "test-gate init", "test-gate ./fix.sh", "ls; touch a", "ls & rm a", "X=1 node a", "eval 'rm a'", "xargs rm < list", "git log | sh", "awk 'BEGIN{system(\"rm a\")}'", "cat <<EOF | sh\nrm a\nEOF", "git add . > x"],
+    write: ["echo x > a", "cat a | tee b", "sed -i s/a/b/ x", "sed -n '1w out' x", "npm test", "node x.js", "git checkout .", "git stash", "git branch -D x", "git diff --output=x", "find . -delete", "find . -exec rm {} +", "sort -o a a", "rm a", "echo $(rm a)", "cat <(rm a)", "test-gate 'npm run fix'", "test-gate init", "test-gate ./fix.sh", "ls; touch a", "ls & rm a", "X=1 node a", "eval 'rm a'", "xargs rm < list", "git log | sh", "awk 'BEGIN{system(\"rm a\")}'", "cat <<EOF | sh\nrm a\nEOF", "git add . > x", "cat a # let's see\nsed -i 's/a/b/' a", "echo $'it\\'s'; rm a; echo 'x'", "sed -n 1,5p -i a", "tree -o a", "git diff --outp=a", "sort --outpu=a a", "echo x >&2a", "test-gate unit --cwd=../b"],
   };
   for (const [kind, list] of Object.entries(kinds)) for (const c of list) assert.equal(shellKind(c, false), kind, c);
   for (const c of ["Get-Content a | Select-Object -First 5", "Get-ChildItem src", "test-path a 2>$null"]) assert.equal(shellKind(c, true), "read", c);
-  for (const c of ["Set-Content a x", "Get-ChildItem | ForEach-Object { rm $_ }", "[IO.File]::WriteAllText('a','b')", "gc a | Out-File b", 'echo "$([IO.File]::Delete(1))"', "Get-Content a > b"]) assert.equal(shellKind(c, true), "write", c);
+  for (const c of ["Set-Content a x", "Get-ChildItem | ForEach-Object { rm $_ }", "[IO.File]::WriteAllText('a','b')", "gc a | Out-File b", "Write-Output (Get-Item a).Delete()", "Write-Output $x.Delete()", 'echo "$([IO.File]::Delete(1))"', "Get-Content a > b"]) assert.equal(shellKind(c, true), "write", c);
+});
+
+// what an independent review found
+const GOOD_END = { interrupted: false, backgroundTaskId: undefined };
+const allowed = (out) => (assert.equal(out?.decision, undefined, out?.reason), out);
+const blocked = (out) => assert.equal(out?.decision, "block", JSON.stringify(out));
+
+test("shared folder: a command that was still running when the checks passed can have written later", (t) => {
+  const p = project(t);
+  two(p);
+  const slow = p.before("A", "Bash", { command: "node gen.js" });
+  assert.equal(p.unit("B"), 0);
+  p.put("a.mjs", 'export const n = "x";\n');
+  p.edit("B", "b.mjs", "export const b = 2;\n");
+  blocked(p.stop("A"));
+  slow.end(GOOD_END);
+  blocked(p.stop("A"));
+});
+
+test("shared folder: a command that had returned before the checks passed is fine, also a failed one", (t) => {
+  const p = project(t);
+  two(p);
+  p.before("A", "Bash", { command: "node gen.js" }).end(GOOD_END);
+  p.before("A", "Bash", { command: "node gen.js" }).end(GOOD_END, "PostToolUseFailure");
+  p.put("a.mjs", "export const n = 3;\n");
+  assert.equal(p.unit("A"), 0);
+  p.edit("B", "b.mjs", "export const b = 2;\n");
+  assert.match(allowed(p.stop("A")).systemMessage, /unit passed/);
+});
+
+test("shared folder: a command that was moved to the background has not returned", (t) => {
+  const p = project(t);
+  two(p);
+  p.before("A", "Bash", { command: "node gen.js" }).end({ backgroundTaskId: "b1" });
+  p.put("a.mjs", "export const n = 3;\n");
+  assert.equal(p.unit("A"), 0);
+  p.edit("B", "b.mjs", "export const b = 2;\n");
+  blocked(p.stop("A"));
+});
+
+test("shared folder: a file outside of the project that the checks depend on counts as a change", (t) => {
+  const p = project(t);
+  fs.writeFileSync(path.join(p.top, "lock.json"), "1");
+  p.put("test-gate.config.json", JSON.stringify({ checks: { unit: { cmd: "node --test --test-reporter=spec" } }, hashFiles: ["../lock.json"] }));
+  two(p);
+  p.edit("A", "../lock.json", "2");
+  p.edit("B", "b.mjs", "export const b = 2;\n");
+  blocked(p.stop("A"));
+});
+
+test("shared folder: a check that rewrote files after the pass is not forgotten when it runs again", (t) => {
+  const p = project(t);
+  p.put("fmt.mjs", 'import fs from "node:fs";\nif (!fs.readFileSync("a.mjs", "utf8").includes("\'x\'")) fs.writeFileSync("a.mjs", "export const n = \'x\';\\n");\n');
+  p.put("test-gate.config.json", JSON.stringify({ checks: { unit: { cmd: "node --test --test-reporter=spec" }, fmt: { cmd: "node fmt.mjs" } }, stopGate: { checks: ["unit"] } }));
+  two(p);
+  p.edit("A", "b.mjs", "export const b = 2;\n");
+  assert.equal(p.unit("A"), 0);
+  for (let i = 0; i < 2; i++) {
+    p.bash("A", "test-gate fmt");
+    spawnSync(process.execPath, [path.join(repo, "bin/test-gate.mjs"), "fmt"], { cwd: p.root, env: p.env });
+  }
+  p.edit("B", "c.mjs", "1;\n");
+  blocked(p.stop("A"));
+});
+
+test("shared folder: test-gate with a word that is no check here is a command like any other", (t) => {
+  const p = project(t);
+  two(p);
+  p.edit("A", "b.mjs", "export const b = 2;\n");
+  assert.equal(p.unit("A"), 0);
+  p.bash("A", "test-gate make");
+  p.edit("B", "a.mjs", "export const n = 2;\n");
+  blocked(p.stop("A"));
+});
+
+test("shared folder: a commit after the pass does not keep it where a commit hook can write files", (t) => {
+  const p = project(t);
+  fs.writeFileSync(path.join(p.root, ".git", "hooks", "pre-commit"), "#!/bin/sh\n");
+  two(p);
+  p.edit("A", "b.mjs", "export const b = 2;\n");
+  assert.equal(p.unit("A"), 0);
+  p.bash("A", "git commit -am x");
+  p.edit("B", "a.mjs", "export const n = 2;\n");
+  blocked(p.stop("A"));
 });

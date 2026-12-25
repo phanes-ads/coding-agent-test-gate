@@ -45,6 +45,7 @@ Optional file `test-gate.config.json` in the project root. Named checks let an a
 | `checks.<name>.expectSummary` | none | Regex. The run fails when exit code is 0 but no line matches. |
 | `checks.<name>.timeoutMs` | global | Time limit for this check. |
 | `checks.<name>.okLine` / `failLine` | global | Per-check patterns. |
+| `checks.<name>.files` | everything | The part of the project this check judges, for example `["panel/**"]`. See [a big or slow suite](#a-big-or-slow-suite). |
 
 A stored pass belongs to the check and its own rules: running the bare command does not satisfy a check that also has an `expectSummary`.
 Unknown keys, wrong types and invalid regular expressions are errors (exit 2) that name the problem; keys starting with `$` or `_` (for example `$schema`) are ignored.
@@ -64,6 +65,43 @@ If your test tool prints other markers, set `okLine` / `failLine`, or rely on th
 It reads files and runs nothing. We ran the commands for Node, pytest, unittest, Go and Cargo; for the others it proposes the standard one of the tool, which is judged by its exit code. When nothing fits, it prints the scripts it saw and a config to copy.
 `--check=unit` decides what is required before an agent may finish. Without it every check found is, the build included.
 
+### A big or slow suite
+
+**Fast checks for "done", everything before the push.** The agent has to pass `stopGate.checks`; the pre-push hook can ask for more:
+
+```json
+{
+  "checks": {
+    "quick": { "cmd": "npm run test:unit" },
+    "full":  { "cmd": "npm run test:all", "timeoutMs": 3600000 }
+  },
+  "stopGate": { "checks": ["quick"] }
+}
+```
+
+```sh
+test-gate hook install git --check=full
+```
+
+The push does not start the long run: it is refused until `test-gate full` has passed on what is being pushed. Does it take too long for every push? Leave `full` to CI.
+
+**A check for each part.** With `files` a check is asked for only when its part has changed:
+
+```json
+{
+  "checks": {
+    "panel": { "cmd": "npm test -w panel", "files": ["panel/**"] },
+    "api":   { "cmd": "npm test -w api",   "files": ["api/**"] }
+  }
+}
+```
+
+- Patterns are written as in `ignoreFiles`, without `!`.
+- **A file that no required check names counts for all of them.** Here a change in `shared/` or `package-lock.json` calls for both. A forgotten folder or a typo costs a run; it does not leave code unchecked. `test-gate doctor` shows how many files each part has.
+- `files` is your promise that the check does not depend on the parts the other checks name. When `panel` imports code from `api`, name it in both.
+- **Before a push every check has to pass on the whole project as it is now.** A pass from before a change in another part is refused there, and the message names the command. `test-gate ci` runs every check anyway.
+- Changing `files` during a session counts as a rewritten check.
+
 ## Command line
 
 ```text
@@ -72,7 +110,7 @@ test-gate --status <check-name | "shell command">
 test-gate doctor                                                            # for people: does the gate work here?
 test-gate --mark-stale
 test-gate init [--check=a,b] [--force]                                     # --check: what the agent has to pass before it may finish
-test-gate ci --base=<ref> [--check=a,b] [--allow-test-changes]             # judge a branch against its base
+test-gate ci --base=<ref> [--check=a,b] [--unnoticed] [--allow-test-changes]   # judge a branch against its base
 test-gate hook install|uninstall claude [--scope=project|local|user] [--check=a,b] [--strict] [--run] [--protect] [--dry-run]
 test-gate hook install|uninstall codex|gemini|cursor [--scope=project|user] [--check=a,b] [--strict] [--run|--no-run] [--protect] [--dry-run]
 test-gate hook install|uninstall git [--check=a,b] [--force] [--dry-run]   # pre-push gate for any agent
@@ -210,6 +248,12 @@ The one-line form needs Claude Code 2.1.275. Before that: `/plugin marketplace a
 - The hooks run in **every project you open**, but only a project with a `test-gate.config.json` is judged. The required checks and the options come from that file: `stopGate.checks` (every check when it is missing), `stopGate.run`, `stopGate.strict`.
 - The guard is always on, and it also looks at the edit tools: a plugin cannot bring deny rules. Where there is no config it refuses nothing. To change the config later, edit it yourself.
 - Where the hooks of `hook install claude` run in the same session, the plugin steps back, so nothing is judged twice. Being written in a settings file is not enough: if they cannot run here (no `npm link` on this machine, a session opened in a subfolder), the plugin does the work.
+- **It can tell two sessions in one folder apart.** The guard notes, before each tool call, whether the call can change files. With these notes:
+  - a session that changed nothing finishes without the checks, and you are told that the folder is unverified;
+  - a session whose checks passed before the other one changed something finishes, with the same notice (not in strict mode, which wants a pass for the current state);
+  - otherwise it is asked for the checks as usual, but the message names the files of the other session and says that they are not its to repair. When the checks still fail, it may finish, and you are told where the failures can come from (in strict mode it stays held).
+
+  Only provable cases are excused. Both sessions need the plugin. A command that is not plainly harmless counts as a change, and so do MCP tools and subagents; changes made by you, an editor or another agent are not recognised. The notes hold file paths and the kind of call, never the command, and stay in `~/.test-gate/`.
 - A team can propose it to everyone who opens the project. Put this into the project's `.claude/settings.json`; each person still installs it once:
 
   ```json
@@ -287,6 +331,8 @@ test-gate ci --base=origin/main        # exit 0 = this branch may be merged
    - a file of the repository that is used in place of the installed tool: a committed `node_modules`, a `pytest.py` at the top of a project or in its `src`, a package that takes the name of a test tool.
 
    Compared as text, nothing is installed: npm, pnpm, yarn, bun, pip, Pipenv, Poetry, uv, tox, conda, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet. Other package managers (Mix, pub, SwiftPM, sbt) are not compared.
+
+5. **New tests, old code** (with `--unnoticed`). The checks run once more with the tests of the branch on the code of the base. When they all pass there too, no test notices the change. That is right for a refactoring; for a fix or a new behaviour a test is missing. It is a note and never a problem: in the log, in the JSON (`newTests`) and on the summary page of the GitHub job. A change of tests, documentation, package files or the test setup alone is not looked at. It costs one more run of the checks.
 
 In a shallow clone, or when the base is missing, the missing history is fetched from `origin`. If that fails, the job ends with an error, never with a pass. A branch wins over a tag of the same name, and `origin/main` is only the branch `main` of `origin`; for a tag write `refs/tags/<name>`. A short commit that is missing here, or is also the name of a branch or a tag, is an error.
 

@@ -1,53 +1,61 @@
 // @ts-check
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { baselinePath, sessionsIn } from "./baseline.mjs";
+import { lastResult } from "./run.mjs";
 import { QUOTED_WRITE, commandsIn } from "./shell.mjs";
 
 /**
- * What a session may have changed, noted by the plugin before each of its tool calls. Files say that they changed, not who
+ * What a session may have changed, noted by the plugin around each of its tool calls. Files say that they changed, not who
  * changed them; with these notes the gate can tell two sessions in one folder apart.
  * The notes only ever excuse a session: whatever cannot be read as harmless counts as a change, and a session without
  * complete notes (other agents, installed hooks, a baseline made late) is judged as if it worked alone.
  *
  * @typedef {Object} Note
  * @property {number} at            when, in ms
- * @property {"edit" | "shell" | "run" | "commit" | "load" | "other"} kind   an edit tool, a shell command that may write, a check run
+ * @property {"edit" | "shell" | "run" | "commit" | "load" | "other" | "end"} kind   an edit tool, a shell command that may write, a check run
  *                                  through test-gate, `git add` and `git commit`, a skill (its own commands run while
- *                                  it is read, what the agent does with it is noted by itself), or a tool whose effects nobody can see here (MCP servers, subagents)
+ *                                  it is read, what the agent does with it is noted by itself), or a tool whose effects nobody can see here (MCP servers, subagents); "end": the call with this id has returned
  * @property {string[]} [files]     what an edit tool writes, absolute
  * @property {string} [cwd]
+ * @property {string} [id]           the call it belongs to
+ * @property {string[]} [checks]     the checks a run names
  * @property {boolean} [lasting]    it can still be writing after the call has returned
  */
 
 /** Commands that only print, whatever their arguments are. Everything else may write. */
 const READS = new RegExp(
   `^\\s*(${[
-    "(cat|ls|dir|head|tail|wc|grep|egrep|fgrep|jq|stat|pwd|which|where|whoami|date|cut|tr|column|nl|echo|printf|cd|pushd|popd|true|sleep|realpath|dirname|basename|tree)(?=\\s|$)",
+    "(cat|ls|dir|head|tail|wc|grep|egrep|fgrep|jq|stat|pwd|which|where|whoami|date|cut|tr|column|nl|echo|printf|cd|pushd|popd|true|sleep|realpath|dirname|basename)(?=\\s|$)",
     "rg(?=\\s|$)(?!.*\\s--pre\\b)",
-    "sort(?=\\s|$)(?!.*\\s(-\\w*o|--output|--compress-program))",
+    "sort(?=\\s|$)(?!.*\\s(-\\w*o|--[oc]))",
     "find(?=\\s|$)(?!.*\\s-(delete|exec|ok|fprint|fls))",
-    "sed\\s+-n\\s+[\\d,$]+p(?=\\s|$)",
-    "git(\\s+(-C\\s+\\S+|--no-pager))*\\s+(status|log|show|diff|ls-files|ls-tree|blame|rev-parse|rev-list|check-ignore|cat-file|merge-base|describe|stash\\s+list|remote\\s+-v|branch(\\s+(--show-current|--list|-a|-v+|-r))*\\s*$)(?=\\s|$)(?!.*\\s--(output|ext-diff))",
+    "sed\\s+-n\\s+[\\d,$]+p(\\s+[^-\\s]\\S*)*\\s*$",
+    "git(\\s+(-C\\s+\\S+|--no-pager))*\\s+(status|log|show|diff|ls-files|ls-tree|blame|rev-parse|rev-list|check-ignore|cat-file|merge-base|describe|stash\\s+list|remote\\s+-v|branch(\\s+(--show-current|--list|-a|-v+|-r))*\\s*$)(?=\\s|$)(?!.*\\s--(ou|ext))",
     "(node|npm|npx|python3?|git|go|cargo|deno|bun)\\s+(--version|-v|-V|version)\\s*$",
     "(get-content|get-childitem|get-item|get-location|set-location|select-string|test-path|resolve-path|get-date|get-command|out-string|out-null|out-host|write-output|write-host|select-object|sort-object|measure-object|group-object|format-(table|list|wide)|convertfrom-json|convertto-json)(?=\\s|$)",
   ].join("|")})`,
   "i",
 );
 /** A named check, or a question about one. Not `test-gate "any command"`, and nothing that sets the gate up. */
-const RUNS = /^\s*(node\s+\S*test-gate\.mjs|test-gate)(\s+--(status|force|timeout=\d+|cwd=\S+))*\s+(?!(init|hook|ci)\s*$)[\w:-]+(\s+--(force|status|timeout=\d+|cwd=\S+))*\s*$/;
+const RUNS = /^\s*(?:node\s+\S*test-gate\.mjs|test-gate)(?:\s+--(?:status|force|timeout=\d+))*\s+(?!(?:init|hook|ci)\s*$)([\w:-]+)(?:\s+--(?:force|status|timeout=\d+))*\s*$/;
 /** Stores what is there; only a commit hook can change files on the way. */
 const COMMITS = /^\s*git(\s+-C\s+\S+)?\s+(add|commit)(?=\s|$)/;
-const QUIET = /\d?>>?\s*(\/dev\/null|\$null)(?=$|[\s;|&)])|\d?>&\d/gi;
+const QUIET = /\d?>>?\s*(\/dev\/null|\$null)(?=$|[\s;|&)])|\d?>&\d(?=$|[\s;|&)])/gi;
 const BACKGROUND = /(^|[^&>|])&(?![&>\d])|\b(nohup|setsid|disown|start-process|start-job|start-threadjob|schtasks|crontab|at\s+now)\b|(^|[\s;&|])start\s/i;
 
 /**
  * What a command line does at most: read, run named checks, commit, or write. In doubt it writes.
- * @param {string} command @param {boolean} powershell @returns {"read" | "run" | "commit" | "write"}
+ * @param {string} command @param {boolean} powershell @param {string[]} [checks] collects the names of the checks it runs
+ * @returns {"read" | "run" | "commit" | "write"}
  */
-export function shellKind(command, powershell) {
-  // a script block can hold any program
-  if (powershell && /[{}]/.test(command)) return "write";
+export function shellKind(command, powershell, checks) {
+  // a script block can hold any program, and brackets any method
+  if (powershell && /[{}()]|\]\s*::/.test(command)) return "write";
+  // a quote in a comment, or an escaped one in $'...', would hide what comes after it
+  if (/(^|[\s;&|(])#|\$'/.test(command)) return "write";
   let parts;
   try {
     parts = commandsIn(command, powershell, () => undefined);
@@ -60,7 +68,10 @@ export function shellKind(command, powershell) {
     if (/[<>]\(|>/.test(plain)) return "write";
     for (const p of plain.split("|")) {
       if (COMMITS.test(p)) kind = "commit";
-      else if (RUNS.test(p)) kind = kind === "commit" ? kind : "run";
+      else if (RUNS.test(p)) {
+        checks?.push(/** @type {RegExpMatchArray} */ (p.match(RUNS))[1]);
+        kind = kind === "commit" ? kind : "run";
+      }
       else if (!READS.test(p)) return "write";
     }
   }
@@ -79,14 +90,34 @@ export function noteCall(input) {
   const command = input.tool_input?.command;
   if (input.edits?.length) note = { at: note.at, kind: "edit", cwd, files: input.edits.map((/** @type {string} */ f) => path.resolve(cwd, f)) };
   else if ((input.tool_name === "Bash" || input.tool_name === "PowerShell") && typeof command === "string") {
-    const kind = shellKind(command, input.tool_name === "PowerShell");
+    /** @type {string[]} */
+    const checks = [];
+    const kind = shellKind(command, input.tool_name === "PowerShell", checks);
     if (kind === "read") return;
-    note = { at: note.at, kind: kind === "write" ? "shell" : kind, cwd };
+    note = { at: note.at, kind: kind === "write" ? "shell" : kind, cwd, ...(checks.length ? { checks } : {}) };
     if (kind === "write" && (input.tool_input.run_in_background === true || BACKGROUND.test(command))) note.lasting = true;
   }
   else if (input.tool_name === "Skill") note = { at: note.at, kind: "load", cwd };
+  if (typeof input.tool_use_id === "string") note.id = input.tool_use_id;
+  write(input.session_id, note);
+}
+
+/**
+ * Notes that a call has returned. Without this note it counts as still running: the user can have allowed it much later,
+ * and calls run side by side. Never throws. @param {any} input the hook input
+ */
+export function noteEnd(input) {
+  if (typeof input?.session_id !== "string" || typeof input.tool_use_id !== "string" || !fs.existsSync(notesPath(input.session_id))) return;
+  const r = input.tool_response;
+  // a command can go on in the background although nobody asked for it (it took too long, or the user sent it there)
+  const lasting = r && typeof r === "object" && Object.entries(r).some(([k, v]) => /background/i.test(k) && v);
+  write(input.session_id, { at: Date.now(), kind: "end", id: input.tool_use_id, ...(lasting ? { lasting: true } : {}) });
+}
+
+/** @param {string} sessionId @param {Note} note */
+function write(sessionId, note) {
   try {
-    const file = notesPath(input.session_id);
+    const file = notesPath(sessionId);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, JSON.stringify(note) + "\n");
   } catch {
@@ -125,19 +156,65 @@ function below(root, file) {
   return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? null : rel.split(path.sep).join("/");
 }
 
+/** @param {string} root @param {string[]} args */
+const git = (root, args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+/** Can a commit run a program here that changes files? In doubt yes. @param {string} root */
+function commitHooks(root) {
+  try {
+    const dir = path.resolve(root, git(root, ["rev-parse", "--git-path", "hooks"]));
+    if (fs.existsSync(dir) && fs.readdirSync(dir).some((f) => /^(pre-commit|prepare-commit-msg|commit-msg|post-commit|post-index-change|reference-transaction|fsmonitor)/.test(f) && !f.endsWith(".sample"))) return true;
+    // newer versions of git also read hooks from the settings
+    return /^hook\./im.test(git(root, ["config", "--list", "--name-only"]));
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Can an edit of this file, outside of the project, change nothing that a check here depends on? Only for the places where
+ * agents keep their own notes: a committed neighbour, a file from `hashFiles` or the target of a link counts.
+ * @param {string} root @param {string} file @param {import("./config.mjs").Config} config
+ */
+function elsewhere(root, file, config) {
+  const homes = [os.tmpdir(), process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude")];
+  if (!homes.some((h) => below(real(h), file) !== null)) return false;
+  if ((config.hashFiles ?? []).some((h) => below(real(path.resolve(root, h)), file) !== null)) return false;
+  try {
+    return below(real(git(root, ["rev-parse", "--show-toplevel"])), file) === null;
+  } catch {
+    return true; // no repository: there are no neighbours
+  }
+}
+
 /**
  * Who worked in this folder since the session began, as far as the notes prove it. Null when they prove nothing: the notes
  * of this session are not complete, or no other session is known to have written here.
  * @param {string} root @param {string | undefined} sessionId @param {import("./baseline.mjs").Baseline | null} baseline
+ * @param {import("./config.mjs").Config} config
  */
-export function sharedWork(root, sessionId, baseline) {
+export function sharedWork(root, sessionId, baseline, config) {
   if (!baseline || baseline.watched !== true || sessionId === undefined) return null;
   const own = readNotes(notesPath(sessionId));
   if (own === null) return null;
   const top = real(root);
   const began = Date.parse(baseline.at);
-  // an edit of a file outside of this folder changes nothing here
-  const mine = own.filter((n) => n.lasting || (n.at >= began && (n.kind !== "edit" || (n.files ?? []).some((f) => below(top, f) !== null))));
+  const ends = new Map(own.filter((n) => n.kind === "end").map((n) => [n.id, n]));
+  const mine = own.filter((n) => n.kind !== "end" && (n.lasting || (n.at >= began && (n.kind !== "edit" || (n.files ?? []).some((f) => below(top, f) !== null || !elsewhere(top, f, config))))));
+  /** when the call had returned for good, in ms @param {Note} n */
+  const ended = (n) => {
+    const e = n.id === undefined ? undefined : ends.get(n.id);
+    return e && !e.lasting ? e.at : Infinity;
+  };
+  /** Can this call have changed a file after `ms`? @param {Note} n @param {number} ms */
+  const late = (n, ms) => {
+    if (n.lasting) return true;
+    if (n.kind === "edit") return n.at > ms; // and by the time of the file, below
+    // what a check changed is known from its result, so it only has to be finished. Any other name is a command
+    if (n.kind === "run") return !n.checks?.length || n.checks.some((c) => !Object.hasOwn(config.checks, c) || (ended(n) === Infinity && !(Date.parse(lastResult({ root, config, check: { ...config.checks[c], name: c } })?.finishedAt ?? "") > n.at)));
+    if (n.kind === "commit") return ended(n) >= ms && (mine.some((m) => m.kind === "shell" || m.kind === "load") || commitHooks(root) || (n.checks ?? []).some((c) => !Object.hasOwn(config.checks, c)));
+    return ended(n) >= ms;
+  };
   const others = sessionsIn(root)
     .filter((id) => notesPath(id) !== notesPath(sessionId))
     .flatMap((id) => readNotes(notesPath(id)) ?? [])
@@ -155,8 +232,8 @@ export function sharedWork(root, sessionId, baseline) {
      */
     onlyOthersSince: (ms) =>
       others.some((n) => n.at > ms) &&
-      !mine.some((n) => n.lasting || (n.at > ms && n.kind !== "run" && (n.kind !== "commit" || mine.some((m) => m.kind === "shell" || m.kind === "load")))) &&
-      // the note is taken before the call: the user can have allowed the edit much later. A commit hook can reformat a file
+      !mine.some((n) => late(n, ms)) &&
+      // the note is taken before the call: the user can have allowed the edit much later
       [...edited].every((f) => {
         try {
           return fs.statSync(path.join(top, f)).mtimeMs < ms;
