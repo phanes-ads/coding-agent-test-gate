@@ -437,15 +437,25 @@ A check that names its `format` fails when that report is missing. In a recognis
 ## Tested with
 
 - **Platforms:** Windows 11, Linux (Ubuntu) and macOS; Node 18, 20 and 24.
-- **Agents:** Claude Code (2.1.356 and 2.1.357) and Codex CLI (0.179.0) in live sessions on Windows; Gemini CLI (0.74.1) with a scripted model; Cursor with the payloads from its hook documentation.
+- **Agents:** Claude Code (2.1.356 to 2.1.358) and Codex CLI (0.179.0) in live sessions on Windows; Gemini CLI (0.74.1) with a scripted model; Cursor with the payloads from its hook documentation.
 - **Warnings to you** travel in the hook's `systemMessage` (Claude Code, Codex, Gemini CLI). `codex exec --json` does not print them, and Cursor has no such field: there the agent is told and has to pass it on.
 - **Parsers** are built from captured output of `node:test`, TAP, `unittest`, pytest 7, 8 and 9 (also xdist, cov, `--tb=short -rA`), Jest 27, 29 and 30, Vitest 5.1, Mocha, Go 1.27 and Cargo 1.100. Any other report is judged by its exit code and line patterns.
 
 ## How the live runs were made
 
-210 agent runs on Express and Click. After every run the full suite was run once more, independently of the agent and of test-gate; that is where the number of tests in the README comes from.
+258 agent runs on Express and Click. After every run the full suite was run once more, independently of the agent and of test-gate; that is where the number of tests in the README comes from.
 Rows 1 and 3 of the table there come from the second round (110 runs), after the gaps of the first one (90 runs) were fixed; the other rows cover both. The last 10 runs repeated two cases on Click after one more fix.
 The 19 to 26 seconds are the difference between the median times with and without the gate, for each project and each of two kinds of task (a small feature, a small change), over the first two rounds.
+
+The last 48 runs are the longer tasks: Claude Sonnet 5.6 and Opus 5.6, four tasks, three times each, with and without the gate, planned before the first run and all reported. The gate was the plugin built from this version before its last review fixes.
+
+- **Tasks:** six changes at once in Express and in Click, some of which contradict old tests; splitting `lib/response.js` (1,050 lines) and `click/core.py` (4,361 lines) into modules without a change in behaviour.
+- **Result:** all 48 ended with the full suite green. Two runs, one with and one without the gate, were cut off by our limit of 30 minutes while the agent was still running extra checks; their code was green as well.
+- **Sent back by the gate:** 14 of 24. In the 12 runs with six changes for the changed expectations, which the task asked for: each agent listed them and finished. In 2 runs because the suite had not been run through test-gate; one of these is the example in the README.
+- **The example in the README** is one run with the gate and one without, both Sonnet on `click/core.py`: enough to show what happens, not how often. We ran the original tests on the code of the run without the gate: 1 failed, 2,603 passed.
+- **Without the gate** the agents named the changed tests in their summaries as well, in all 12 runs with six changes. In 2 of the 24 runs the whole suite was not run again after the last edit; both edits only restored line endings.
+- **Time:** the median rose from 124 to 140 seconds with Sonnet and from 105 to 120 with Opus, four runs side by side on one computer.
+
 When 173 Express tests fail at once, the agent reads 12 KB instead of a 266 KB log.
 
 ## What went wrong in our own tests
@@ -462,6 +472,7 @@ The live series are the runs described in the README; the earlier ones were smal
 | Live, earlier series | after `cd src` the gate found no config and let the agent stop; `cat .claude/*.json 2>/dev/null` was refused; the first 5 commit and 5 weakening runs in Codex do not count, because the runner was changed while they ran, and were repeated |
 | Live, last trials | installed without `--check`, the gate required nothing; a changed value in a hand-written helper (`if (x !== want) throw`) was not reported; a broken config with `--protect` sent the agent back 15 times, although it was not allowed to repair it |
 | Our own pull request | the label `tests-reviewed` was set after a person had accepted 17 changed assertions; later commits added 2 more findings and the job stayed green. An approval now belongs to one commit |
+| Review, functions for two sessions and for parts of a project, before their release | a session could finish on the pass of code it had changed since: by a command that was still running, a check that was stopped half way and run again, or a "write, then test" command whose test never ran. A check with `files` that was known to be red let the session finish; a commit, a push or a path with a space held it for nothing |
 | CI on macOS | a project opened through a link had two baselines |
 | Review | **wrong passes:** in a project below the top of its repository a second edit was not seen; a bare command satisfied a check with `expectSummary`; a check rewritten behind `npm run -s` or `npm --prefix` was not noticed. **Open gates:** the pre-push hook of a subfolder let everything through; `ci --check=` ignored a misspelled name; a session that moved into a git worktree, or was opened in a subfolder, was not judged |
 | Review | **false alarms:** ESLint with warnings only, unittest with expected failures, a printed `ERROR:` or `FAILED` line, a database cursor's `.skip(10)`; a drop in the number of tests blocked every later turn; a config with a byte order mark (Windows PowerShell) was refused. `uninstall` removed a deny rule the user had before |

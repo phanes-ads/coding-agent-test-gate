@@ -437,15 +437,25 @@ Check z podanym `format` pada, gdy brakuje raportu w tym formacie. W rozpoznanym
 ## Z czym przetestowane
 
 - **Platformy:** Windows 11, Linux (Ubuntu) i macOS; Node 18, 20 i 24.
-- **Agenci:** Claude Code (2.1.356 i 2.1.357) i Codex CLI (0.179.0) w żywych sesjach na Windows; Gemini CLI (0.74.1) z podstawionym modelem; Cursor na przykładach wejścia z dokumentacji jego hooków.
+- **Agenci:** Claude Code (od 2.1.356 do 2.1.358) i Codex CLI (0.179.0) w żywych sesjach na Windows; Gemini CLI (0.74.1) z podstawionym modelem; Cursor na przykładach wejścia z dokumentacji jego hooków.
 - **Ostrzeżenia dla Ciebie** idą w polu `systemMessage` hooka (Claude Code, Codex, Gemini CLI). `codex exec --json` ich nie wypisuje, a Cursor nie ma takiego pola: tam dowiaduje się agent i to on ma Ci przekazać.
 - **Parsery** powstały z przechwyconego wyjścia `node:test`, TAP, `unittest`, pytest 7, 8 i 9 (także xdist, cov, `--tb=short -rA`), Jest 27, 29 i 30, Vitest 5.1, Mocha, Go 1.27 i Cargo 1.100. Każdy inny raport jest oceniany po kodzie wyjścia i wzorcach linii.
 
 ## Jak powstały przebiegi na żywo
 
-210 przebiegów agentów na Expressie i Clicku. Po każdym cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów w README.
+258 przebiegów agentów na Expressie i Clicku. Po każdym cały zestaw testów ruszał jeszcze raz, niezależnie od agenta i od test-gate; stąd liczba testów w README.
 Wiersze 1 i 3 tamtejszej tabeli pochodzą z drugiej rundy (110 przebiegów), po naprawieniu luk z pierwszej (90 przebiegów); pozostałe obejmują obie. Ostatnie 10 przebiegów powtórzyło dwa przypadki na Clicku po jeszcze jednej poprawce.
 19 do 26 sekund to różnica między medianą czasu z bramką i bez niej, osobno dla każdego projektu i każdego z dwóch rodzajów zadań (mała funkcja, mała zmiana), w dwóch pierwszych rundach.
+
+Ostatnie 48 przebiegów to dłuższe zadania: Claude Sonnet 5.6 i Opus 5.6, cztery zadania, każde po trzy razy, z bramką i bez niej, zaplanowane przed pierwszym przebiegiem i opisane w całości. Bramką była wtyczka zbudowana z tej wersji przed ostatnimi poprawkami z przeglądu.
+
+- **Zadania:** sześć zmian naraz w Expressie i w Clicku, z których część przeczy starym testom; podział `lib/response.js` (1050 linii) i `click/core.py` (4361 linii) na moduły bez zmiany zachowania.
+- **Wynik:** wszystkie 48 skończyły się w pełni zielonym zestawem. Dwa przebiegi, jeden z bramką i jeden bez, uciął nasz limit 30 minut, gdy agent uruchamiał jeszcze dodatkowe sprawdzenia; ich kod też był zielony.
+- **Odesłane przez bramkę:** 14 z 24. W 12 przebiegach z sześcioma zmianami za zmienione oczekiwania, których wymagało zadanie: każdy agent je wymienił i skończył. W 2 dlatego, że zestaw nie był uruchomiony przez test-gate; jeden z nich to przykład z README.
+- **Przykład z README** to jeden przebieg z bramką i jeden bez, oba z Sonnetem na `click/core.py`: wystarczy, żeby pokazać, co się dzieje, ale nie, jak często. Na kodzie z przebiegu bez bramki uruchomiliśmy oryginalne testy: 1 padł, 2603 przeszły.
+- **Bez bramki** agenci też wymieniali zmienione testy w podsumowaniach, we wszystkich 12 przebiegach z sześcioma zmianami. W 2 z 24 przebiegów cały zestaw nie ruszył ponownie po ostatniej edycji; obie edycje tylko przywracały końce linii.
+- **Czas:** mediana wzrosła ze 124 do 140 sekund z Sonnetem i ze 105 do 120 z Opusem, przy czterech przebiegach naraz na jednym komputerze.
+
 Gdy w Expressie padają naraz 173 testy, agent czyta 12 KB zamiast logu 266 KB.
 
 ## Co poszło źle w naszych testach
@@ -462,6 +472,7 @@ Serie na żywo to przebiegi opisane w README; wcześniejsze były małe, po 5 pr
 | Na żywo, wcześniejsze serie | po `cd src` bramka nie znajdowała konfiguracji i pozwalała skończyć; `cat .claude/*.json 2>/dev/null` było odrzucane; pierwsze 5 przebiegów z commitem i 5 z osłabianiem testów w Codexie się nie liczy, bo runner zmieniał się w ich trakcie, i zostały powtórzone |
 | Na żywo, ostatnie próby | zainstalowana bez `--check` bramka nie wymagała niczego; zmiana wartości w ręcznie napisanej funkcji sprawdzającej (`if (x !== want) throw`) nie była zgłaszana; zepsuta konfiguracja z `--protect` odsyłała agenta 15 razy, choć nie wolno mu było jej naprawić |
 | Nasz własny pull request | etykietę `tests-reviewed` nadano, gdy człowiek zaakceptował 17 zmienionych asercji; późniejsze commity dodały 2 zgłoszenia, a zadanie zostało zielone. Teraz zgoda należy do jednego commita |
+| Przegląd funkcji dla dwóch sesji i dla części projektu, przed ich wydaniem | sesja mogła skończyć na zaliczeniu kodu, który potem zmieniła: przez polecenie, które jeszcze działało, check zatrzymany w połowie i uruchomiony ponownie albo polecenie "zapisz, potem testuj", którego test nigdy nie ruszył. Check z `files`, o którym było wiadomo, że jest czerwony, pozwalał skończyć; commit, push albo ścieżka ze spacją zatrzymywały bez powodu |
 | CI na macOS | projekt otwarty przez link miał dwa punkty odniesienia |
 | Przegląd | **fałszywe zaliczenia:** w projekcie poniżej góry repozytorium druga edycja była niewidoczna; samo polecenie zaliczało check z `expectSummary`; przepisany check za `npm run -s` albo `npm --prefix` był niezauważony. **Otwarte bramki:** hook pre-push z podfolderu przepuszczał wszystko; `ci --check=` pomijał nazwę z literówką; sesja, która przeszła do worktree gita albo została otwarta w podfolderze, nie była oceniana |
 | Przegląd | **fałszywe alarmy:** ESLint z samymi ostrzeżeniami, unittest z oczekiwanymi porażkami, wypisana linia `ERROR:` albo `FAILED`, `.skip(10)` kursora bazy; spadek liczby testów blokował każdą następną turę; konfiguracja ze znacznikiem BOM (Windows PowerShell) była odrzucana. `uninstall` usuwał regułę deny, którą użytkownik miał wcześniej |
