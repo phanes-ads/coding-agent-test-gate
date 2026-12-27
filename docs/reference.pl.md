@@ -308,7 +308,7 @@ Otwieraj sesję agenta w folderze, który ma konfigurację, albo niżej. Sesja o
 
 ## Aktualizacje i usuwanie
 
-- **Aktualizacja wtyczki:** `claude plugin update coding-agent-test-gate@phanes`. Wtyczka nie ma własnego numeru wersji: wersją jest commit. **Aktualizacja klona:** `git pull`.
+- **Aktualizacja wtyczki:** `claude plugin marketplace update phanes`, potem `claude plugin update coding-agent-test-gate@phanes`, a na koniec nowa sesja albo `/reload-plugins`. Bez pierwszego polecenia może napisać „already at the latest version”, choć jest nowsza. Żeby działo się to samo: `/plugin`, Marketplaces, `phanes`, włącz auto-update. Wtyczka nie ma własnego numeru wersji: wersją jest commit. **Aktualizacja klona:** `git pull`.
 - **Usunięcie wtyczki:** `/plugin uninstall coding-agent-test-gate`; `/plugin marketplace remove phanes` usuwa też jej źródło.
 - **Usunięcie hooków:** `test-gate hook uninstall claude` (albo `codex`, `gemini`, `cursor`, `git`), potem `npm unlink -g coding-agent-test-gate`.
 - **Co zostaje i można skasować:** `test-gate.config.json` i `.agent-logs/` w projektach, `~/.test-gate/` w katalogu domowym. Notatki o sesjach starszych niż 14 dni znikają same.

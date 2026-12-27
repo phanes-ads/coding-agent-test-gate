@@ -308,7 +308,7 @@ Open the agent's session in the folder that has the config, or below it. A sessi
 
 ## Updates and removal
 
-- **Update the plugin:** `claude plugin update coding-agent-test-gate@phanes`. It has no version number of its own: the commit is the version. **Update a clone:** `git pull`.
+- **Update the plugin:** `claude plugin marketplace update phanes`, then `claude plugin update coding-agent-test-gate@phanes`, then start a new session or run `/reload-plugins`. Without the first command it can say "already at the latest version" although there is a newer one. To have it done for you: `/plugin`, Marketplaces, `phanes`, turn auto-update on. It has no version number of its own: the commit is the version. **Update a clone:** `git pull`.
 - **Remove the plugin:** `/plugin uninstall coding-agent-test-gate`; `/plugin marketplace remove phanes` takes the source away too.
 - **Remove the hooks:** `test-gate hook uninstall claude` (or `codex`, `gemini`, `cursor`, `git`), then `npm unlink -g coding-agent-test-gate`.
 - **What stays, and may be deleted:** `test-gate.config.json` and `.agent-logs/` in your projects, `~/.test-gate/` in your home folder. Notes about sessions older than 14 days are deleted by themselves.
