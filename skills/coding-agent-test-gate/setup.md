@@ -40,7 +40,7 @@ Run `test-gate unit` once. If tests are red, do not repair them: tell the user w
 
 ## 3. Switch the gate on
 
-**With the plugin:** nothing to do. Do not offer `hook install claude`.
+**With the plugin:** nothing to do for the gate at "done". Do not offer `hook install claude`. A push is not covered: see "The push gate".
 
 **Without it** (`test-gate` missing? Clone the repository and run `npm link` in it, Node 18 or newer):
 
@@ -50,6 +50,23 @@ test-gate hook install git --check=unit                  # any other agent, and 
 ```
 
 `--dry-run` shows what it would write. In Codex the user has to trust the hooks once in `/hooks`.
+
+### The push gate
+
+```sh
+test-gate hook install git --check=unit     # name every check that has to pass before a push
+```
+
+`git push` is then refused unless each named check has a pass for exactly the files on disk, and those files are committed. The hook starts no checks.
+Tell the user before you install it:
+
+- `git push --no-verify` skips it. With the plugin or `--protect` the agent is refused that command; a person is not. Only a required check in CI also holds then.
+- It works in this clone and its worktrees, not in other clones: the hook is not committed. A branch without the check in its `test-gate.config.json` cannot be pushed.
+- **People need the command too.** The plugin puts `test-gate` only on the PATH of your shell. In the user's own terminal every push then fails with
+  `test-gate: not found`, also with green tests. They need a clone of the repository with `npm link`: ask before you install anything.
+- **"already exists and is not ours"** (husky, lefthook, git-lfs): a repository has one pre-push hook. Do not use `--force`, it replaces theirs. Add this line to the
+  project's own hook instead, `.husky/pre-push` with husky: `test-gate hook pre-push --check=unit </dev/null || exit 1`. Written so, it does not
+  notice uncommitted files or a branch that is not checked out. Is the config in a folder below the top of the repository? Add `--cwd="packages/a"`.
 
 For an agent without a hook add this to `AGENTS.md` or `CLAUDE.md`:
 

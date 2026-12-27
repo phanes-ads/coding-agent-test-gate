@@ -1,6 +1,6 @@
 ---
 name: coding-agent-test-gate
-description: Run tests, lint, type checks and builds through test-gate and read its one-line verdict. Use in a project that has a test-gate.config.json, when a message that starts with "test-gate:" sent you back or refused a command, or when the user asks to set up or explain test-gate. Not for projects without it.
+description: Run tests, lint, type checks and builds through test-gate and read its one-line verdict. Use in a project that has a test-gate.config.json, when a message that starts with "test-gate:" sent you back or refused a command, or when the user asks to set up or explain test-gate, or wants no push without passing tests. Not for projects without it.
 ---
 
 # Verify through test-gate
@@ -37,6 +37,13 @@ The user wants it set up, or there is no `test-gate.config.json`: read [setup.md
 Your shell tool stops waiting after a while (in Claude Code after 2 minutes, unless you set a longer timeout, up to 10).
 Set the timeout, or run the check in the background and wait for its result before you finish.
 Never start it a second time "to be sure": while it runs, the same command only waits for that run and returns its verdict.
+
+## Before a push
+
+A rule such as "never push without green tests" in `CLAUDE.md` or in an agent's instructions is only a request: nothing stops the push. When the user wants it
+enforced, or you find such a rule and no hook behind it, offer the push gate once and install it only after a yes: [setup.md](setup.md), "The push gate".
+
+`test-gate: push refused` names the check to run. It does not run it for you. Run it, commit what it asks for, push again. Never use `--no-verify`.
 
 ## Tests that failed before you came
 
